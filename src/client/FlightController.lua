@@ -23,11 +23,16 @@ local activeRunId: number? = nil
 local activeCourseIndex = 1
 local steerX = 0
 local steerY = 0
+local touchSteerX = 0
+local touchSteerY = 0
 local throttle = balance.FLIGHT.CRUISE_THROTTLE
+local touchThrottle = false
 local airBrake = false
+local touchAirBrake = false
 local shakeMagnitude = 0
 local hitstopUntil = 0
 local sputterActive = false
+local spectatingActive = false
 local lastSendAt = 0
 
 local flightIntentEv: RemoteEvent? = nil
@@ -81,20 +86,28 @@ function FlightController.init()
 		local now = os.clock()
 		if activeRunId ~= nil and flightIntentEv ~= nil and (now - lastSendAt) >= (1 / 30) then
 			lastSendAt = now
+			local effectiveSteerX = math.clamp(steerX + touchSteerX, -1, 1)
+			local effectiveSteerY = math.clamp(steerY + touchSteerY, -1, 1)
+			local effectiveThrottle = if touchThrottle
+				then balance.FLIGHT.MAX_THROTTLE
+				else throttle
+			local effectiveBrake = airBrake or touchAirBrake
 			flightIntentEv:FireServer({
 				runId = activeRunId,
-				steerX = steerX,
-				steerY = steerY,
-				throttle = throttle,
-				airBrake = airBrake,
+				steerX = effectiveSteerX,
+				steerY = effectiveSteerY,
+				throttle = effectiveThrottle,
+				airBrake = effectiveBrake,
 			})
 		end
 
 		-- Kinesthetic juice: dynamic FOV + decaying screen shake + 15% sputter jitter
 		local cam = Workspace.CurrentCamera
 		if cam ~= nil and activeRunId ~= nil then
-			local targetFov = 70 + math.clamp((throttle - 1.0) * 28, -8, 16)
-			if airBrake then
+			local curThrottle = if touchThrottle then balance.FLIGHT.MAX_THROTTLE else throttle
+			local curBrake = airBrake or touchAirBrake
+			local targetFov = 70 + math.clamp((curThrottle - 1.0) * 28, -8, 16)
+			if curBrake then
 				targetFov = 64
 			end
 			cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, dt * 8)
@@ -105,16 +118,66 @@ function FlightController.init()
 	end)
 end
 
+function FlightController.setTouchSteer(x: number, y: number)
+	touchSteerX = math.clamp(x, -1, 1)
+	touchSteerY = math.clamp(y, -1, 1)
+end
+
+function FlightController.setTouchThrottle(active: boolean)
+	touchThrottle = active
+end
+
+function FlightController.setTouchAirBrake(active: boolean)
+	touchAirBrake = active
+end
+
 function FlightController.onRunStarted(runId: number, courseIndex: number)
 	activeRunId = runId
 	activeCourseIndex = courseIndex
 	sputterActive = false
+	spectatingActive = false
 	shakeMagnitude = 0
+	touchSteerX = 0
+	touchSteerY = 0
+	touchThrottle = false
+	touchAirBrake = false
 end
 
 function FlightController.onRunEnded()
 	activeRunId = nil
 	sputterActive = false
+	touchSteerX = 0
+	touchSteerY = 0
+	touchThrottle = false
+	touchAirBrake = false
+	local cam = Workspace.CurrentCamera
+	if cam ~= nil and not spectatingActive then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.FieldOfView = 70
+	end
+end
+
+function FlightController.onSpectateTick(state: { [string]: any })
+	local cam = Workspace.CurrentCamera
+	if cam == nil or type(state.pos) ~= "table" then
+		return
+	end
+	spectatingActive = true
+	local courseIdx = if type(state.courseIndex) == "number" then state.courseIndex else 1
+	local worldPos = LaneLayout.toWorld(courseIdx, state.pos)
+	local rocketPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.CFrame =
+		CFrame.lookAt(rocketPos + Vector3.new(0, 8, 22), rocketPos + Vector3.new(0, 1, -24))
+end
+
+function FlightController.stopSpectating()
+	spectatingActive = false
+	local cam = Workspace.CurrentCamera
+	if cam ~= nil and activeRunId == nil then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.FieldOfView = 70
+	end
 end
 
 function FlightController.onFlightTick(state: { [string]: any })

@@ -1,6 +1,7 @@
 --!strict
 --[[
-	ClientBootstrap — wires FlightController & wireframe HudController to v2.1 remotes.
+	ClientBootstrap — wires FlightController and the four owner-approved v2.1 UI
+	surfaces (HudController) to all server remotes.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,11 +22,26 @@ local activeRunId: number? = nil
 FlightController.init()
 HudController.init()
 
+local function pullStateSnapshot()
+	task.spawn(function()
+		local ok, res = pcall(function()
+			return requestStateFn:InvokeServer()
+		end)
+		if ok and type(res) == "table" and res.ok and type(res.state) == "table" then
+			HudController.onStateSync(res.state)
+		end
+	end)
+end
+
 serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	if type(payload) ~= "table" then
 		return
 	end
-	if kind == "RunStarted" then
+	if kind == "StateSync" then
+		HudController.onStateSync(payload)
+	elseif kind == "HubUpdated" then
+		pullStateSnapshot()
+	elseif kind == "RunStarted" then
 		activeRunId = payload.runId :: number?
 		FlightController.onRunStarted(
 			(payload.runId :: number?) or 1,
@@ -50,20 +66,37 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		end
 	elseif kind == "RunSettled" then
 		HudController.onRunSettled(payload)
+	elseif kind == "SpectateChanged" then
+		HudController.onSpectateChanged(payload)
+	elseif kind == "SpectateTick" then
+		FlightController.onSpectateTick(payload)
+		HudController.onSpectateTick(payload)
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then
 		HudController.showServerCallout(payload.message)
+	elseif kind == "ActionRejected" and type(payload.reason) == "string" then
+		HudController.showServerCallout(
+			string.format("Action rejected (%s)", tostring(payload.reason))
+		)
 	end
 end)
 
+-- Initial state sync + periodic hub live-flyers refresh while not flying
 task.spawn(function()
 	for _ = 1, 20 do
 		local ok, res = pcall(function()
 			return requestStateFn:InvokeServer()
 		end)
-		if ok and type(res) == "table" and res.ok then
+		if ok and type(res) == "table" and res.ok and type(res.state) == "table" then
+			HudController.onStateSync(res.state)
 			break
 		end
 		task.wait(0.25)
+	end
+	while true do
+		task.wait(3.0)
+		if activeRunId == nil then
+			pullStateSnapshot()
+		end
 	end
 end)
 

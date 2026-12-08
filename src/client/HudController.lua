@@ -1,31 +1,53 @@
 --!strict
 --[[
-	HudController — WIREFRAME PLACEHOLDER ONLY (BRIEF §9D.13 Mockup Gate).
-
-	Per AGY_TASK_V21.md Gate #2:
-	"The four UI surfaces (Run HUD, run-end screen, 4-track shop with morph
-	preview, hub with pedestals + spectate UI) require owner-approved mockups
-	BEFORE those surfaces are built... Do not build the four surfaces past
-	wireframe placeholders before approval."
-
-	Mockups are rendered in `renders/mockups/` and flagged in `GAME.md` as
-	MOCKUPS READY FOR OWNER. Full visual styling & layout will be built here
-	immediately after owner approval.
+	HudController — orchestrates all four owner-approved Demolition Day v2.1 UI surfaces
+	(§9D.13 mockups approved 2026-12-08):
+	1. RunHudSurface   (`renders/mockups/01_run_hud.png`)
+	2. RunEndSurface   (`renders/mockups/02_run_end.png`)
+	3. ShopSurface     (`renders/mockups/03_four_track_shop.png`)
+	4. HubSurface      (`renders/mockups/04_hub_pedestals_spectate.png`)
+	Plus top transient Server Callout / action toast banner.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local FlightController = require(script.Parent.FlightController)
+local HubSurface = require(script.Parent.ui.HubSurface)
+local RunEndSurface = require(script.Parent.ui.RunEndSurface)
+local RunHudSurface = require(script.Parent.ui.RunHudSurface)
+local ShopSurface = require(script.Parent.ui.ShopSurface)
+local UiTheme = require(script.Parent.ui.UiTheme)
+
 local HudController = {}
 
-local gui: ScreenGui? = nil
-local fuelLabel: TextLabel? = nil
-local hullLabel: TextLabel? = nil
-local scoreLabel: TextLabel? = nil
-local chainLabel: TextLabel? = nil
+local calloutBanner: Frame? = nil
 local calloutLabel: TextLabel? = nil
-local runEndFrame: Frame? = nil
-local hubBar: Frame? = nil
+local calloutNonce = 0
+
+local runHud: RunHudSurface.RunHudHandle? = nil
+local runEnd: RunEndSurface.RunEndHandle? = nil
+local shop: ShopSurface.ShopHandle? = nil
+local hub: HubSurface.HubHandle? = nil
+
+local latestState: { [string]: any }? = nil
+local isFlying = false
+local isSpectating = false
+
+function HudController.showServerCallout(message: string)
+	if calloutBanner == nil or calloutLabel == nil then
+		return
+	end
+	calloutNonce += 1
+	local myNonce = calloutNonce
+	calloutLabel.Text = message
+	calloutBanner.Visible = true
+	task.delay(4.5, function()
+		if calloutNonce == myNonce and calloutBanner ~= nil then
+			calloutBanner.Visible = false
+		end
+	end)
+end
 
 function HudController.init()
 	local player = Players.LocalPlayer
@@ -35,185 +57,281 @@ function HudController.init()
 	local playerGui = player:WaitForChild("PlayerGui")
 
 	local screen = Instance.new("ScreenGui")
-	screen.Name = "DemolitionDayWireframeHUD"
+	screen.Name = "DemolitionDayHUD"
 	screen.ResetOnSpawn = false
+	screen.IgnoreGuiInset = true
+	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
-	gui = screen
-
-	-- 3 persistent flight HUD elements + transient chain badge (BRIEF §2, §9D.12)
-	local hud = Instance.new("Frame")
-	hud.Name = "FlightHudWireframe"
-	hud.Size = UDim2.new(1, 0, 0, 56)
-	hud.BackgroundTransparency = 0.5
-	hud.Visible = false
-	hud.Parent = screen
-
-	local function makeLabel(
-		name: string,
-		xScale: number,
-		widthScale: number,
-		text: string
-	): TextLabel
-		local lbl = Instance.new("TextLabel")
-		lbl.Name = name
-		lbl.Size = UDim2.new(widthScale, -8, 1, -8)
-		lbl.Position = UDim2.new(xScale, 4, 0, 4)
-		lbl.BackgroundTransparency = 0.3
-		lbl.TextScaled = true
-		lbl.Text = text
-		lbl.Parent = hud
-		return lbl
-	end
-
-	fuelLabel = makeLabel("FuelMeter", 0, 0.25, "FUEL 100%")
-	hullLabel = makeLabel("HullMeter", 0.25, 0.25, "HULL 100%")
-	scoreLabel = makeLabel("ScoreCounter", 0.50, 0.25, "SCORE 0")
-	chainLabel = makeLabel("ChainBadge", 0.75, 0.25, "")
-	if chainLabel ~= nil then
-		chainLabel.Visible = false
-	end
-
-	-- Transient Server Callout banner
-	local callout = Instance.new("TextLabel")
-	callout.Name = "ServerCalloutWireframe"
-	callout.Size = UDim2.new(0.6, 0, 0, 36)
-	callout.Position = UDim2.new(0.2, 0, 0, 64)
-	callout.Visible = false
-	callout.TextScaled = true
-	callout.Parent = screen
-	calloutLabel = callout
-
-	-- Wireframe Hub action bar (Launch / CotD)
-	local bar = Instance.new("Frame")
-	bar.Name = "HubWireframeBar"
-	bar.Size = UDim2.new(0.5, 0, 0, 56)
-	bar.Position = UDim2.new(0.25, 0, 1, -68)
-	bar.Parent = screen
-	hubBar = bar
 
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local startRunEv = remotes:WaitForChild("StartRun") :: RemoteEvent
+	local upgradeLineFn = remotes:WaitForChild("UpgradeLine") :: RemoteFunction
+	local selectLoadoutFn = remotes:WaitForChild("SelectLoadout") :: RemoteFunction
+	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
+	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 
-	local launchBtn = Instance.new("TextButton")
-	launchBtn.Name = "LaunchButton"
-	launchBtn.Size = UDim2.new(0.5, -8, 1, -8)
-	launchBtn.Position = UDim2.fromOffset(4, 4)
-	launchBtn.Text = "LAUNCH"
-	launchBtn.TextScaled = true
-	launchBtn.Parent = bar
-	launchBtn.MouseButton1Click:Connect(function()
-		startRunEv:FireServer({ isCotD = false })
-	end)
+	-- Top transient Server Callout banner (per Mockup 4)
+	local C = UiTheme.COLORS
+	local banner = Instance.new("Frame")
+	banner.Name = "ServerCalloutBanner"
+	banner.Size = UDim2.new(0.72, 0, 0, 44)
+	banner.AnchorPoint = Vector2.new(0.5, 0)
+	banner.Position = UDim2.new(0.5, 0, 0, 12)
+	banner.BackgroundColor3 = Color3.fromRGB(122, 48, 16)
+	banner.Visible = false
+	banner.ZIndex = 30
+	banner.Parent = screen
+	UiTheme.addCorner(banner, 10)
+	UiTheme.addStroke(banner, C.ORANGE, 2)
+	calloutBanner = banner
 
-	local cotdBtn = Instance.new("TextButton")
-	cotdBtn.Name = "CotDButton"
-	cotdBtn.Size = UDim2.new(0.5, -8, 1, -8)
-	cotdBtn.Position = UDim2.new(0.5, 4, 0, 4)
-	cotdBtn.Text = "COURSE OF THE DAY"
-	cotdBtn.TextScaled = true
-	cotdBtn.Parent = bar
-	cotdBtn.MouseButton1Click:Connect(function()
-		startRunEv:FireServer({ isCotD = true })
-	end)
+	local bannerText = Instance.new("TextLabel")
+	bannerText.Name = "Message"
+	bannerText.Size = UDim2.new(1, -24, 1, 0)
+	bannerText.Position = UDim2.fromOffset(12, 0)
+	bannerText.BackgroundTransparency = 1
+	bannerText.Font = UiTheme.FONT_BOLD
+	bannerText.Text = ""
+	bannerText.TextColor3 = Color3.fromRGB(255, 226, 152)
+	bannerText.TextSize = 16
+	bannerText.TextScaled = true
+	bannerText.ZIndex = 31
+	bannerText.Parent = banner
+	calloutLabel = bannerText
 
-	-- Wireframe Run-End modal (Fly Again + Hub / Upgrades)
-	local endFrame = Instance.new("Frame")
-	endFrame.Name = "RunEndWireframe"
-	endFrame.Size = UDim2.fromScale(0.5, 0.4)
-	endFrame.Position = UDim2.fromScale(0.25, 0.3)
-	endFrame.Visible = false
-	endFrame.Parent = screen
-	runEndFrame = endFrame
+	-- Surface 1: Flight Run HUD + Phone Touch Controls
+	runHud = RunHudSurface.create(screen, {
+		onTouchSteer = function(x: number, y: number)
+			FlightController.setTouchSteer(x, y)
+		end,
+		onTouchThrottle = function(active: boolean)
+			FlightController.setTouchThrottle(active)
+		end,
+		onTouchAirBrake = function(active: boolean)
+			FlightController.setTouchAirBrake(active)
+		end,
+		onExitSpectate = function()
+			isSpectating = false
+			FlightController.stopSpectating()
+			spectateTargetEv:FireServer({ targetUserId = nil })
+			if runHud ~= nil then
+				runHud.hideSpectate()
+			end
+			if hub ~= nil and not isFlying then
+				hub.setVisible(true)
+			end
+		end,
+	})
 
-	local flyAgain = Instance.new("TextButton")
-	flyAgain.Name = "FlyAgainButton"
-	flyAgain.Size = UDim2.new(0.45, 0, 0, 48)
-	flyAgain.Position = UDim2.fromScale(0.03, 0.72)
-	flyAgain.Text = "FLY AGAIN"
-	flyAgain.TextScaled = true
-	flyAgain.Parent = endFrame
-	flyAgain.MouseButton1Click:Connect(function()
-		endFrame.Visible = false
-		startRunEv:FireServer({ isCotD = false })
-	end)
+	-- Surface 2: Run-End Screen
+	runEnd = RunEndSurface.create(screen, {
+		onFlyAgain = function(isCotD: boolean)
+			startRunEv:FireServer({ isCotD = isCotD })
+		end,
+		onGoHubUpgrades = function()
+			if latestState ~= nil and latestState.hasAffordableUpgrade == true then
+				if hub ~= nil then
+					hub.setVisible(false)
+				end
+				if shop ~= nil then
+					shop.setVisible(true)
+					shop.refresh(latestState)
+				end
+			else
+				if shop ~= nil then
+					shop.setVisible(false)
+				end
+				if hub ~= nil then
+					hub.setVisible(true)
+					if latestState ~= nil then
+						hub.refresh(latestState)
+					end
+				end
+			end
+		end,
+		onNotice = function(msg: string)
+			HudController.showServerCallout(msg)
+		end,
+	})
 
-	local hubBtn = Instance.new("TextButton")
-	hubBtn.Name = "HubUpgradesButton"
-	hubBtn.Size = UDim2.new(0.45, 0, 0, 48)
-	hubBtn.Position = UDim2.fromScale(0.52, 0.72)
-	hubBtn.Text = "HUB / UPGRADES"
-	hubBtn.TextScaled = true
-	hubBtn.Parent = endFrame
-	hubBtn.MouseButton1Click:Connect(function()
-		endFrame.Visible = false
-		if hubBar ~= nil then
-			hubBar.Visible = true
-		end
-	end)
+	-- Surface 3: 4-Track Upgrade Shop with Live Morph Preview
+	shop = ShopSurface.create(screen, {
+		onUpgradeLine = function(lineId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return upgradeLineFn:InvokeServer({ lineId = lineId })
+				end)
+				if not ok or type(res) ~= "table" or not res.ok then
+					local reason = if type(res) == "table" then tostring(res.reason) else "failed"
+					HudController.showServerCallout("Upgrade failed: " .. reason)
+				end
+			end)
+		end,
+		onSelectLoadout = function(slotIndex: number)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return selectLoadoutFn:InvokeServer({ slotIndex = slotIndex })
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout(
+						string.format("Switched to Loadout %d", slotIndex)
+					)
+				else
+					HudController.showServerCallout("Could not switch loadout.")
+				end
+			end)
+		end,
+		onClose = function()
+			if hub ~= nil and not isFlying then
+				hub.setVisible(true)
+				if latestState ~= nil then
+					hub.refresh(latestState)
+				end
+			end
+		end,
+		onNotice = function(msg: string)
+			HudController.showServerCallout(msg)
+		end,
+	})
+
+	-- Surface 4: 10-Player Hub with Pedestals, Contracts, CotD & 1-Tap Spectate
+	hub = HubSurface.create(screen, {
+		onLaunchNormal = function()
+			startRunEv:FireServer({ isCotD = false })
+		end,
+		onLaunchCotD = function()
+			startRunEv:FireServer({ isCotD = true })
+		end,
+		onOpenShop = function()
+			if hub ~= nil then
+				hub.setVisible(false)
+			end
+			if shop ~= nil then
+				shop.setVisible(true)
+				if latestState ~= nil then
+					shop.refresh(latestState)
+				end
+			end
+		end,
+		onCondemn = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return condemnFn:InvokeServer()
+				end)
+				if ok and type(res) == "table" and res.ok then
+					local lvl = if type(res.data) == "table"
+						then tostring(res.data.condemnLevel)
+						else "1"
+					HudController.showServerCallout(
+						"CONDEMN COMPLETE! Permanent Rubble multiplier upgraded (Lv " .. lvl .. ")!"
+					)
+				else
+					HudController.showServerCallout(
+						"CONDEMN locked — deal more lifetime demolition damage to unlock!"
+					)
+				end
+			end)
+		end,
+		onSpectate = function(targetUserId: number)
+			spectateTargetEv:FireServer({ targetUserId = targetUserId })
+		end,
+		onNotice = function(msg: string)
+			HudController.showServerCallout(msg)
+		end,
+	})
+end
+
+function HudController.onStateSync(state: { [string]: any })
+	latestState = state
+	if hub ~= nil then
+		hub.refresh(state)
+	end
+	if shop ~= nil then
+		shop.refresh(state)
+	end
 end
 
 function HudController.setInFlight(inFlight: boolean)
-	if gui == nil then
-		return
-	end
-	local hud = gui:FindFirstChild("FlightHudWireframe")
-	if hud ~= nil and hud:IsA("Frame") then
-		hud.Visible = inFlight
-	end
-	if hubBar ~= nil then
-		hubBar.Visible = not inFlight
-	end
-	if runEndFrame ~= nil and inFlight then
-		runEndFrame.Visible = false
+	isFlying = inFlight
+	if inFlight then
+		isSpectating = false
+		if runHud ~= nil then
+			runHud.hideSpectate()
+			runHud.setVisible(true)
+		end
+		if hub ~= nil then
+			hub.setVisible(false)
+		end
+		if shop ~= nil then
+			shop.setVisible(false)
+		end
+		if runEnd ~= nil then
+			runEnd.hide()
+		end
+	else
+		if runHud ~= nil then
+			runHud.setVisible(false)
+		end
 	end
 end
 
 function HudController.onFlightTick(state: { [string]: any })
-	if fuelLabel ~= nil and type(state.fuel) == "number" and type(state.maxFuel) == "number" then
-		local pct = math.floor((state.fuel / math.max(1, state.maxFuel)) * 100 + 0.5)
-		fuelLabel.Text = string.format("FUEL %d%%%s", pct, if state.sputterActive then " !" else "")
+	if runHud ~= nil then
+		runHud.updateTick(state)
 	end
-	if
-		hullLabel ~= nil
-		and type(state.integrity) == "number"
-		and type(state.maxIntegrity) == "number"
-	then
-		local pct = math.floor((state.integrity / math.max(1, state.maxIntegrity)) * 100 + 0.5)
-		hullLabel.Text = string.format("HULL %d%%", pct)
+end
+
+function HudController.onRunSettled(res: { [string]: any })
+	HudController.setInFlight(false)
+	if hub ~= nil then
+		hub.setVisible(false)
 	end
-	if scoreLabel ~= nil and type(state.damageDealt) == "number" then
-		scoreLabel.Text = string.format("SCORE %d", math.floor(state.damageDealt))
+	if shop ~= nil then
+		shop.setVisible(false)
 	end
-	if chainLabel ~= nil and type(state.chainMultiplier) == "number" then
-		local active = state.chainMultiplier > 1
-		chainLabel.Visible = active
-		if active then
-			chainLabel.Text = string.format("CHAIN %dx", state.chainMultiplier)
+	if runEnd ~= nil then
+		local profile = if latestState ~= nil and type(latestState.profile) == "table"
+			then latestState.profile
+			else nil
+		runEnd.show(res, profile)
+	end
+end
+
+function HudController.onSpectateChanged(payload: { [string]: any })
+	if payload.targetUserId == nil then
+		isSpectating = false
+		FlightController.stopSpectating()
+		if runHud ~= nil then
+			runHud.hideSpectate()
+		end
+		if hub ~= nil and not isFlying then
+			hub.setVisible(true)
+		end
+	else
+		isSpectating = true
+		if hub ~= nil then
+			hub.setVisible(false)
+		end
+		if shop ~= nil then
+			shop.setVisible(false)
+		end
+		if runHud ~= nil then
+			runHud.showSpectate(tostring(payload.targetName or "Flyer"), 0, 1)
 		end
 	end
 end
 
-function HudController.onRunSettled(_res: { [string]: any })
-	HudController.setInFlight(false)
-	if hubBar ~= nil then
-		hubBar.Visible = false
-	end
-	if runEndFrame ~= nil then
-		runEndFrame.Visible = true
-	end
-end
-
-function HudController.showServerCallout(message: string)
-	if calloutLabel == nil then
+function HudController.onSpectateTick(payload: { [string]: any })
+	if not isSpectating then
 		return
 	end
-	calloutLabel.Text = message
-	calloutLabel.Visible = true
-	task.delay(4.0, function()
-		if calloutLabel ~= nil and calloutLabel.Text == message then
-			calloutLabel.Visible = false
-		end
-	end)
+	if runHud ~= nil then
+		runHud.showSpectate(
+			tostring(payload.targetName or "Flyer"),
+			if type(payload.distance) == "number" then payload.distance else 0,
+			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1
+		)
+	end
 end
 
 return HudController

@@ -281,6 +281,20 @@ function GameCore.handleFlightIntent(
 		airBrake = payload.airBrake == true,
 	})
 
+	local chainWindowRemaining = 0
+	if run.chainMultiplier > 1 then
+		chainWindowRemaining = math.max(
+			0,
+			balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime)
+		)
+	end
+	local estimatedRubble = math.floor(
+		run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE
+			+ run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER
+			+ run.bankedScorePickups
+			+ 0.5
+	)
+
 	return true,
 		"ok",
 		{
@@ -295,7 +309,9 @@ function GameCore.handleFlightIntent(
 			sputterActive = run.sputterActive,
 			chainMultiplier = run.chainMultiplier,
 			chainHits = run.chainHits,
+			chainWindowRemaining = chainWindowRemaining,
 			damageDealt = run.damageDealt,
+			estimatedRubble = estimatedRubble,
 			ended = run.ended,
 			endReason = run.endReason,
 			awaitingContinue = run.awaitingContinue,

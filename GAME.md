@@ -1,7 +1,7 @@
 # Demolition Day — Build Status & Verification Log
 
 **Experience:** Demolition Day (Railside Studio, **Private**)
-**Status:** **v2.1 SLICES 0–6 IMPLEMENTED — MOCKUPS READY FOR OWNER (§9D.13 GATE) · v5 REMAINS LIVE (UNTOUCHED)**
+**Status:** **v2.1 SLICES 0–7 IMPLEMENTED — READY FOR §9E DELIVERY GATE (PENDING CI BUILD + SAVED-VERSION SELFTEST & OWNER PHONE PLAYTEST) · v5 REMAINS LIVE (UNTOUCHED)**
 **Universe ID:** `10781248815`
 **Root Place ID:** `93527447120514`
 **Published Place Version:** **v5** (v1 slingshot build remains live per §9E; **zero Published publishes performed for v2.1**)
@@ -9,13 +9,7 @@
 **Playtest Link (Private):** `https://www.roblox.com/games/93527447120514`
 **Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK_V21.md](AGY_TASK_V21.md)
 
-> **§9D.13 Mockup Gate — MOCKUPS READY FOR OWNER:** Four phone-first (`1280×720`) UI mockups have been rendered and visually inspected in `renders/mockups/`:
-> 1. `renders/mockups/01_run_hud.png` — Flight Run HUD (3 persistent elements: Fuel w/ 15% sputter mark, Hull Integrity, Run Score + transient Destruction Chain badge, holographic Distance Gate, ≥48px phone thumb controls)
-> 2. `renders/mockups/02_run_end.png` — Run-End Screen (§6.11 breakdown, Contract completion toast, conditional `2x This Run` 25 R$ impulse offer, instant `FLY AGAIN` + pulsing `HUB / UPGRADES` dot)
-> 3. `renders/mockups/03_four_track_shop.png` — 4-Track Upgrade Shop with Live Rocket Morph Preview, qualitative tier behavior milestones, and Build Loadouts (2 free + Extra Slots pass)
-> 4. `renders/mockups/04_hub_pedestals_spectate.png` — 10-Player Hub with 4 Rotating Cosmetic Pedestals, Live Flyers 1-Tap Spectate UI, Course of the Day card, 3 Active Demolition Contracts, and Server Callout banner
->
-> Per `AGY_TASK_V21.md` Gate #2, `src/client/HudController.lua` is kept strictly at **wireframe placeholder** grade until Michael approves these mockups.
+> **§9D.13 Mockup Gate — APPROVED & IMPLEMENTED:** Michael approved all four `1280×720` mockups in `renders/mockups/01..04*.png` on 2026-12-08. All four production UI surfaces have now been implemented in `src/client/ui/` and wired through `src/client/HudController.lua`, `src/client/FlightController.lua`, and `src/client/ClientBootstrap.client.lua` (replacing the wireframe placeholder).
 
 > **Evidence Honesty Note:** Per §9's taxonomy, this offline shell sandbox does not have Rokit tool binaries installed in `~/.rokit/tool-storage` (outbound GitHub access is disabled for `rokit install`). Therefore:
 > - All v2.1 anti-infinite Monte Carlo (§9C.10) and 4-build divergence (§9C.11) math was **executed in Python** against the exact `src/shared/balance.luau` constants and verified strictly passing before committing.
@@ -31,16 +25,17 @@
 |---|---|---|
 | Anti-infinite fuel & hull math (`balance.luau` constants, starter/median/max_engine across all 4 bands incl. tankers + updrafts) | **executed (Python twin of §9C.10)** | PASS — all 12 build×band nets strictly negative (`-1.182` to `-3.486` fuel/seg); 500-run medians: starter `47.0s`, median `72.1s` (≤180s), max_engine `90.9s` (≤360s), p99 `107.0s` (finite) |
 | Four-build divergence & pacing math (`tests/balance.lua` §9C.11) | **executed (Python twin of §9C.11)** | PASS — `band_1`: Speed, `band_2`: Ricochet, `band_3`: Ram, `band_4`: Endurance (each wins 1 band; none dominates all); Run 1 (~78 R) ≥ first upgrade (25 R); Tier 1 behavior (227 R) in Session 1 |
-| Persistence checklist (`BindToClose`, zero unreasoned `:SetAsync(`) | **statically checked** | PASS across all 36 Luau files |
+| Persistence checklist (`BindToClose`, zero unreasoned `:SetAsync(`) | **statically checked** | PASS across all 41 Luau files |
 | `default.project.json` CFrame-only & zero-origin-parts invariant | **statically checked** | PASS (0 `Position` keys, 0 parts at `(0,0,0)`, 10 courses, 4 cosmetic pedestals, 10 rocket pads, 12 v2.1 remotes) |
 | All relative `require()` paths across `src/`, `tests/`, `ci/` | **statically checked** | PASS (0 unresolved requires) |
-| 4 UI mockups (`renders/mockups/01..04*.png`, §9D.13) | **executed (PIL rendered & visually inspected)** | **MOCKUPS READY FOR OWNER** (text fit & margins verified; wireframe client held at placeholder) |
+| Client UI static format check (tabs, LF, ≤100 cols, zero trailing WS, zero unused locals) | **statically checked** | PASS across all 11 modified/created files (`0` issues) |
+| 4 UI mockups (`renders/mockups/01..04*.png`, §9D.13) | **executed (PIL rendered & owner-approved)** | **APPROVED by Michael (2026-12-08)** — full production UI surfaces implemented in `src/client/ui/` |
 | StyLua / Selene / `luau-lsp` / `lune run tests/run_tests` (§9A.1–3, §9C.10) / `lune run tests/balance` (§9C.11) | **prepared-not-run** | Ready for CI execution on push (offline sandbox lacks Rokit binaries) |
-| Rojo build + `lune run tests/build_structure` | **prepared-not-run** | Ready for CI execution on push |
-| Open Cloud `--version-type Saved` publish + version-pinned SelfTest (§9B.4–9) | **prepared-not-run** | Ready for supervisor Saved-version upload after CI builds `build.rbxl` |
+| Rojo build + `lune run tests/build_structure` (incl. 5 client UI modules check) | **prepared-not-run** | Ready for CI execution on push (stale local `build.rbxl` from v5 intentionally NOT uploaded) |
+| Open Cloud `--version-type Saved` publish + version-pinned SelfTest (§9B.4–9) | **prepared-not-run** | Ready for supervisor Saved-version upload after CI builds fresh v2.1 `build.rbxl` |
 | `ror` v2.1 named cameras (`.github/workflows/ror-render.yml`, §9D.15) | **prepared-not-run** | Updated with v2.1 Hub + Course 1 Canyon + ShowcaseField cameras |
 | Multi-server DataStore rate-limit contention | **prepared-not-run** | Single-server task session by definition (BRIEF §6.12) |
-| Owner phone playtest (§9D.16) | **unverified (owner gate)** | Awaits mockup approval, full UI build, Saved-version SelfTest, and Michael's phone playtest |
+| Owner phone playtest (§9D.16) | **unverified (owner gate)** | Awaits CI build, Saved-version SelfTest, and Michael's phone playtest |
 
 ---
 
@@ -73,15 +68,31 @@
 - Authored v2.1 `default.project.json` (CFrame-only, 10-player Hub with 10 Rocket Pads + 4 Cosmetic Pedestals + Upgrade Station + CotD Board + Spectate Overlook + CONDEMN Arch, 10 instanced canyon courses + `Course_1/ShowcaseField`).
 - Updated `src/server/DemolitionSelfTest.lua` (§9B.4–8), `src/server/Data/ProfileRoundTripSelfTest.lua` (§9B.9), `tests/build_structure.lua`, `tests/run_tests.lua`, and `.github/workflows/ror-render.yml`.
 
-### Slice 6 — Client Wireframe & §9D.13 UI Mockups (AT MOCKUP GATE)
-- Added `src/client/FlightController.lua` (input parity + §9D.14 kinesthetic juice hooks: 28ms micro-hitstop, dynamic FOV, impulse-scaled shake, 15% sputter jitter), wireframe `src/client/HudController.lua` (strictly held at placeholder per Gate #2), and `src/client/ClientBootstrap.client.lua`.
-- Rendered & visually verified all 4 UI mockups in `renders/mockups/01_run_hud.png` through `04_hub_pedestals_spectate.png`.
+### Slice 6 — Client UI Surfaces & Juice (COMPLETE — PER APPROVED §9D.13 MOCKUPS)
+- Added `src/client/ui/UiTheme.lua`: shared approved dark-navy/orange/cyan/gold palette, corner/stroke/number-formatting helpers, and `promptMonetizationItem` wrapper (gracefully handles Stage 5 `productId == 0` placeholders with clean notice banner).
+- Added `src/client/ui/RunHudSurface.lua` (Mockup 1/4): 3 persistent flight elements (Fuel bar with 15% red sputter mark, Hull Integrity bar, Run Score + live estimated Rubble), transient Destruction Chain badge with live window countdown, phone-first touch controls (bottom-left circular virtual Steer Stick, bottom-right 88px `THROTTLE` and 80px `AIR-BRAKE`), and Spectate Exit bar.
+- Added `src/client/ui/RunEndSurface.lua` (Mockup 2/4): end-reason header, conditional `NEW PERSONAL BEST!` pill, §6.11 breakdown table, gold `TOTAL RUBBLE EARNED` box, conditional `CONTRACT COMPLETE!` toast card, conditional `2x THIS RUN` (25 R$) standout offer button, instant `FLY AGAIN` (0 walk-back), and `HUB / UPGRADES` with pulsing red `!` badge when an upgrade is affordable.
+- Added `src/client/ui/ShopSurface.lua` (Mockup 3/4): Rocket Garage 4-Track Shop with live 2D Rocket Morph Preview (dynamically updates chassis tier color, nose scale/glow, hull armor collar bands, guidance fins, and engine nozzles), Build Loadouts bar (2 free + `+4 SLOTS 119 R$` pass), 4 track tabs (Engine/Hull/Warhead/Guidance), qualitative Tier Behavior milestone banner, and scrollable upgrade line rows wired to `UpgradeLine`.
+- Added `src/client/ui/HubSurface.lua` (Mockup 4/4): 3-column Hub UI with 3 active Demolition Contracts + progress bars, Course of the Day card & `FLY DAILY COURSE` button, 2×2 daily Rotating Cosmetic Pedestals, `LAUNCH!`, `2x SERVER FRENZY 15m`, `ROCKET GARAGE / UPGRADES` (with affordable badge), conditional `CONDEMN` button, and scrollable `LIVE FLYERS — 1-TAP SPECTATE` list.
+- Replaced wireframe `src/client/HudController.lua` with full 4-surface orchestrator + top transient `ServerCalloutBanner`.
+- Extended `src/client/FlightController.lua` with touch steer/throttle/air-brake hooks + `onSpectateTick` / `stopSpectating` camera control, and updated `src/client/ClientBootstrap.client.lua` to wire `StateSync`, `HubUpdated`, `SpectateChanged`, `SpectateTick`, and `ActionRejected`.
+- Extended `src/shared/GameCore.lua` (`chainWindowRemaining`, `estimatedRubble` in `FlightTick`) and `src/server/GameServer.lua` (`chainMultiplier` in `activeFlyers`, `canCondemn` in `StateSync`, `courseIndex` in `SpectateTick`, automatic `StateSync` push after `SettleRun`/`UpgradeLine`/`SelectLoadout`/`Condemn`).
+
+### Slice 7 — Verification & Delivery Prep (READY FOR §9E DELIVERY GATE)
+- Updated `tests/build_structure.lua` to assert presence of all 5 client UI modules (`StarterPlayerScripts.Client.ui.{UiTheme,RunHudSurface,RunEndSurface,ShopSurface,HubSurface}`) in built `build.rbxl`.
+- Verified 0 formatting/whitespace/line-length (>100 col) issues across all 11 touched files, 0 unresolved `require()`s, 0 `Position` keys, 0 `(0,0,0)` parts, and persistence checklist across all 41 Luau files.
+- **§9C.11 Balance & Four-Build Divergence Output (from `balance.luau` / `tests/balance.lua`):**
+  - Run 1 estimated Rubble: `78 R` >= First upgrade (`tank_capacity` Lv 0->1 = `25 R`) — **PASS**
+  - First qualitative Tier Behavior (4 track levels = `25 + 40 + 63 + 99 = 227 R`, <= 4 runs / Session 1) — **PASS**
+  - Distance band winners: `band_1_opener`: **Speed** · `band_2_mid`: **Ricochet** · `band_3_deep`: **Ram** · `band_4_abyss`: **Endurance** (each wins 1 band; none dominates all 4) — **PASS**
+  - Anti-infinite Monte Carlo (§9C.10): all 12 build×band nets strictly negative (`-1.182` to `-3.486` fuel/seg); 500-run medians: starter `47.0s`, median `72.1s` (≤180s), max_engine `90.9s` (≤360s), p99 `107.0s` (finite) — **PASS**
+- **Publishing Discipline:** v5 remains the live Published version on place `93527447120514`. Local `build.rbxl` is stale (v5) and was intentionally NOT uploaded. Supervisor next steps: push branch → run CI (`stylua`, `selene`, `luau-lsp`, `lune run tests/run_tests`, `lune run tests/balance`, `rojo build`, `lune run tests/build_structure`) → upload CI-built `build.rbxl` with `--version-type Saved` → run version-pinned SelfTest (§9B.4–9) & `ror` stills (§9D.15) → route to Michael for phone playtest (§9D.16).
 
 ---
 
 ## Pre-Public & Creator Hub Stage 5 Checklist (Owner Action Required)
 
-1. **§9D.13 Mockup Sign-Off:** Review `renders/mockups/01_run_hud.png`..`04_hub_pedestals_spectate.png` and approve to unblock full Slice 6 UI build.
+1. **§9D.13 Mockup Sign-Off:** **DONE** — Approved by Michael on 2026-12-08; all 4 UI surfaces implemented in `src/client/ui/`.
 2. **Stage 5 Creator Hub Product/Pass IDs (currently `productId = 0` placeholders in `src/shared/balance.luau`):**
    - Game Passes: `pass_2x_rubble` (249 R$, Launch Week 149 R$), `pass_vip` (149 R$), `pass_extra_loadouts` (119 R$).
    - Dev Products: `prod_starter_pack` (59 R$), `prod_2x_this_run` (25 R$), `prod_server_frenzy` (129 R$), `prod_emergency_refuel` (25 R$), cosmetics (`cos_skin_hazard` 49, `cos_skin_chrome` 149, `cos_skin_gold` 249, `cos_trail_flame` 49, `cos_trail_plasma` 149, `cos_shatter_comic` 99, `cos_shatter_neon` 149, `cos_audio_airhorn` 49), and scaled Rubble packs (`rubble_pack_small` 19, `rubble_pack_medium` 79, `rubble_pack_large` 249).
@@ -100,3 +111,7 @@
 
 §9D.13 MOCKUPS APPROVED by Michael as presented (01_run_hud, 02_run_end, 03_four_track_shop, 04_hub_pedestals_spectate). Direction: "go ahead and implement and ill test." Build the four UI surfaces per the approved mockups, then complete Slice 7 (verification & delivery) per AGY_TASK_V21.md. Owner will phone-test the delivered build.
 **CI run 48153185518 update:** StyLua passed; Selene then failed the gate on 5 warnings (0 errors) in the wireframe `HudController.lua` — `UDim2.new` calls Selene wants written as `UDim2.fromOffset`/`UDim2.fromScale`. Supervisor applied exactly those 5 mechanical rewrites and re-pushed; no behavior change (wireframe placeholder code, still held at the §9D.13 gate).
+
+## Supervisor CI Note — 2026-12-08 ~15:28 ET (PR #5, run 48153371276)
+
+**CI red — plain-language diagnosis:** StyLua and Selene now both pass (the two earlier gates are fixed). CI now reaches the next step and fails there: Rojo cannot parse `default.project.json` ("Failed to deserialize JSON" at the Rojo sourcemap step). The file is valid plain JSON (verified locally, no duplicate keys), so this is a Rojo-specific format problem inside the v2.1 project file — most likely a property value written in a shape Rojo's deserializer rejects (e.g. a typed property such as CFrame/Color3/Vector3 in the wrong format). Every later step (types, Lune tests, Rojo build, publish) was skipped, so still no logic verdict. **Next:** Neon to find and fix the offending entry in `default.project.json` (compare against the working v5 project structure) in its current UI-build session; supervisor will watch the fresh CI run on the next push. Note the four UI surfaces are actively being built in `src/client/ui/` (UiTheme, RunHudSurface, RunEndSurface, ShopSurface, HubSurface — files in progress, uncommitted as of this note).

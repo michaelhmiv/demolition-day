@@ -105,14 +105,22 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 	if sess == nil then
 		return nil
 	end
-	local activeFlyers: { { userId: number, name: string, distance: number, courseIndex: number } } =
-		{}
+	local activeFlyers: {
+		{
+			userId: number,
+			name: string,
+			distance: number,
+			chainMultiplier: number,
+			courseIndex: number,
+		}
+	} = {}
 	for uid, other in core.sessions do
 		if other.activeRun ~= nil and not other.activeRun.ended then
 			table.insert(activeFlyers, {
 				userId = uid,
 				name = other.name,
 				distance = math.floor(other.activeRun.distance),
+				chainMultiplier = other.activeRun.chainMultiplier,
 				courseIndex = other.courseIndex,
 			})
 		end
@@ -126,6 +134,7 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		frenzyActiveUntil = core.frenzy.activeUntil,
 		activeFlyers = activeFlyers,
 		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
+		canCondemn = MetaSystem.canCondemn(sess.profile),
 	}
 end
 
@@ -272,6 +281,7 @@ function GameServer.start()
 					serverEvent:FireClient(specPlayer, "SpectateTick", {
 						targetUserId = player.UserId,
 						targetName = player.Name,
+						courseIndex = if sess ~= nil then sess.courseIndex else 1,
 						pos = state.pos,
 						distance = state.distance,
 						chainMultiplier = state.chainMultiplier,
@@ -349,6 +359,10 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
+		local snap = makeStateSnapshot(player.UserId)
+		if snap ~= nil then
+			serverEvent:FireClient(player, "StateSync", snap)
+		end
 		flushCallouts(serverEvent)
 	end)
 
@@ -357,6 +371,10 @@ function GameServer.start()
 		if ok then
 			refreshHubRocketPad(player.UserId)
 			Telemetry.logEconomyEvent(player, "upgrade_line", tostring(payload.lineId), res.cost)
+			local snap = makeStateSnapshot(player.UserId)
+			if snap ~= nil then
+				serverEvent:FireClient(player, "StateSync", snap)
+			end
 		end
 		return { ok = ok, reason = reason, data = res }
 	end
@@ -364,6 +382,12 @@ function GameServer.start()
 	selectLoadoutFn.OnServerInvoke = function(player: Player, payload: any)
 		local ok, reason, res =
 			GameCore.handleSelectLoadout(core, player.UserId, payload, os.clock())
+		if ok then
+			local snap = makeStateSnapshot(player.UserId)
+			if snap ~= nil then
+				serverEvent:FireClient(player, "StateSync", snap)
+			end
+		end
 		return { ok = ok, reason = reason, data = res }
 	end
 
@@ -372,6 +396,10 @@ function GameServer.start()
 		if ok then
 			refreshHubRocketPad(player.UserId)
 			Telemetry.logEconomyEvent(player, "condemn", "prestige", res.condemnLevel)
+			local snap = makeStateSnapshot(player.UserId)
+			if snap ~= nil then
+				serverEvent:FireClient(player, "StateSync", snap)
+			end
 		end
 		return { ok = ok, reason = reason, data = res }
 	end

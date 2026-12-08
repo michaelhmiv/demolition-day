@@ -94,4 +94,21 @@ for _, desc in ws:GetDescendants() do
 end
 check(originParts == 0, "Found BaseParts at (0,0,0): " .. tostring(originParts))
 
+local sp = game:GetService("StarterPlayer")
+local sps = sp:FindFirstChild("StarterPlayerScripts")
+local client = if sps ~= nil then sps:FindFirstChild("Client") else nil
+check(client ~= nil, "StarterPlayerScripts.Client missing")
+local ui = if client ~= nil then client:FindFirstChild("ui") else nil
+check(ui ~= nil, "StarterPlayerScripts.Client.ui missing")
+local requiredUi = {
+	"UiTheme",
+	"RunHudSurface",
+	"RunEndSurface",
+	"ShopSurface",
+	"HubSurface",
+}
+for _, name in requiredUi do
+	check(ui:FindFirstChild(name) ~= nil, "Missing client UI module: " .. name)
+end
+
 print(string.format("build_structure PASS (%d assertions)", assertions))
