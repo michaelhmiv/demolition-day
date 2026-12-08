@@ -20,11 +20,15 @@ local Server = ServerScriptService:WaitForChild("Server")
 local Data = Server:WaitForChild("Data")
 local ProfileStore = require(Data:WaitForChild("ProfileStore"))
 local ProfileRoundTripSelfTest = require(Data:WaitForChild("ProfileRoundTripSelfTest"))
+local DemolitionSelfTest = require(Server:WaitForChild("DemolitionSelfTest"))
+local GameServer = require(Server:WaitForChild("GameServer"))
 
 ProfileStore.start()
+GameServer.start()
 
 if SelfTest.IsEnabled() then
 	SelfTest.RegisterCheck(ProfileRoundTripSelfTest.check)
+	DemolitionSelfTest.registerAll()
 	for _, result in SelfTest.RunAll() do
 		print(
 			string.format(
@@ -37,4 +41,4 @@ if SelfTest.IsEnabled() then
 	end
 end
 
-print(string.format("[roblox-pipeline] server bootstrap ok (skeleton v%s)", Version.string()))
+print(string.format("[demolition-day] server bootstrap ok (v%s)", Version.string()))

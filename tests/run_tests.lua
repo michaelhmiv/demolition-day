@@ -1,21 +1,17 @@
 --!nonstrict
 --[[
-	Lune test runner — pipeline skeleton.
+	Lune test runner — Demolition Day.
 
 	Run with: lune run tests/run_tests
-
-	Each `*.spec.lua` module in this directory returns an array of cases,
-	{ name = string, run = () -> () }; a case fails by erroring (use assert).
-	The runner errors at the end if anything failed, so the process exit code
-	is non-zero and CI can gate on it.
-
-	This file deliberately uses only base Luau globals (no Lune-only APIs), so
-	it stays inside the same Selene std as the shipped code.
 ]]
 
 local specs = {
 	require("./smoke.spec"),
 	require("./profile_core.spec"),
+	require("./economy.spec"),
+	require("./damage_model.spec"),
+	require("./field_generator.spec"),
+	require("./abuse_matrix.spec"),
 }
 
 local passed = 0
