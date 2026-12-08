@@ -48,7 +48,12 @@ function HudController.init()
 	hud.Visible = false
 	hud.Parent = screen
 
-	local function makeLabel(name: string, xScale: number, widthScale: number, text: string): TextLabel
+	local function makeLabel(
+		name: string,
+		xScale: number,
+		widthScale: number,
+		text: string
+	): TextLabel
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = name
 		lbl.Size = UDim2.new(widthScale, -8, 1, -8)
@@ -168,7 +173,11 @@ function HudController.onFlightTick(state: { [string]: any })
 		local pct = math.floor((state.fuel / math.max(1, state.maxFuel)) * 100 + 0.5)
 		fuelLabel.Text = string.format("FUEL %d%%%s", pct, if state.sputterActive then " !" else "")
 	end
-	if hullLabel ~= nil and type(state.integrity) == "number" and type(state.maxIntegrity) == "number" then
+	if
+		hullLabel ~= nil
+		and type(state.integrity) == "number"
+		and type(state.maxIntegrity) == "number"
+	then
 		local pct = math.floor((state.integrity / math.max(1, state.maxIntegrity)) * 100 + 0.5)
 		hullLabel.Text = string.format("HULL %d%%", pct)
 	end

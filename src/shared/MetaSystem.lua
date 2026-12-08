@@ -52,7 +52,9 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 
 	local pool = balance.CONTRACTS.TEMPLATES
 	local rng = CanyonGenerator.createRng(
-		(profile.ContractsCompleted or 0) * 997 + (profile.LifetimeRuns or 0) * 31 + (seedOffset or 17)
+		(profile.ContractsCompleted or 0) * 997
+			+ (profile.LifetimeRuns or 0) * 31
+			+ (seedOffset or 17)
 	)
 
 	while #active < balance.CONTRACTS.ACTIVE_COUNT do
@@ -194,10 +196,7 @@ function MetaSystem.settleCotD(
 	end
 
 	local thresholdReward = 0
-	if
-		runScore >= balance.COTD.DAILY_SCORE_THRESHOLD
-		and profile.CotDRewardedDate ~= utcDate
-	then
+	if runScore >= balance.COTD.DAILY_SCORE_THRESHOLD and profile.CotDRewardedDate ~= utcDate then
 		profile.CotDRewardedDate = utcDate
 		thresholdReward = balance.COTD.DAILY_THRESHOLD_RUBBLE
 		profile.Rubble = math.floor((profile.Rubble or 0) + thresholdReward)
@@ -277,7 +276,14 @@ function MetaSystem.applyRunSummary(
 	-- Conditional "2x This Run" impulse offer (BRIEF §8): new PB OR > 1.5x recent avg
 	local offer2x = false
 	if summary.finalRubble > 0 then
-		if isNewPB or (recentAvg > 0 and summary.finalRubble >= recentAvg * balance.IMPULSE_2X_THIS_RUN.RECENT_AVG_THRESHOLD_MULT) then
+		if
+			isNewPB
+			or (
+				recentAvg > 0
+				and summary.finalRubble
+					>= recentAvg * balance.IMPULSE_2X_THIS_RUN.RECENT_AVG_THRESHOLD_MULT
+			)
+		then
 			offer2x = true
 		end
 	end
@@ -319,7 +325,11 @@ function MetaSystem.buildDistanceGates(
 				table.insert(gates, {
 					id = "gate_hub_" .. tostring(idx),
 					kind = "hub_leader",
-					label = string.format("%s'S BEST — %dm", string.upper(leader.name), math.floor(leader.bestDistance)),
+					label = string.format(
+						"%s'S BEST — %dm",
+						string.upper(leader.name),
+						math.floor(leader.bestDistance)
+					),
 					distance = leader.bestDistance,
 					ownerUserId = leader.userId,
 				})
@@ -372,7 +382,10 @@ function MetaSystem.computeScaledRubblePack(profile: { [string]: any }, itemId: 
 end
 
 -- Redeem code processor (idempotent per code).
-function MetaSystem.tryRedeemCode(profile: { [string]: any }, rawCode: string): (boolean, string, number)
+function MetaSystem.tryRedeemCode(
+	profile: { [string]: any },
+	rawCode: string
+): (boolean, string, number)
 	if type(rawCode) ~= "string" then
 		return false, "invalid_code", 0
 	end

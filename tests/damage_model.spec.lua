@@ -9,8 +9,14 @@ return {
 		name = "resting contact (impulse <= threshold) deals zero damage and zero hull cost",
 		run = function()
 			local stats = TrackSystem.computeStats(TrackSystem.defaultLevels())
-			assert(DamageModel.computeDirectDamage("glass", 4, stats.massClass) == 0, "glass threshold")
-			assert(DamageModel.computeDirectDamage("wood", 14, stats.massClass) == 0, "wood threshold")
+			assert(
+				DamageModel.computeDirectDamage("glass", 4, stats.massClass) == 0,
+				"glass threshold"
+			)
+			assert(
+				DamageModel.computeDirectDamage("wood", 14, stats.massClass) == 0,
+				"wood threshold"
+			)
 			local hullCost = DamageModel.computeHullCost("wood", 14, stats, false, false)
 			assert(hullCost == 0, "resting contact must cost 0 hull")
 		end,
@@ -35,7 +41,10 @@ return {
 			assert(gEval.reaction == "shatter" and gEval.remainingHealth == 0, "glass must shatter")
 
 			local sEval = DamageModel.evaluateReaction("stone", 165, 165, 90, stats, false, true)
-			assert(sEval.usedAblative == true and sEval.hullCost == 0, "Ablative must negate first stone hull cost")
+			assert(
+				sEval.usedAblative == true and sEval.hullCost == 0,
+				"Ablative must negate first stone hull cost"
+			)
 			local sEval2 = DamageModel.evaluateReaction("stone", 165, 165, 90, stats, false, false)
 			assert(sEval2.hullCost > 0, "subsequent stone hit must cost hull")
 		end,
@@ -44,10 +53,18 @@ return {
 		name = "swept hit detection catches fast rocket against thin 2-stud glass panel",
 		run = function()
 			local boxes = {
-				{ id = "thin_glass", center = { 0, 20, -50 }, size = { 12, 10, 2 }, materialId = "glass" },
+				{
+					id = "thin_glass",
+					center = { 0, 20, -50 },
+					size = { 12, 10, 2 },
+					materialId = "glass",
+				},
 			}
 			local hits = HitDetection.sweepField({ 0, 20, -40 }, { 0, 20, -65 }, 2.0, boxes)
-			assert(#hits == 1 and hits[1].id == "thin_glass", "fast rocket must not tunnel through thin glass")
+			assert(
+				#hits == 1 and hits[1].id == "thin_glass",
+				"fast rocket must not tunnel through thin glass"
+			)
 		end,
 	},
 }

@@ -30,9 +30,14 @@ local function checkFullRunLifecycle(): SelfTest.CheckResult
 	local profile = ProfileCore.defaultData()
 	GameCore.addPlayer(core, 1001, "SelfTestPilot", profile)
 
-	local okStart, _, info = GameCore.handleStartRun(core, 1001, { isCotD = false }, 10, "2026-12-08")
+	local okStart, _, info =
+		GameCore.handleStartRun(core, 1001, { isCotD = false }, 10, "2026-12-08")
 	if not okStart or info == nil or not info.isFirstRun then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "failed to start Run 1" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "failed to start Run 1",
+		}
 	end
 
 	local sess = core.sessions[1001]
@@ -42,33 +47,65 @@ local function checkFullRunLifecycle(): SelfTest.CheckResult
 	end
 
 	-- Step flight and trigger impacts on segment 1 to build a Destruction Chain
-	GameCore.handleFlightIntent(core, 1001, { runId = run.runId, steerX = 0, steerY = 0, throttle = 1.0, airBrake = false }, 0.1, 10.2)
+	GameCore.handleFlightIntent(
+		core,
+		1001,
+		{ runId = run.runId, steerX = 0, steerY = 0, throttle = 1.0, airBrake = false },
+		0.1,
+		10.2
+	)
 	local seg1 = run.segments[1]
 	for _, p in seg1.parts do
-		GameCore.handleReportImpact(core, 1001, { runId = run.runId, segmentIndex = 1, partId = p.id, impulse = 45 }, 10.3 + _ * 0.05)
+		GameCore.handleReportImpact(
+			core,
+			1001,
+			{ runId = run.runId, segmentIndex = 1, partId = p.id, impulse = 45 },
+			10.3 + _ * 0.05
+		)
 	end
 	if run.maxChainMultiplier < 2 then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "Destruction Chain did not escalate" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "Destruction Chain did not escalate",
+		}
 	end
 
 	-- End reason 1: fuel
 	RunCore.endRun(run, "fuel")
-	local okSettle, _, settleRes = GameCore.handleSettleRun(core, 1001, { runId = run.runId }, 12.0, "2026-12-08")
+	local okSettle, _, settleRes =
+		GameCore.handleSettleRun(core, 1001, { runId = run.runId }, 12.0, "2026-12-08")
 	if not okSettle or settleRes == nil or settleRes.summary.endReason ~= "fuel" then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "fuel end settle failed" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "fuel end settle failed",
+		}
 	end
 	local expectedBase, expectedFinal = RunCore.computePayout(run, 1.0, false, false)
-	if settleRes.summary.baseRubble ~= expectedBase or settleRes.summary.finalRubble ~= expectedFinal then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "payout mismatch vs locked formula" }
+	if
+		settleRes.summary.baseRubble ~= expectedBase
+		or settleRes.summary.finalRubble ~= expectedFinal
+	then
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "payout mismatch vs locked formula",
+		}
 	end
 
 	-- Spend on all 4 tracks and verify stat changes
 	profile.Rubble = 500
 	local beforeStats = TrackSystem.computeStats(profile.TrackLevels)
 	for _, lineId in { "tank_capacity", "max_integrity", "mass_class", "turn_rate" } do
-		local okUp = GameCore.handleUpgradeLine(core, 1001, { lineId = lineId }, 13.0 + #lineId * 0.2)
+		local okUp =
+			GameCore.handleUpgradeLine(core, 1001, { lineId = lineId }, 13.0 + #lineId * 0.2)
 		if not okUp then
-			return { name = "§9B.4 full run lifecycle", passed = false, detail = "upgrade failed for " .. lineId }
+			return {
+				name = "§9B.4 full run lifecycle",
+				passed = false,
+				detail = "upgrade failed for " .. lineId,
+			}
 		end
 	end
 	local afterStats = TrackSystem.computeStats(profile.TrackLevels)
@@ -78,27 +115,60 @@ local function checkFullRunLifecycle(): SelfTest.CheckResult
 		or afterStats.massClass <= beforeStats.massClass
 		or afterStats.turnRate <= beforeStats.turnRate
 	then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "4-track stats did not increase" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "4-track stats did not increase",
+		}
 	end
 
 	-- Instant Fly Again generates a new seed & exercise integrity + ground end reasons
-	local okAgain, _, info2 = GameCore.handleStartRun(core, 1001, { isCotD = false }, 20.0, "2026-12-08")
+	local okAgain, _, info2 =
+		GameCore.handleStartRun(core, 1001, { isCotD = false }, 20.0, "2026-12-08")
 	if not okAgain or info2 == nil or info2.seed == info.seed then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "Fly Again did not produce fresh seed" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "Fly Again did not produce fresh seed",
+		}
 	end
 	RunCore.endRun(sess.activeRun :: RunCore.RunState, "integrity")
-	local okS2 = GameCore.handleSettleRun(core, 1001, { runId = (sess.activeRun :: RunCore.RunState).runId }, 21.0, "2026-12-08")
+	local okS2 = GameCore.handleSettleRun(
+		core,
+		1001,
+		{ runId = (sess.activeRun :: RunCore.RunState).runId },
+		21.0,
+		"2026-12-08"
+	)
 	if not okS2 then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "integrity end settle failed" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "integrity end settle failed",
+		}
 	end
 	local okAgain3 = GameCore.handleStartRun(core, 1001, { isCotD = false }, 22.0, "2026-12-08")
 	if not okAgain3 then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "3rd run start failed" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "3rd run start failed",
+		}
 	end
 	RunCore.endRun(sess.activeRun :: RunCore.RunState, "ground")
-	local okS3 = GameCore.handleSettleRun(core, 1001, { runId = (sess.activeRun :: RunCore.RunState).runId }, 23.0, "2026-12-08")
+	local okS3 = GameCore.handleSettleRun(
+		core,
+		1001,
+		{ runId = (sess.activeRun :: RunCore.RunState).runId },
+		23.0,
+		"2026-12-08"
+	)
 	if not okS3 then
-		return { name = "§9B.4 full run lifecycle", passed = false, detail = "ground end settle failed" }
+		return {
+			name = "§9B.4 full run lifecycle",
+			passed = false,
+			detail = "ground end settle failed",
+		}
 	end
 
 	return {
@@ -117,7 +187,11 @@ local function checkNetworkingAbuseMatrix(): SelfTest.CheckResult
 	-- wrong-type
 	local ok1, r1 = GameCore.handleStartRun(core, 2001, "bad_payload", 10, "2026-12-08")
 	if ok1 or r1 ~= "wrong_type" then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "wrong-type not rejected" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "wrong-type not rejected",
+		}
 	end
 
 	-- valid start + nan intent rejected
@@ -132,13 +206,22 @@ local function checkNetworkingAbuseMatrix(): SelfTest.CheckResult
 		10.5
 	)
 	if okNan or rNan ~= "nan_or_invalid_intent" then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "NaN intent not rejected" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "NaN intent not rejected",
+		}
 	end
 
 	-- burst rate limit
-	local okBurst, rBurst = GameCore.handleStartRun(core, 2001, { isCotD = false }, 10.05, "2026-12-08")
+	local okBurst, rBurst =
+		GameCore.handleStartRun(core, 2001, { isCotD = false }, 10.05, "2026-12-08")
 	if okBurst or rBurst ~= "rate_limited" then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "burst not rate-limited" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "burst not rate-limited",
+		}
 	end
 
 	-- stale nonce
@@ -150,17 +233,29 @@ local function checkNetworkingAbuseMatrix(): SelfTest.CheckResult
 		11.0
 	)
 	if okStale or rStale ~= "stale_run_nonce" then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "stale nonce not rejected" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "stale nonce not rejected",
+		}
 	end
 
 	-- two-players spectate + leave-cleanup
 	local okSpec = GameCore.handleSpectateTarget(core, 2002, { targetUserId = 2001 }, 11.0)
 	if not okSpec then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "spectate target failed" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "spectate target failed",
+		}
 	end
 	GameCore.removePlayer(core, 2001)
 	if core.sessions[2002].spectatingUserId ~= nil then
-		return { name = "§9B.5 networking abuse matrix", passed = false, detail = "leave-cleanup left dangling spectator" }
+		return {
+			name = "§9B.5 networking abuse matrix",
+			passed = false,
+			detail = "leave-cleanup left dangling spectator",
+		}
 	end
 
 	return {
@@ -173,7 +268,11 @@ end
 -- §9B.6: Payout & monetization integrity.
 local function checkPayoutAndMonetizationIntegrity(): SelfTest.CheckResult
 	if not Monetization.verifyNoPowerCatalog() then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "power item found in §8 catalog" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "power item found in §8 catalog",
+		}
 	end
 
 	local core = GameCore.create()
@@ -184,53 +283,98 @@ local function checkPayoutAndMonetizationIntegrity(): SelfTest.CheckResult
 
 	-- 1. Emergency Refuel: 1st succeeds & marks nonQualifying; 2nd rejected
 	RunCore.endRun(run, "fuel")
-	local ref1 = GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_1", "prod_emergency_refuel", 100)
+	local ref1 =
+		GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_1", "prod_emergency_refuel", 100)
 	if not ref1.granted or not run.nonQualifying then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "1st Emergency Refuel failed" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "1st Emergency Refuel failed",
+		}
 	end
 	RunCore.endRun(run, "fuel")
-	local ref2 = GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_2", "prod_emergency_refuel", 105)
+	local ref2 =
+		GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_2", "prod_emergency_refuel", 105)
 	if ref2.granted then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "2nd Emergency Refuel was not blocked" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "2nd Emergency Refuel was not blocked",
+		}
 	end
 
 	-- Settle continued run -> must NOT set BestDistance!
 	run.distance = 9999
 	GameCore.handleSettleRun(core, 3001, { runId = run.runId }, 110, "2026-12-08")
 	if p.BestDistance ~= 0 then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "continued run overwrote BestDistance" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "continued run overwrote BestDistance",
+		}
 	end
 
 	-- 2. Replayed 2x This Run receipt pays 0 twice
 	local d1 = GameCore.handleProcessReceipt(core, 3001, "rcpt_2x_1", "prod_2x_this_run", 112)
 	local d2 = GameCore.handleProcessReceipt(core, 3001, "rcpt_2x_1", "prod_2x_this_run", 113)
 	if not d1.granted or d2.granted or d2.rubbleGranted ~= 0 then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "replayed 2x This Run receipt granted twice" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "replayed 2x This Run receipt granted twice",
+		}
 	end
 
 	-- 3. Starter Pack blocks second purchase
 	local sp1 = GameCore.handleProcessReceipt(core, 3001, "rcpt_sp_1", "prod_starter_pack", 115)
 	local sp2 = GameCore.handleProcessReceipt(core, 3001, "rcpt_sp_2", "prod_starter_pack", 116)
 	if not sp1.granted or sp2.granted then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "Starter Pack allowed second purchase" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "Starter Pack allowed second purchase",
+		}
 	end
 
 	-- 4. Server Frenzy applies & expires on timer
 	local fr = GameCore.handleProcessReceipt(core, 3001, "rcpt_fr_1", "prod_server_frenzy", 200)
-	if not fr.granted or not Monetization.isFrenzyActive(core.frenzy, 500) or Monetization.isFrenzyActive(core.frenzy, 1200) then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "Server Frenzy timer failed" }
+	if
+		not fr.granted
+		or not Monetization.isFrenzyActive(core.frenzy, 500)
+		or Monetization.isFrenzyActive(core.frenzy, 1200)
+	then
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "Server Frenzy timer failed",
+		}
 	end
 
 	-- 5. Course of the Day rejects custom build & rejects Emergency Refuel
-	local okCustom = GameCore.handleStartRun(core, 3001, { isCotD = true, useCustomBuild = true }, 250, "2026-12-08")
+	local okCustom = GameCore.handleStartRun(
+		core,
+		3001,
+		{ isCotD = true, useCustomBuild = true },
+		250,
+		"2026-12-08"
+	)
 	if okCustom then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "CotD accepted non-loaner build" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "CotD accepted non-loaner build",
+		}
 	end
 	GameCore.handleStartRun(core, 3001, { isCotD = true }, 252, "2026-12-08")
 	RunCore.endRun(core.sessions[3001].activeRun :: RunCore.RunState, "fuel")
-	local refCotd = GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_cotd", "prod_emergency_refuel", 255)
+	local refCotd =
+		GameCore.handleProcessReceipt(core, 3001, "rcpt_ref_cotd", "prod_emergency_refuel", 255)
 	if refCotd.granted then
-		return { name = "§9B.6 monetization integrity", passed = false, detail = "CotD allowed Emergency Refuel" }
+		return {
+			name = "§9B.6 monetization integrity",
+			passed = false,
+			detail = "CotD allowed Emergency Refuel",
+		}
 	end
 
 	return {
@@ -245,7 +389,11 @@ local function checkPhysicsBudget(): SelfTest.CheckResult
 	FieldBuilder.ensureCollisionGroups()
 	local built = FieldBuilder.createCourseContainer(1, 4001, 4242)
 	if built == nil then
-		return { name = "§9B.7 physics budget", passed = false, detail = "Courses/Course_1 folder missing" }
+		return {
+			name = "§9B.7 physics budget",
+			passed = false,
+			detail = "Courses/Course_1 folder missing",
+		}
 	end
 
 	for segIdx = 1, 6 do
@@ -276,13 +424,20 @@ local function checkPhysicsBudget(): SelfTest.CheckResult
 	FieldBuilder.clearCourse(1)
 
 	if remaining > 2 then
-		return { name = "§9B.7 physics budget", passed = false, detail = "passed segments did not despawn" }
+		return {
+			name = "§9B.7 physics budget",
+			passed = false,
+			detail = "passed segments did not despawn",
+		}
 	end
 
 	return {
 		name = "§9B.7 physics budget",
 		passed = true,
-		detail = string.format("awakeCount=%d <= 150; passed segments despawned cleanly", built.awakeCount),
+		detail = string.format(
+			"awakeCount=%d <= 150; passed segments despawned cleanly",
+			built.awakeCount
+		),
 	}
 end
 
@@ -300,7 +455,11 @@ local function checkTeachingStretch(): SelfTest.CheckResult
 			hasNonGlassOnSeg1 = true
 		end
 		if p.position[2] < 10 then
-			return { name = "§9B.8 teaching stretch", passed = false, detail = "ground-danger geometry in teaching stretch" }
+			return {
+				name = "§9B.8 teaching stretch",
+				passed = false,
+				detail = "ground-danger geometry in teaching stretch",
+			}
 		end
 	end
 

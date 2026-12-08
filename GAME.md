@@ -89,3 +89,9 @@
 4. **Content maturity questionnaire:** Update Universe `10781248815` from `AGE_RATING_13_PLUS` to **Ages 9+ / Mild** (BRIEF §2).
 5. **CI secrets & variables:** Configure `ROBLOX_API_KEY`, `ROBLOX_UNIVERSE_ID=10781248815`, `ROBLOX_PLACE_ID=93527447120514`, `ROBLOX_TEST_UNIVERSE_ID=10781248815`, `ROBLOX_TEST_PLACE_ID=93527447120514`.
 6. **Discovery assets (§11) & Phone Playtest (§9D.16):** Icon/thumbnail sign-off and fresh-account phone playtest verdict before Published publish over v5.
+
+---
+
+## Supervisor CI Note — 2026-12-08 (PR #5, run 48152923524)
+
+**CI red — plain-language diagnosis:** The first CI run on PR #5 failed at the very first gate, the StyLua format check. The new v2.1 code was functionally untouched by this failure — StyLua only objected to formatting (long lines it wants wrapped, table layouts it wants expanded). Every later step (Selene, types, Lune tests, Rojo build) was skipped, so there is no logic verdict from that run yet. **Fix applied by supervisor:** ran the pinned StyLua 2.6.0 formatter over `src` and `tests` (`stylua --check` now passes clean locally) and pushed the formatting-only commit to PR #5 for a fresh CI run.

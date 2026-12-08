@@ -22,7 +22,15 @@ type RocketStats = TrackSystem.RocketStats
 
 local DamageModel = {}
 
-export type PartRole = "support" | "wall" | "roof" | "core" | "prop" | "tanker" | "depot" | "explosive"
+export type PartRole =
+	"support"
+	| "wall"
+	| "roof"
+	| "core"
+	| "prop"
+	| "tanker"
+	| "depot"
+	| "explosive"
 
 export type FieldPartSpec = {
 	id: string,
@@ -264,10 +272,7 @@ function DamageModel.evaluateReaction(
 	}
 end
 
-local function isSupportBroken(
-	runtime: SegmentRuntimeState,
-	partState: PartRuntimeState
-): boolean
+local function isSupportBroken(runtime: SegmentRuntimeState, partState: PartRuntimeState): boolean
 	local deps = partState.spec.supportedBy
 	if #deps == 0 then
 		return false
@@ -363,7 +368,7 @@ function DamageModel.applyImpact(
 	local precisionMult = 1.0
 	if target.spec.isCore then
 		precisionMult = balance.PAYOUT.CORE_PRECISION_MULTIPLIER
-			* (target.spec.coreValueMult or 1.0)
+				* (target.spec.coreValueMult or 1.0)
 			+ stats.weakPointBonus
 	elseif target.spec.isWeakPoint then
 		precisionMult = balance.PAYOUT.WEAK_POINT_MULTIPLIER + stats.weakPointBonus * 0.6

@@ -100,7 +100,11 @@ function FieldBuilder.clearCourse(courseIndex: number)
 	end
 end
 
-function FieldBuilder.createCourseContainer(courseIndex: number, ownerUserId: number, seed: number): BuiltCourse?
+function FieldBuilder.createCourseContainer(
+	courseIndex: number,
+	ownerUserId: number,
+	seed: number
+): BuiltCourse?
 	local course = getCourseFolder(courseIndex)
 	if course == nil then
 		return nil
@@ -221,7 +225,8 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		col.Color = Color3.fromRGB(165, 243, 252)
 		col.Transparency = 0.72
 		col.Size = Vector3.new(u.height, u.radius * 2, u.radius * 2)
-		col.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3]) * CFrame.Angles(0, 0, math.rad(90))
+		col.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
+			* CFrame.Angles(0, 0, math.rad(90))
 		col:SetAttribute("ToyKind", "updraft")
 		col.Parent = segFolder
 	end
@@ -404,11 +409,17 @@ function FieldBuilder.buildRocketMorphModel(
 	nose.Name = "WarheadNose"
 	nose.Anchored = true
 	nose.CanCollide = false
-	nose.Material = if morph.warheadGlowIntensity > 0.3 then Enum.Material.Neon else Enum.Material.Metal
+	nose.Material = if morph.warheadGlowIntensity > 0.3
+		then Enum.Material.Neon
+		else Enum.Material.Metal
 	nose.Color = if morph.hullNoseReinforced
 		then Color3.fromRGB(239, 68, 68)
 		else Color3.fromRGB(220, 110, 60)
-	nose.Size = Vector3.new(2.0 * morph.warheadTipScale, 2.8 * morph.warheadTipScale, 2.0 * morph.warheadTipScale)
+	nose.Size = Vector3.new(
+		2.0 * morph.warheadTipScale,
+		2.8 * morph.warheadTipScale,
+		2.0 * morph.warheadTipScale
+	)
 	nose.CFrame = originCFrame * CFrame.new(0, 9.2, 0)
 	nose.Parent = model
 

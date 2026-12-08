@@ -144,8 +144,7 @@ function RunCore.ensureSegmentsAhead(run: RunState, currentSegIndex: number, loo
 		local nextIdx = run.highestSegmentGenerated + 1
 		local plan = CanyonGenerator.generateSegment(run.seed, nextIdx, run.isFirstRun)
 		run.segments[nextIdx] = plan
-		run.runtimes[nextIdx] =
-			DamageModel.createSegmentRuntime(nextIdx, plan.themeId, plan.parts)
+		run.runtimes[nextIdx] = DamageModel.createSegmentRuntime(nextIdx, plan.themeId, plan.parts)
 		run.highestSegmentGenerated = nextIdx
 	end
 	-- Despawn passed segments strictly behind the player (BRIEF §6.8, §7.3)
@@ -272,13 +271,20 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 
 	local steerX = math.clamp(sanitizeFinite(intent.steerX, 0), -1, 1)
 	local steerY = math.clamp(sanitizeFinite(intent.steerY, 0), -1, 1)
-	local throttle = math.clamp(sanitizeFinite(intent.throttle, f.CRUISE_THROTTLE), f.MIN_THROTTLE, f.MAX_THROTTLE)
+	local throttle = math.clamp(
+		sanitizeFinite(intent.throttle, f.CRUISE_THROTTLE),
+		f.MIN_THROTTLE,
+		f.MAX_THROTTLE
+	)
 	local airBrake = intent.airBrake == true
 
 	run.elapsed += safeDt
 
 	-- Expire Destruction Chain on empty air past window (BRIEF §6.5)
-	if run.chainHits > 0 and (run.elapsed - run.lastHitTime) > balance.DESTRUCTION_CHAIN.WINDOW_SECONDS then
+	if
+		run.chainHits > 0
+		and (run.elapsed - run.lastHitTime) > balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+	then
 		run.chainHits = 0
 		run.chainMultiplier = 1
 	end
@@ -408,7 +414,11 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 end
 
 -- Server-authoritative pickup collection (idempotent; cannot double-collect).
-function RunCore.collectPickup(run: RunState, pickupId: string, segmentIndexHint: number?): (boolean, string, number)
+function RunCore.collectPickup(
+	run: RunState,
+	pickupId: string,
+	segmentIndexHint: number?
+): (boolean, string, number)
 	if not run.active or run.ended or run.collectedPickups[pickupId] then
 		return false, "unavailable", 0
 	end
@@ -513,7 +523,11 @@ function RunCore.reportImpact(
 	end
 
 	-- Shockwave tier behavior: first impact each run adds bonus splash collapse
-	if run.shockwaveAvailable and run.stats.behaviors.warhead_shockwave and outcome.appliedDamage > 0 then
+	if
+		run.shockwaveAvailable
+		and run.stats.behaviors.warhead_shockwave
+		and outcome.appliedDamage > 0
+	then
 		run.shockwaveAvailable = false
 		outcome.effectiveScoreDamage *= 1.25
 	end
@@ -564,7 +578,8 @@ function RunCore.reportImpact(
 		run.integrity = math.min(run.maxIntegrity, run.integrity + shieldGain)
 	end
 
-	local structPayout = math.floor(outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
+	local structPayout =
+		math.floor(outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
 	if structPayout > run.bestSingleStructurePayout then
 		run.bestSingleStructurePayout = structPayout
 	end
@@ -600,7 +615,7 @@ function RunCore.endRun(run: RunState, reason: EndReason)
 	run.active = false
 	run.ended = true
 	run.endReason = reason
-	run.awaitingContinue = (not run.isCotD)
+	run.awaitingContinue = not run.isCotD
 		and (reason == "fuel" or reason == "integrity")
 		and (run.emergencyRefuelsUsed < balance.EMERGENCY_REFUEL.MAX_PER_RUN)
 end

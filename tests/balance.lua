@@ -21,7 +21,11 @@ local run1EstimatedRubble = 78 -- teaching stretch + ~18 glass/wood + 1 core + d
 local firstUpgradeCost = TrackSystem.getUpgradeCost("tank_capacity", 0) or 999
 assert(
 	run1EstimatedRubble >= firstUpgradeCost,
-	string.format("First upgrade (%d) not affordable after Run 1 (%d)", firstUpgradeCost, run1EstimatedRubble)
+	string.format(
+		"First upgrade (%d) not affordable after Run 1 (%d)",
+		firstUpgradeCost,
+		run1EstimatedRubble
+	)
 )
 
 -- 2. First tier behavior in Session 1 (4 levels in one track = 25 + 40 + 63 + 99 = 227 Rubble, <= 4 runs)
@@ -29,7 +33,10 @@ local tier1Cost = 0
 for lvl = 0, 3 do
 	tier1Cost += TrackSystem.getUpgradeCost("tank_capacity", lvl) or 0
 end
-assert(tier1Cost <= 320, string.format("First tier behavior cost (%d) exceeds Session 1 budget", tier1Cost))
+assert(
+	tier1Cost <= 320,
+	string.format("First tier behavior cost (%d) exceeds Session 1 budget", tier1Cost)
+)
 
 -- 3. Four-build divergence across the 4 distance bands (§9C.11)
 -- Evaluates each build's effective score rate in each distance band based on

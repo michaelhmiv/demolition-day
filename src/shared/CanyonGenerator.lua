@@ -141,7 +141,10 @@ function CanyonGenerator.pickArchetype(seed: number, segmentIndex: number, theme
 	return chosen
 end
 
-local function pickMaterial(rng: Rng, weights: { glass: number, wood: number, stone: number, steel: number }): string
+local function pickMaterial(
+	rng: Rng,
+	weights: { glass: number, wood: number, stone: number, steel: number }
+): string
 	local r = CanyonGenerator.nextFloat(rng)
 	local acc = weights.glass
 	if r < acc then
@@ -349,7 +352,13 @@ function CanyonGenerator.generateSegment(
 	local safeMinY = balance.FLIGHT.GROUND_LETHAL_Y + 6.5 -- reachable legal geometry above ground
 	local safeMaxY = balance.FLIGHT.CANYON_CEILING_Y - 14
 
-	local function addBuildingUnit(unitIdx: number, cx: number, cz: number, matId: string, hasCore: boolean)
+	local function addBuildingUnit(
+		unitIdx: number,
+		cx: number,
+		cz: number,
+		matId: string,
+		hasCore: boolean
+	)
 		structureCount += 1
 		local u = string.format("%su%d_", prefix, unitIdx)
 		local supL = u .. "supL"
@@ -360,19 +369,67 @@ function CanyonGenerator.generateSegment(
 		local baseY = 6
 		table.insert(
 			parts,
-			makePart(supL, "support", matId, { cx - 5, baseY, cz }, { 2.5, 12, 2.5 }, true, true, false, {}, 1, nil)
+			makePart(
+				supL,
+				"support",
+				matId,
+				{ cx - 5, baseY, cz },
+				{ 2.5, 12, 2.5 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
 		)
 		table.insert(
 			parts,
-			makePart(supR, "support", matId, { cx + 5, baseY, cz }, { 2.5, 12, 2.5 }, true, true, false, {}, 1, nil)
+			makePart(
+				supR,
+				"support",
+				matId,
+				{ cx + 5, baseY, cz },
+				{ 2.5, 12, 2.5 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
 		)
 		table.insert(
 			parts,
-			makePart(wallF, "wall", "glass", { cx, baseY + 1, cz + 2.5 }, { 8, 10, 2.0 }, false, false, false, { supL, supR }, 2, nil)
+			makePart(
+				wallF,
+				"wall",
+				"glass",
+				{ cx, baseY + 1, cz + 2.5 },
+				{ 8, 10, 2.0 },
+				false,
+				false,
+				false,
+				{ supL, supR },
+				2,
+				nil
+			)
 		)
 		table.insert(
 			parts,
-			makePart(roof, "roof", matId, { cx, baseY + 7, cz }, { 13, 2.2, 7 }, false, false, false, { supL, supR }, 2, nil)
+			makePart(
+				roof,
+				"roof",
+				matId,
+				{ cx, baseY + 7, cz },
+				{ 13, 2.2, 7 },
+				false,
+				false,
+				false,
+				{ supL, supR },
+				2,
+				nil
+			)
 		)
 		if hasCore then
 			table.insert(
@@ -421,7 +478,10 @@ function CanyonGenerator.generateSegment(
 	end
 
 	-- Environmental toy: chain-reaction propane explosive prop (BRIEF §6.4b)
-	if archetypeId == "explosive_depot" or CanyonGenerator.nextFloat(rng) < band.explosiveChance then
+	if
+		archetypeId == "explosive_depot"
+		or CanyonGenerator.nextFloat(rng) < band.explosiveChance
+	then
 		local ex = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.75)
 		local ez = zStart - segLen * 0.45
 		table.insert(
@@ -498,7 +558,9 @@ function CanyonGenerator.generateSegment(
 			else "risk"
 		local px = if lineType == "natural"
 			then (CanyonGenerator.nextFloat(rng) * 2 - 1) * 14
-			elseif lineType == "detour" then (if CanyonGenerator.nextFloat(rng) < 0.5 then -26 else 26)
+			elseif lineType == "detour" then (if CanyonGenerator.nextFloat(rng) < 0.5
+				then -26
+				else 26)
 			else (CanyonGenerator.nextFloat(rng) * 2 - 1) * 18
 		local py = if lineType == "risk"
 			then safeMinY + 3.5

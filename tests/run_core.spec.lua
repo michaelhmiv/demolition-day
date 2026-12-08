@@ -21,7 +21,11 @@ return {
 
 			-- Fly empty air past WINDOW_SECONDS (2.8s)
 			for _ = 1, 35 do
-				RunCore.step(run, 0.1, { steerX = 0, steerY = 0.2, throttle = 1.0, airBrake = false })
+				RunCore.step(
+					run,
+					0.1,
+					{ steerX = 0, steerY = 0.2, throttle = 1.0, airBrake = false }
+				)
 			end
 			assert(run.chainMultiplier == 1 and run.chainHits == 0, "chain must reset on empty air")
 		end,
@@ -38,7 +42,11 @@ return {
 			-- 2. Ground end
 			local rGround = RunCore.createRun(2, 102, TrackSystem.defaultLevels(), false, false)
 			rGround.pos[2] = balance.FLIGHT.GROUND_LETHAL_Y - 1
-			RunCore.step(rGround, 0.1, { steerX = 0, steerY = -1, throttle = 1.0, airBrake = false })
+			RunCore.step(
+				rGround,
+				0.1,
+				{ steerX = 0, steerY = -1, throttle = 1.0, airBrake = false }
+			)
 			assert(rGround.ended and rGround.endReason == "ground", "expected ground end")
 
 			-- 3. Integrity end + exact §6.11 payout formula
@@ -57,9 +65,15 @@ return {
 					+ 0.5
 			)
 			local expectedFinal = math.floor(expectedBase * 1.25 * 2.0 + 0.5)
-			assert(summary.baseRubble == expectedBase, "baseRubble must match locked §6.11 formula")
+			assert(
+				summary.baseRubble == expectedBase,
+				"baseRubble must match locked §6.11 formula"
+			)
 			assert(summary.finalRubble == expectedFinal, "finalRubble must match CONDEMN * 2x")
-			assert(RunCore.settleRun(rInt, 1.25, true, false) == nil, "replayed settle must return nil")
+			assert(
+				RunCore.settleRun(rInt, 1.25, true, false) == nil,
+				"replayed settle must return nil"
+			)
 		end,
 	},
 }

@@ -20,9 +20,19 @@ return {
 			local segsPerSeed = 1000 -- 10 * 1000 = 10,000 segments
 			local totalSegs = 0
 
-			local bandCounts: { [string]: { total: number, fuelSlots: number, shieldSlots: number, tankers: number, depots: number } } = {}
+			local bandCounts: {
+				[string]: {
+					total: number,
+					fuelSlots: number,
+					shieldSlots: number,
+					tankers: number,
+					depots: number,
+				},
+			} =
+				{}
 			for _, b in balance.DISTANCE_BANDS do
-				bandCounts[b.id] = { total = 0, fuelSlots = 0, shieldSlots = 0, tankers = 0, depots = 0 }
+				bandCounts[b.id] =
+					{ total = 0, fuelSlots = 0, shieldSlots = 0, tankers = 0, depots = 0 }
 			end
 
 			for _, seed in seeds do
@@ -36,11 +46,17 @@ return {
 
 					-- 1. Fixed theme rotation holds
 					local expectedTheme = CanyonGenerator.getThemeForSegment(segIdx)
-					assert(seg.themeId == expectedTheme, "theme rotation violated at seg " .. tostring(segIdx))
+					assert(
+						seg.themeId == expectedTheme,
+						"theme rotation violated at seg " .. tostring(segIdx)
+					)
 
 					-- 2. No repeats within 8 segments
 					for _, prevArch in recent8 do
-						assert(prevArch ~= seg.archetypeId, "archetype repeated within 8 segments: " .. seg.archetypeId)
+						assert(
+							prevArch ~= seg.archetypeId,
+							"archetype repeated within 8 segments: " .. seg.archetypeId
+						)
 					end
 					table.insert(recent8, seg.archetypeId)
 					if #recent8 > 8 then
@@ -61,7 +77,10 @@ return {
 								count += 1
 							end
 						end
-						assert(count >= 5, "fewer than 5 distinct archetypes in 20-seg window: " .. tostring(count))
+						assert(
+							count >= 5,
+							"fewer than 5 distinct archetypes in 20-seg window: " .. tostring(count)
+						)
 					end
 
 					-- 4. Density variance inside config band per 50-segment window
@@ -80,7 +99,10 @@ return {
 							varSum += (v - mean) ^ 2
 						end
 						local stdDev = math.sqrt(varSum / 50)
-						assert(stdDev >= 0.3 and stdDev <= 2.2, "density stdDev out of band: " .. tostring(stdDev))
+						assert(
+							stdDev >= 0.3 and stdDev <= 2.2,
+							"density stdDev out of band: " .. tostring(stdDev)
+						)
 					end
 
 					-- 5. Legal reachable geometry above ground
@@ -89,11 +111,17 @@ return {
 					local maxX = balance.FLIGHT.CANYON_HALF_WIDTH
 					for _, slot in seg.pickups do
 						assert(math.abs(slot.position[1]) <= maxX, "pickup X out of canyon")
-						assert(slot.position[2] >= minY and slot.position[2] <= maxY, "pickup Y out of bounds")
+						assert(
+							slot.position[2] >= minY and slot.position[2] <= maxY,
+							"pickup Y out of bounds"
+						)
 					end
 					for _, u in seg.updrafts do
 						assert(math.abs(u.position[1]) <= maxX, "updraft X out of canyon")
-						assert(u.position[2] >= minY and u.position[2] <= maxY, "updraft Y out of bounds")
+						assert(
+							u.position[2] >= minY and u.position[2] <= maxY,
+							"updraft Y out of bounds"
+						)
 					end
 
 					-- Accumulate band stats
@@ -124,10 +152,16 @@ return {
 				if bc.total >= 100 then
 					local obsFuel = bc.fuelSlots / bc.total
 					local expFuel = band.slotChance * band.slotWeights.fuel
-					assert(math.abs(obsFuel - expFuel) <= 0.045, "fuel slot rate drift in " .. band.id)
+					assert(
+						math.abs(obsFuel - expFuel) <= 0.045,
+						"fuel slot rate drift in " .. band.id
+					)
 
 					local obsTanker = bc.tankers / bc.total
-					assert(math.abs(obsTanker - band.tankerChance) <= 0.035, "tanker rate drift in " .. band.id)
+					assert(
+						math.abs(obsTanker - band.tankerChance) <= 0.035,
+						"tanker rate drift in " .. band.id
+					)
 				end
 			end
 		end,

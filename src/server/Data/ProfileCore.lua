@@ -270,14 +270,18 @@ local migrations: { [number]: (ProfileData) -> ProfileData } = {
 		-- RedeemedCodes, BestDistance, LifetimePartsBroken, LifetimeRubbleEarned.
 		-- Convert v5 ProjectileTier / LauncherTier investment into a small Rubble refund
 		-- so returning v5 testers start cleanly on the v2.1 4-track system.
-		local projTier = if isFinite(data.ProjectileTier) then math.max(1, data.ProjectileTier) else 1
+		local projTier = if isFinite(data.ProjectileTier)
+			then math.max(1, data.ProjectileTier)
+			else 1
 		local launchTier = if isFinite(data.LauncherTier) then math.max(1, data.LauncherTier) else 1
 		local refund = ((projTier - 1) + (launchTier - 1)) * 75
 		if refund > 0 then
 			local curRubble = if isFinite(data.Rubble) then data.Rubble else 0
 			data.Rubble = curRubble + refund
 		end
-		if isFinite(data.BestShotDestruction) and (data.BestScore == nil or data.BestScore == 0) then
+		if
+			isFinite(data.BestShotDestruction) and (data.BestScore == nil or data.BestScore == 0)
+		then
 			data.BestScore = math.max(0, math.floor(data.BestShotDestruction))
 		end
 		if isFinite(data.LifetimeShots) and data.LifetimeShots > 0 then

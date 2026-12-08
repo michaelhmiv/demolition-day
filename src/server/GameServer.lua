@@ -62,7 +62,9 @@ local function refreshHubRocketPad(userId: number)
 	end
 	local hub = Workspace:FindFirstChild("Hub")
 	local pads = if hub ~= nil then hub:FindFirstChild("RocketPads") else nil
-	local pad = if pads ~= nil then pads:FindFirstChild("Pad_" .. tostring(sess.courseIndex)) else nil
+	local pad = if pads ~= nil
+		then pads:FindFirstChild("Pad_" .. tostring(sess.courseIndex))
+		else nil
 	if pad == nil or not pad:IsA("BasePart") then
 		return
 	end
@@ -103,7 +105,8 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 	if sess == nil then
 		return nil
 	end
-	local activeFlyers: { { userId: number, name: string, distance: number, courseIndex: number } } = {}
+	local activeFlyers: { { userId: number, name: string, distance: number, courseIndex: number } } =
+		{}
 	for uid, other in core.sessions do
 		if other.activeRun ~= nil and not other.activeRun.ended then
 			table.insert(activeFlyers, {
@@ -208,12 +211,20 @@ function GameServer.start()
 		local ok, reason, info =
 			GameCore.handleStartRun(core, player.UserId, payload, os.clock(), getUtcDate())
 		if not ok or info == nil then
-			serverEvent:FireClient(player, "ActionRejected", { action = "StartRun", reason = reason })
+			serverEvent:FireClient(
+				player,
+				"ActionRejected",
+				{ action = "StartRun", reason = reason }
+			)
 			return
 		end
 		local sess = core.sessions[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil then
-			local built = FieldBuilder.createCourseContainer(sess.courseIndex, player.UserId, sess.activeRun.seed)
+			local built = FieldBuilder.createCourseContainer(
+				sess.courseIndex,
+				player.UserId,
+				sess.activeRun.seed
+			)
 			if built ~= nil then
 				builtCourses[player.UserId] = built
 				for segIdx, plan in sess.activeRun.segments do
@@ -243,7 +254,8 @@ function GameServer.start()
 		local sess = core.sessions[player.UserId]
 		local built = builtCourses[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil and built ~= nil then
-			local curSeg = math.max(1, math.floor(sess.activeRun.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+			local curSeg =
+				math.max(1, math.floor(sess.activeRun.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
 			for segIdx, plan in sess.activeRun.segments do
 				FieldBuilder.buildSegment(built, plan)
 				local _ = segIdx
@@ -270,14 +282,21 @@ function GameServer.start()
 	end)
 
 	reportImpactEv.OnServerEvent:Connect(function(player: Player, payload: any)
-		local ok, _reason, res = GameCore.handleReportImpact(core, player.UserId, payload, os.clock())
+		local ok, _reason, res =
+			GameCore.handleReportImpact(core, player.UserId, payload, os.clock())
 		if not ok or res == nil then
 			return
 		end
 		local built = builtCourses[player.UserId]
 		if built ~= nil and type(payload) == "table" and type(payload.segmentIndex) == "number" then
 			for _, change in res.outcome.crackedChanges do
-				FieldBuilder.applyCrackAndBreak(built, math.floor(payload.segmentIndex), change.partId, change.crackState, nil)
+				FieldBuilder.applyCrackAndBreak(
+					built,
+					math.floor(payload.segmentIndex),
+					change.partId,
+					change.crackState,
+					nil
+				)
 			end
 		end
 		serverEvent:FireClient(player, "ImpactResolved", res)
@@ -285,7 +304,8 @@ function GameServer.start()
 	end)
 
 	collectPickupEv.OnServerEvent:Connect(function(player: Player, payload: any)
-		local ok, _kind, res = GameCore.handleCollectPickup(core, player.UserId, payload, os.clock())
+		local ok, _kind, res =
+			GameCore.handleCollectPickup(core, player.UserId, payload, os.clock())
 		if ok then
 			serverEvent:FireClient(player, "PickupCollected", res)
 		end
@@ -295,7 +315,11 @@ function GameServer.start()
 		local ok, reason, res =
 			GameCore.handleSettleRun(core, player.UserId, payload, os.clock(), getUtcDate())
 		if not ok or res == nil then
-			serverEvent:FireClient(player, "ActionRejected", { action = "SettleRun", reason = reason })
+			serverEvent:FireClient(
+				player,
+				"ActionRejected",
+				{ action = "SettleRun", reason = reason }
+			)
 			return
 		end
 		local summary = res.summary
@@ -317,7 +341,11 @@ function GameServer.start()
 				local score = math.floor(summary.damageDealt + summary.distance * 2 + 0.5)
 				updateOrderedLeaderboard("CotD_" .. getUtcDate(), player.UserId, score)
 			else
-				updateOrderedLeaderboard("WeeklyDist_" .. getUtcWeekKey(), player.UserId, summary.distance)
+				updateOrderedLeaderboard(
+					"WeeklyDist_" .. getUtcWeekKey(),
+					player.UserId,
+					summary.distance
+				)
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
@@ -334,7 +362,8 @@ function GameServer.start()
 	end
 
 	selectLoadoutFn.OnServerInvoke = function(player: Player, payload: any)
-		local ok, reason, res = GameCore.handleSelectLoadout(core, player.UserId, payload, os.clock())
+		local ok, reason, res =
+			GameCore.handleSelectLoadout(core, player.UserId, payload, os.clock())
 		return { ok = ok, reason = reason, data = res }
 	end
 
@@ -350,23 +379,35 @@ function GameServer.start()
 	redeemCodeFn.OnServerInvoke = function(player: Player, payload: any)
 		local ok, reason, res = GameCore.handleRedeemCode(core, player.UserId, payload, os.clock())
 		if ok then
-			Telemetry.logEconomyEvent(player, "redeem_code", tostring(payload.code), res.rubbleGranted)
+			Telemetry.logEconomyEvent(
+				player,
+				"redeem_code",
+				tostring(payload.code),
+				res.rubbleGranted
+			)
 		end
 		return { ok = ok, reason = reason, data = res }
 	end
 
 	spectateTargetEv.OnServerEvent:Connect(function(player: Player, payload: any)
-		local ok, reason, res = GameCore.handleSpectateTarget(core, player.UserId, payload, os.clock())
+		local ok, reason, res =
+			GameCore.handleSpectateTarget(core, player.UserId, payload, os.clock())
 		if ok then
 			Telemetry.logEconomyEvent(player, "spectate", tostring(res.targetUserId), 1)
 			serverEvent:FireClient(player, "SpectateChanged", res)
 		else
-			serverEvent:FireClient(player, "ActionRejected", { action = "SpectateTarget", reason = reason })
+			serverEvent:FireClient(
+				player,
+				"ActionRejected",
+				{ action = "SpectateTarget", reason = reason }
+			)
 		end
 	end)
 
 	-- MarketplaceService §8 ProcessReceipt wiring (product IDs filled at Stage 5)
-	MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): Enum.ProductPurchaseDecision
+	MarketplaceService.ProcessReceipt = function(
+		receiptInfo: { [string]: any }
+	): Enum.ProductPurchaseDecision
 		local userId = receiptInfo.PlayerId :: number
 		local productId = receiptInfo.ProductId :: number
 		local receiptId = tostring(receiptInfo.PurchaseId)
@@ -382,11 +423,17 @@ function GameServer.start()
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
 
-		local outcome = GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
+		local outcome =
+			GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
 		local buyer = playersById[userId]
 		if outcome.granted or outcome.reason == "already_processed" then
 			if buyer ~= nil and outcome.granted then
-				Telemetry.logEconomyEvent(buyer, "purchase_" .. matchedItemId, receiptId, outcome.rubbleGranted)
+				Telemetry.logEconomyEvent(
+					buyer,
+					"purchase_" .. matchedItemId,
+					receiptId,
+					outcome.rubbleGranted
+				)
 				local snap = makeStateSnapshot(userId)
 				if snap ~= nil then
 					serverEvent:FireClient(buyer, "StateSync", snap)

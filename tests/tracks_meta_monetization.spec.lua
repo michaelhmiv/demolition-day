@@ -13,10 +13,19 @@ return {
 		run = function()
 			assert(#balance.UPGRADE_LINES == 18, "expected 18 upgrade lines across 4 tracks")
 			local starterMorph = TrackSystem.computeMorph(TrackSystem.defaultLevels())
-			assert(starterMorph.chassisTier == 0 and starterMorph.engineNozzleCount == 1, "starter must be Bottle Rocket")
+			assert(
+				starterMorph.chassisTier == 0 and starterMorph.engineNozzleCount == 1,
+				"starter must be Bottle Rocket"
+			)
 			local maxMorph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("cotd_loaner"))
-			assert(maxMorph.chassisTier == 4 and maxMorph.engineNozzleCount == 4, "maxed rocket must morph to tier 4")
-			assert(maxMorph.hullArmorPlates == 3 and maxMorph.guidanceStabilizers == 4, "fittings must scale")
+			assert(
+				maxMorph.chassisTier == 4 and maxMorph.engineNozzleCount == 4,
+				"maxed rocket must morph to tier 4"
+			)
+			assert(
+				maxMorph.hullArmorPlates == 3 and maxMorph.guidanceStabilizers == 4,
+				"fittings must scale"
+			)
 		end,
 	},
 	{
@@ -67,9 +76,18 @@ return {
 			p.BestDistance = 3200
 			p.LifetimeDamageDealt = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD
 			local ok, _, lvl = MetaSystem.tryCondemn(p)
-			assert(ok and lvl == 1 and p.CondemnMultiplier == 1.25, "CONDEMN level 1 must give 1.25x")
-			assert(p.Rubble == 0 and p.TrackLevels.tank_capacity == 0, "CONDEMN must reset Rubble and tracks")
-			assert(p.OwnedSkins.gold == true and p.BestDistance == 3200, "CONDEMN must preserve cosmetics and PB")
+			assert(
+				ok and lvl == 1 and p.CondemnMultiplier == 1.25,
+				"CONDEMN level 1 must give 1.25x"
+			)
+			assert(
+				p.Rubble == 0 and p.TrackLevels.tank_capacity == 0,
+				"CONDEMN must reset Rubble and tracks"
+			)
+			assert(
+				p.OwnedSkins.gold == true and p.BestDistance == 3200,
+				"CONDEMN must preserve cosmetics and PB"
+			)
 		end,
 	},
 	{
@@ -114,7 +132,10 @@ return {
 				profile = p,
 				activeRun = run,
 			})
-			assert(not rCotd.granted and rCotd.reason == "disabled_on_cotd", "Emergency Refuel must be blocked on CotD")
+			assert(
+				not rCotd.granted and rCotd.reason == "disabled_on_cotd",
+				"Emergency Refuel must be blocked on CotD"
+			)
 		end,
 	},
 }

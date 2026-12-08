@@ -40,13 +40,25 @@ return {
 			assert(rec ~= nil and data ~= nil, "migration claim failed")
 			assert(rec.schema == 3, "migrated schema must be 3")
 			-- Refund: ((3-1) + (2-1)) * 75 = 225 -> 400 + 225 = 625
-			assert(data.Rubble == 625, "expected 625 Rubble after v5 tier refund, got " .. tostring(data.Rubble))
-			assert(data.CondemnLevel == 2 and data.CondemnMultiplier == 1.5, "CONDEMN must be preserved")
+			assert(
+				data.Rubble == 625,
+				"expected 625 Rubble after v5 tier refund, got " .. tostring(data.Rubble)
+			)
+			assert(
+				data.CondemnLevel == 2 and data.CondemnMultiplier == 1.5,
+				"CONDEMN must be preserved"
+			)
 			assert(data.OwnedSkins.gold == true, "OwnedSkins must be preserved")
 			assert(data.Owns2xRubble == true, "Owns2xRubble must be preserved")
 			assert(data.BestDistance == 980, "BestDistance must be preserved")
-			assert(data.HasCompletedFirstRun == true, "returning v5 player must skip teaching stretch")
-			assert(data.ProjectileTier == nil and data.LauncherTier == nil, "obsolete v5 keys must be removed")
+			assert(
+				data.HasCompletedFirstRun == true,
+				"returning v5 player must skip teaching stretch"
+			)
+			assert(
+				data.ProjectileTier == nil and data.LauncherTier == nil,
+				"obsolete v5 keys must be removed"
+			)
 		end,
 	},
 	{
@@ -59,7 +71,10 @@ return {
 			assert(dirty.Rubble == 0, "NaN Rubble must repair to 0")
 			assert(dirty.BestDistance == 0, "Inf BestDistance must repair to 0")
 			local cleaned = ProfileCore.sanitize({ ok = 42, bad = 0 / 0, inf = math.huge })
-			assert(cleaned.ok == 42 and cleaned.bad == nil and cleaned.inf == nil, "sanitize must drop NaN/inf")
+			assert(
+				cleaned.ok == 42 and cleaned.bad == nil and cleaned.inf == nil,
+				"sanitize must drop NaN/inf"
+			)
 		end,
 	},
 	{

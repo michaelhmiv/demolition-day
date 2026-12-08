@@ -16,7 +16,8 @@ return {
 			assert(not okBad and rBad == "wrong_type", "wrong-type must fail")
 
 			-- valid
-			local okStart, _, info = GameCore.handleStartRun(core, 1, { isCotD = false }, 10, "2026-12-08")
+			local okStart, _, info =
+				GameCore.handleStartRun(core, 1, { isCotD = false }, 10, "2026-12-08")
 			assert(okStart and info ~= nil, "valid StartRun must succeed")
 
 			-- nan
@@ -30,12 +31,14 @@ return {
 			assert(not okNan and rNan == "nan_or_invalid_intent", "NaN must be rejected")
 
 			-- burst
-			local okBurst, rBurst = GameCore.handleStartRun(core, 1, { isCotD = false }, 10.05, "2026-12-08")
+			local okBurst, rBurst =
+				GameCore.handleStartRun(core, 1, { isCotD = false }, 10.05, "2026-12-08")
 			assert(not okBurst and rBurst == "rate_limited", "burst must be rate-limited")
 
 			-- yield-race
 			core.sessions[1].inFlightOp = true
-			local okRace, rRace = GameCore.handleUpgradeLine(core, 1, { lineId = "tank_capacity" }, 11.0)
+			local okRace, rRace =
+				GameCore.handleUpgradeLine(core, 1, { lineId = "tank_capacity" }, 11.0)
 			assert(not okRace and rRace == "yield_race", "yield-race must be blocked")
 			core.sessions[1].inFlightOp = false
 
@@ -54,7 +57,10 @@ return {
 			assert(okSpec, "P2 must be able to spectate active flyer P1")
 			GameCore.removePlayer(core, 1)
 			assert(core.sessions[1] == nil, "P1 must be removed")
-			assert(core.sessions[2].spectatingUserId == nil, "P2 spectate target must clear on P1 leave")
+			assert(
+				core.sessions[2].spectatingUserId == nil,
+				"P2 spectate target must clear on P1 leave"
+			)
 		end,
 	},
 }

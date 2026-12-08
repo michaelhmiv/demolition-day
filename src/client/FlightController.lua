@@ -133,10 +133,8 @@ function FlightController.onFlightTick(state: { [string]: any })
 	local oy = (math.random() - 0.5) * mag
 	local rocketPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
 	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = CFrame.lookAt(
-		rocketPos + Vector3.new(ox, 6 + oy, 18),
-		rocketPos + Vector3.new(0, 1, -24)
-	)
+	cam.CFrame =
+		CFrame.lookAt(rocketPos + Vector3.new(ox, 6 + oy, 18), rocketPos + Vector3.new(0, 1, -24))
 end
 
 -- §9D.14 micro-hitstop (20-35ms) + impulse-scaled shake on stone/core breaks

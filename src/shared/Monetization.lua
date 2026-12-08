@@ -152,15 +152,33 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 	if ctx.itemId == "pass_2x_rubble" then
 		profile.Owns2xRubble = true
 		profile.ProcessedReceipts[ctx.receiptId] = true
-		return { granted = true, reason = "ok", rubbleGranted = 0, triggeredFrenzy = false, triggeredRefuel = false }
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
 	elseif ctx.itemId == "pass_vip" then
 		profile.OwnsVIP = true
 		profile.ProcessedReceipts[ctx.receiptId] = true
-		return { granted = true, reason = "ok", rubbleGranted = 0, triggeredFrenzy = false, triggeredRefuel = false }
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
 	elseif ctx.itemId == "pass_extra_loadouts" then
 		profile.OwnsExtraLoadouts = true
 		profile.ProcessedReceipts[ctx.receiptId] = true
-		return { granted = true, reason = "ok", rubbleGranted = 0, triggeredFrenzy = false, triggeredRefuel = false }
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
 	end
 
 	-- 2. One-Time Starter Pack (strictly 1x/account per §8 & §9B.6)

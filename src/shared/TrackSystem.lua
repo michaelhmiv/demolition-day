@@ -281,15 +281,9 @@ function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
 		hullArmorPlates = math.min(3, math.floor(sums.hull / 7)),
 		hullNoseReinforced = sums.hull >= 4,
 		warheadTipScale = 1.0 + math.min(0.55, sums.warhead * 0.018),
-		warheadPayloadFins = if sums.warhead >= 12
-			then 4
-			elseif sums.warhead >= 4 then 2
-			else 0,
+		warheadPayloadFins = if sums.warhead >= 12 then 4 elseif sums.warhead >= 4 then 2 else 0,
 		warheadGlowIntensity = math.min(1.0, sums.warhead / 25),
-		guidanceStabilizers = if sums.guidance >= 10
-			then 4
-			elseif sums.guidance >= 3 then 2
-			else 0,
+		guidanceStabilizers = if sums.guidance >= 10 then 4 elseif sums.guidance >= 3 then 2 else 0,
 		guidanceVectorVanes = sums.guidance >= 4,
 	}
 end

@@ -57,11 +57,13 @@ return {
 
 					-- (ii) Shield/integrity balance on optimal damage line (2 wood/stone impacts per segment)
 					local expShieldGain = (
-						band.slotChance * band.slotWeights.shield * balance.PICKUPS.SHIELD_CELL_BASE_RESTORE
+						band.slotChance
+							* band.slotWeights.shield
+							* balance.PICKUPS.SHIELD_CELL_BASE_RESTORE
 						+ band.depotChance * balance.PICKUPS.DEPOT_SHIELD_BASE_RESTORE
 					)
-						* band.scarcityMult
-						* stats.shieldPotencyMult
+							* band.scarcityMult
+							* stats.shieldPotencyMult
 						+ stats.hullRegenPerSec * segTime
 					local avgHullDamagePerSeg = 6.5 + (1 - band.scarcityMult) * 14.0
 					local netHullPerSeg = expShieldGain - avgHullDamagePerSeg
@@ -93,15 +95,14 @@ return {
 							* segTime
 							* (1 - upFrac * (1 - balance.FLIGHT.UPDRAFT_FUEL_SAVE_FACTOR))
 						local gain = 0
-						if CanyonGenerator.nextFloat(rng) < band.slotChance * band.slotWeights.fuel then
-							gain += balance.PICKUPS.FUEL_CELL_BASE_RESTORE
-								* band.scarcityMult
-								* stats.cellPotencyMult
+						if
+							CanyonGenerator.nextFloat(rng)
+							< band.slotChance * band.slotWeights.fuel
+						then
+							gain += balance.PICKUPS.FUEL_CELL_BASE_RESTORE * band.scarcityMult * stats.cellPotencyMult
 						end
 						if CanyonGenerator.nextFloat(rng) < band.tankerChance then
-							gain += balance.PICKUPS.TANKER_FUEL_BASE_RESTORE
-								* band.scarcityMult
-								* stats.cellPotencyMult
+							gain += balance.PICKUPS.TANKER_FUEL_BASE_RESTORE * band.scarcityMult * stats.cellPotencyMult
 						end
 						if fuel + gain - burn <= 0 then
 							elapsed += segTime * math.max(0, fuel / math.max(0.001, burn))
@@ -120,9 +121,15 @@ return {
 				local p99 = runLengths[math.floor(#runLengths * 0.99)]
 				assert(p99 < 600, string.format("%s p99 not finite/bounded: %.1fs", buildName, p99))
 				if buildName == "median" then
-					assert(median <= 180, string.format("median build run too long: %.1fs > 180s", median))
+					assert(
+						median <= 180,
+						string.format("median build run too long: %.1fs > 180s", median)
+					)
 				elseif buildName == "max_engine" then
-					assert(median <= 360, string.format("max_engine build run too long: %.1fs > 360s", median))
+					assert(
+						median <= 360,
+						string.format("max_engine build run too long: %.1fs > 360s", median)
+					)
 				end
 			end
 		end,

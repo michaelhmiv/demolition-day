@@ -56,7 +56,10 @@ check(hub ~= nil, "Workspace.Hub missing")
 check(hub:FindFirstChild("SpawnLocation") ~= nil, "Hub.SpawnLocation missing")
 check(hub:FindFirstChild("CosmeticPedestals") ~= nil, "Hub.CosmeticPedestals missing")
 check(hub:FindFirstChild("RocketPads") ~= nil, "Hub.RocketPads missing")
-check(#hub:FindFirstChild("CosmeticPedestals"):GetChildren() == 4, "Expected 4 rotating cosmetic pedestals")
+check(
+	#hub:FindFirstChild("CosmeticPedestals"):GetChildren() == 4,
+	"Expected 4 rotating cosmetic pedestals"
+)
 check(#hub:FindFirstChild("RocketPads"):GetChildren() == 10, "Expected 10 rocket pads")
 
 local courses = ws:FindFirstChild("Courses")

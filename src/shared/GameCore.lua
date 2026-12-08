@@ -151,7 +151,10 @@ function GameCore.removePlayer(core: CoreState, userId: number)
 	core.sessions[userId] = nil
 end
 
-function GameCore.getHubLeaders(core: CoreState, excludeUserId: number): { { userId: number, name: string, bestDistance: number } }
+function GameCore.getHubLeaders(
+	core: CoreState,
+	excludeUserId: number
+): { { userId: number, name: string, bestDistance: number } }
 	local list: { { userId: number, name: string, bestDistance: number } } = {}
 	for uid, sess in core.sessions do
 		if uid ~= excludeUserId then
@@ -209,13 +212,8 @@ function GameCore.handleStartRun(
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
 
-	local run = RunCore.createRun(
-		session.runNonce,
-		seed,
-		session.profile.TrackLevels,
-		isFirstRun,
-		isCotD
-	)
+	local run =
+		RunCore.createRun(session.runNonce, seed, session.profile.TrackLevels, isFirstRun, isCotD)
 	session.activeRun = run
 	session.inFlightOp = false
 
@@ -227,17 +225,19 @@ function GameCore.handleStartRun(
 		if isCotD then 4800 else nil
 	)
 
-	return true, "ok", {
-		runId = run.runId,
-		seed = run.seed,
-		courseIndex = session.courseIndex,
-		isFirstRun = run.isFirstRun,
-		isCotD = run.isCotD,
-		isLoaner = run.isLoaner,
-		maxFuel = run.maxFuel,
-		maxIntegrity = run.maxIntegrity,
-		gates = gates,
-	}
+	return true,
+		"ok",
+		{
+			runId = run.runId,
+			seed = run.seed,
+			courseIndex = session.courseIndex,
+			isFirstRun = run.isFirstRun,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			maxFuel = run.maxFuel,
+			maxIntegrity = run.maxIntegrity,
+			gates = gates,
+		}
 end
 
 -- Server-authoritative flight intent step.
@@ -258,7 +258,11 @@ function GameCore.handleFlightIntent(
 	if not isFiniteNumber(payload.runId) or payload.runId ~= session.runNonce then
 		return false, "stale_run_nonce", nil
 	end
-	if not isFiniteNumber(payload.steerX) or not isFiniteNumber(payload.steerY) or not isFiniteNumber(payload.throttle) then
+	if
+		not isFiniteNumber(payload.steerX)
+		or not isFiniteNumber(payload.steerY)
+		or not isFiniteNumber(payload.throttle)
+	then
 		return false, "nan_or_invalid_intent", nil
 	end
 	if not checkBurst(session, "FlightIntent", now) then
@@ -277,23 +281,25 @@ function GameCore.handleFlightIntent(
 		airBrake = payload.airBrake == true,
 	})
 
-	return true, "ok", {
-		pos = run.pos,
-		vel = run.vel,
-		speed = run.speed,
-		distance = run.distance,
-		fuel = run.fuel,
-		maxFuel = run.maxFuel,
-		integrity = run.integrity,
-		maxIntegrity = run.maxIntegrity,
-		sputterActive = run.sputterActive,
-		chainMultiplier = run.chainMultiplier,
-		chainHits = run.chainHits,
-		damageDealt = run.damageDealt,
-		ended = run.ended,
-		endReason = run.endReason,
-		awaitingContinue = run.awaitingContinue,
-	}
+	return true,
+		"ok",
+		{
+			pos = run.pos,
+			vel = run.vel,
+			speed = run.speed,
+			distance = run.distance,
+			fuel = run.fuel,
+			maxFuel = run.maxFuel,
+			integrity = run.integrity,
+			maxIntegrity = run.maxIntegrity,
+			sputterActive = run.sputterActive,
+			chainMultiplier = run.chainMultiplier,
+			chainHits = run.chainHits,
+			damageDealt = run.damageDealt,
+			ended = run.ended,
+			endReason = run.endReason,
+			awaitingContinue = run.awaitingContinue,
+		}
 end
 
 -- Server-authoritative impact validation.
@@ -352,15 +358,17 @@ function GameCore.handleReportImpact(
 		})
 	end
 
-	return true, "ok", {
-		outcome = outcome,
-		chainMultiplier = run.chainMultiplier,
-		fuel = run.fuel,
-		integrity = run.integrity,
-		damageDealt = run.damageDealt,
-		ended = run.ended,
-		endReason = run.endReason,
-	}
+	return true,
+		"ok",
+		{
+			outcome = outcome,
+			chainMultiplier = run.chainMultiplier,
+			fuel = run.fuel,
+			integrity = run.integrity,
+			damageDealt = run.damageDealt,
+			ended = run.ended,
+			endReason = run.endReason,
+		}
 end
 
 function GameCore.handleCollectPickup(
@@ -386,7 +394,9 @@ function GameCore.handleCollectPickup(
 	if run == nil or run.ended then
 		return false, "no_active_run", nil
 	end
-	local segHint = if isFiniteNumber(payload.segmentIndex) then math.floor(payload.segmentIndex) else nil
+	local segHint = if isFiniteNumber(payload.segmentIndex)
+		then math.floor(payload.segmentIndex)
+		else nil
 	local ok, kind, applied = RunCore.collectPickup(run, payload.pickupId, segHint)
 	return ok, kind, { kind = kind, applied = applied, fuel = run.fuel, integrity = run.integrity }
 end
@@ -442,15 +452,17 @@ function GameCore.handleSettleRun(
 		})
 	end
 
-	return true, "ok", {
-		summary = summary,
-		isNewPB = metaResult.isNewPB,
-		offer2xThisRun = metaResult.offer2xThisRun,
-		contractCompletions = metaResult.contractCompletions,
-		cotdThresholdReward = metaResult.cotdThresholdReward,
-		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
-		rubbleBalance = session.profile.Rubble,
-	}
+	return true,
+		"ok",
+		{
+			summary = summary,
+			isNewPB = metaResult.isNewPB,
+			offer2xThisRun = metaResult.offer2xThisRun,
+			contractCompletions = metaResult.contractCompletions,
+			cotdThresholdReward = metaResult.cotdThresholdReward,
+			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
+			rubbleBalance = session.profile.Rubble,
+		}
 end
 
 function GameCore.handleUpgradeLine(
@@ -479,13 +491,15 @@ function GameCore.handleUpgradeLine(
 	if not ok then
 		return false, reason, { cost = cost }
 	end
-	return true, "ok", {
-		lineId = payload.lineId,
-		newLevel = session.profile.TrackLevels[payload.lineId],
-		cost = cost,
-		rubble = session.profile.Rubble,
-		morph = TrackSystem.computeMorph(session.profile.TrackLevels),
-	}
+	return true,
+		"ok",
+		{
+			lineId = payload.lineId,
+			newLevel = session.profile.TrackLevels[payload.lineId],
+			cost = cost,
+			rubble = session.profile.Rubble,
+			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
+		}
 end
 
 function GameCore.handleSelectLoadout(
@@ -535,10 +549,12 @@ function GameCore.handleCondemn(
 		return false, "rate_limited", nil
 	end
 	local ok, reason, newLevel = MetaSystem.tryCondemn(session.profile)
-	return ok, reason, {
-		condemnLevel = newLevel,
-		condemnMultiplier = session.profile.CondemnMultiplier,
-	}
+	return ok,
+		reason,
+		{
+			condemnLevel = newLevel,
+			condemnMultiplier = session.profile.CondemnMultiplier,
+		}
 end
 
 function GameCore.handleRedeemCode(
@@ -590,11 +606,13 @@ function GameCore.handleSpectateTarget(
 		return false, "target_not_flying", nil
 	end
 	session.spectatingUserId = targetId
-	return true, "ok", {
-		targetUserId = targetId,
-		targetCourseIndex = targetSession.courseIndex,
-		targetName = targetSession.name,
-	}
+	return true,
+		"ok",
+		{
+			targetUserId = targetId,
+			targetCourseIndex = targetSession.courseIndex,
+			targetName = targetSession.name,
+		}
 end
 
 function GameCore.handleProcessReceipt(
@@ -624,7 +642,9 @@ function GameCore.handleProcessReceipt(
 		now = now,
 		profile = session.profile,
 		activeRun = session.activeRun,
-		lastRunPayout = if session.lastRunSummary ~= nil then session.lastRunSummary.finalRubble else 0,
+		lastRunPayout = if session.lastRunSummary ~= nil
+			then session.lastRunSummary.finalRubble
+			else 0,
 		lastRunId = session.lastRunId,
 		frenzyState = core.frenzy,
 		allActiveProfiles = allProfiles,
