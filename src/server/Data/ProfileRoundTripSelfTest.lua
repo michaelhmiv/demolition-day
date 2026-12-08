@@ -1,22 +1,11 @@
 --!strict
 --[[
-	ProfileRoundTripSelfTest — TEST-ONLY round-trip check for the Data
-	module, written against the shared SelfTest harness's CheckResult
-	shape. It is registered either by the server bootstrap (when the
-	place sets the RunSelfTests attribute — see SelfTest.lua) or by the
-	Luau Execution task script (ci/run-selftest.lua), which is how CI
-	runs it against the TEST universe.
+	ProfileRoundTripSelfTest — Stage 2 DataStore persistence round-trip (BRIEF §9B.7).
 
-	STATUS: prepared-not-run. No real place exists yet, so this check has
-	never executed in-engine. It is written and statically checked (CI
-	type/lint gates); the first run happens via the CI selftest job once
-	Michael's one-time setup provides a test universe, an API key with
-	the Luau Execution scope, and the repo variables — and only then may
-	anyone call the round-trip "executed".
-
-	The check exercises a throwaway "SelfTest_" key (never a real player
-	key): claim -> mutate -> save with release -> claim again -> assert
-	the mutation reads back -> clean the sentinel out and release.
+	Exercises a throwaway "SelfTest_" key against the real DataStore:
+	claim -> mutate (Rubble, ProjectileTier, LauncherTier, CondemnLevel, BestDistance,
+	sentinel) -> save with release -> re-claim -> assert all mutations read back ->
+	clean up and release.
 ]]
 
 local HttpService = game:GetService("HttpService")
@@ -31,7 +20,7 @@ export type CheckResult = {
 	detail: string,
 }
 
-local CHECK_NAME = "profile round-trip (load -> mutate -> save -> reload)"
+local CHECK_NAME = "profile round-trip (claim -> mutate Demolition Day fields -> save -> reload)"
 
 function ProfileRoundTripSelfTest.check(): CheckResult
 	local key = "SelfTest_" .. HttpService:GenerateGUID(false)
@@ -46,7 +35,14 @@ function ProfileRoundTripSelfTest.check(): CheckResult
 		}
 	end
 
+	data.Rubble = 1337
+	data.ProjectileTier = 3
+	data.LauncherTier = 4
+	data.CondemnLevel = 2
+	data.CondemnMultiplier = 1.5
+	data.BestDistance = 245.5
 	data.SelfTestSentinel = sentinel
+
 	if not ProfileStore.saveRecord(key, data, true) then
 		return {
 			name = CHECK_NAME,
@@ -65,18 +61,28 @@ function ProfileRoundTripSelfTest.check(): CheckResult
 	end
 
 	local passed = reloaded.SelfTestSentinel == sentinel
+		and reloaded.Rubble == 1337
+		and reloaded.ProjectileTier == 3
+		and reloaded.LauncherTier == 4
+		and reloaded.CondemnLevel == 2
+		and reloaded.BestDistance == 245.5
 
-	-- Clean up: remove the sentinel and release the lease so the test
-	-- key is left as a plain default profile.
+	-- Clean up throwaway key and release lease
 	reloaded.SelfTestSentinel = nil
+	reloaded.Rubble = 0
+	reloaded.ProjectileTier = 1
+	reloaded.LauncherTier = 1
+	reloaded.CondemnLevel = 0
+	reloaded.CondemnMultiplier = 1.0
+	reloaded.BestDistance = 0
 	ProfileStore.saveRecord(key, reloaded, true)
 
 	return {
 		name = CHECK_NAME,
 		passed = passed,
 		detail = if passed
-			then "sentinel value survived a save/release/re-claim cycle"
-			else "sentinel value did not read back after save",
+			then "Rubble/tiers/Condemn/BestDistance + sentinel survived real DataStore round-trip"
+			else "one or more mutated fields did not read back after save",
 	}
 end
 

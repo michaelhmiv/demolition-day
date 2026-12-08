@@ -1,28 +1,20 @@
 --!strict
 --[[
-	ProfileCore — pure persistence logic for the Data module.
+	ProfileCore — pure persistence logic for Demolition Day.
 
-	This is the testable core of the session-lease pattern from the
-	roblox-datastores skill: lease math, the claim/save decisions, schema
-	migration, and save-payload sanitizing. It touches NO game services and
-	NO DataStoreService — every function takes plain values (including the
-	current time), so the whole module runs under Lune in CI
-	(tests/profile_core.spec.lua). ProfileStore is the thin engine-facing
-	wrapper that feeds it real DataStore values.
+	Schema v2 holds all Demolition Day player profile fields (BRIEF §6.12):
+	- Rubble balance
+	- ProjectileTier + OwnedSkins / EquippedSkin / OwnedTrails / EquippedTrail
+	- LauncherTier
+	- UnlockedDistricts + SelectedDistrict
+	- CondemnLevel + CondemnMultiplier
+	- Personal bests (BestDistance, BestShotDestruction, BestFieldPercent)
+	- Tower of the Day participation/best (DailyTowerDate, DailyTowerBest, DailyTowerRewardedDate)
+	- Lifetime stats (LifetimeShots, LifetimePartsBroken, LifetimeRubbleEarned)
+	- Monetization flags (Owns2xRubble, OwnsVIP) + RedeemedCodes
 
-	Stored record shape (one DataStore key per player, "Player_" .. UserId):
-
-		{
-			schema = number,              -- profile data schema version
-			lock = { owner = string, at = number }?,  -- session lease
-			data = { ... },               -- the profile itself (JSON-like)
-		}
-
-	Top-level `schema`, `lock`, and `data` are reserved by this module. A
-	stored value that is a plain table WITHOUT that wrapper shape is a
-	legacy schema-0 profile (the bare data table, written before this
-	module existed); claim() migrates it forward on first touch — that
-	rule is explicit here, never guessed at save time.
+	Loaded values are repaired, never errored (BRIEF §6.11); NaN/infinity
+	can never reach a balance or a save.
 ]]
 
 local ProfileCore = {}
@@ -40,29 +32,89 @@ export type Record = {
 	data: ProfileData,
 }
 
--- Bump this when the profile shape changes, and add the matching step to
--- `migrations` below. See README.md ("Bumping the profile schema").
-ProfileCore.CURRENT_SCHEMA = 1
-
--- Lease length in seconds. Must exceed the autosave interval (120 s in
--- ProfileStore) plus the BindToClose budget (30 s) by a wide margin, so a
--- live server's lease never lapses between its own saves.
+ProfileCore.CURRENT_SCHEMA = 2
 ProfileCore.LEASE_SECONDS = 600
 
 function ProfileCore.defaultData(): ProfileData
 	return {
-		Coins = 0,
-		Level = 1,
+		Rubble = 0,
+		ProjectileTier = 1,
+		LauncherTier = 1,
+		UnlockedDistricts = { suburbia = true },
+		SelectedDistrict = "suburbia",
+		CondemnLevel = 0,
+		CondemnMultiplier = 1.0,
+		OwnedSkins = {},
+		EquippedSkin = "",
+		OwnedTrails = {},
+		EquippedTrail = "",
+		BestDistance = 0,
+		BestShotDestruction = 0,
+		BestFieldPercent = 0,
+		DailyTowerDate = "",
+		DailyTowerBest = 0,
+		DailyTowerRewardedDate = "",
+		LifetimeShots = 0,
+		LifetimePartsBroken = 0,
+		LifetimeRubbleEarned = 0,
+		Owns2xRubble = false,
+		OwnsVIP = false,
+		RedeemedCodes = {},
 	}
+end
+
+local function isFinite(v: any): boolean
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+-- Repairs any missing or malformed profile fields in-place without erroring.
+function ProfileCore.repair(data: ProfileData): ProfileData
+	local defaults = ProfileCore.defaultData()
+	for key, defaultVal in defaults do
+		local cur = data[key]
+		if cur == nil or type(cur) ~= type(defaultVal) then
+			if type(defaultVal) == "table" then
+				data[key] = table.clone(defaultVal)
+			else
+				data[key] = defaultVal
+			end
+		elseif type(defaultVal) == "number" and not isFinite(cur) then
+			data[key] = defaultVal
+		end
+	end
+
+	-- Clamp numeric invariants
+	data.Rubble = math.max(0, math.floor(data.Rubble))
+	data.ProjectileTier = math.clamp(math.floor(data.ProjectileTier), 1, 7)
+	data.LauncherTier = math.clamp(math.floor(data.LauncherTier), 1, 8)
+	data.CondemnLevel = math.max(0, math.floor(data.CondemnLevel))
+	data.CondemnMultiplier = 1 + data.CondemnLevel * 0.25
+	data.BestDistance = math.max(0, data.BestDistance)
+	data.BestShotDestruction = math.max(0, math.floor(data.BestShotDestruction))
+	data.BestFieldPercent = math.clamp(data.BestFieldPercent, 0, 100)
+	data.DailyTowerBest = math.clamp(data.DailyTowerBest, 0, 100)
+	data.LifetimeShots = math.max(0, math.floor(data.LifetimeShots))
+	data.LifetimePartsBroken = math.max(0, math.floor(data.LifetimePartsBroken))
+	data.LifetimeRubbleEarned = math.max(0, math.floor(data.LifetimeRubbleEarned))
+
+	if type(data.UnlockedDistricts) ~= "table" then
+		data.UnlockedDistricts = { suburbia = true }
+	end
+	data.UnlockedDistricts.suburbia = true
+	if
+		type(data.SelectedDistrict) ~= "string"
+		or data.UnlockedDistricts[data.SelectedDistrict] ~= true
+	then
+		data.SelectedDistrict = "suburbia"
+	end
+
+	return data
 end
 
 function ProfileCore.isLeaseActive(lock: Lock?, now: number): boolean
 	return lock ~= nil and now - lock.at < ProfileCore.LEASE_SECONDS
 end
 
--- A claim may proceed when nobody holds the lease, when the caller already
--- holds it (re-claim refreshes), or when the lease has expired (the holder
--- crashed or left without releasing — steal-after-expiry).
 function ProfileCore.canClaim(lock: Lock?, sessionId: string, now: number): boolean
 	if lock == nil then
 		return true
@@ -73,19 +125,23 @@ function ProfileCore.canClaim(lock: Lock?, sessionId: string, now: number): bool
 	return not ProfileCore.isLeaseActive(lock, now)
 end
 
--- Schema migrations, keyed by the version they migrate FROM. Each step
--- transforms the profile data table one version forward.
 local migrations: { [number]: (ProfileData) -> ProfileData } = {
-	-- v0 -> v1: v0 profiles were stored as the bare data table. Fill any
-	-- missing v1 default fields without overwriting earned progress.
+	-- v0 -> v1: legacy bare data table
 	[0] = function(data: ProfileData): ProfileData
-		local defaults = ProfileCore.defaultData()
-		for key, value in defaults do
-			if data[key] == nil then
-				data[key] = value
-			end
+		if data.Coins == nil then
+			data.Coins = 0
+		end
+		if data.Level == nil then
+			data.Level = 1
 		end
 		return data
+	end,
+	-- v1 -> v2: template skeleton -> Demolition Day profile
+	[1] = function(data: ProfileData): ProfileData
+		if data.Rubble == nil and isFinite(data.Coins) then
+			data.Rubble = math.max(0, math.floor(data.Coins))
+		end
+		return ProfileCore.repair(data)
 	end,
 }
 
@@ -100,24 +156,15 @@ function ProfileCore.migrate(data: ProfileData, fromSchema: number): (ProfileDat
 		current = step(current)
 		schema += 1
 	end
-	return current, schema
+	return ProfileCore.repair(current), schema
 end
 
--- True when a stored value already has this module's wrapper shape.
 function ProfileCore.isWrapperRecord(value: any): boolean
 	return type(value) == "table" and type(value.data) == "table" and type(value.schema) == "number"
 end
 
---[[
-	The claim decision, mirroring the UpdateAsync callback in the skill:
-	given the currently stored value, decide whether this session may own
-	the key. Returns the new record to write plus the profile data to load,
-	or nil when a live foreign lease denies the claim (the caller cancels
-	the write by returning nil from its UpdateAsync callback).
-]]
 function ProfileCore.claim(record: any, sessionId: string, now: number): (Record?, ProfileData?)
 	if record == nil then
-		-- Genuinely new player: no key exists yet.
 		local data = ProfileCore.defaultData()
 		local newRecord: Record = {
 			schema = ProfileCore.CURRENT_SCHEMA,
@@ -128,10 +175,7 @@ function ProfileCore.claim(record: any, sessionId: string, now: number): (Record
 	end
 
 	if not ProfileCore.isWrapperRecord(record) then
-		-- Legacy schema-0 value: the stored table IS the profile data.
 		if type(record) ~= "table" then
-			-- A non-table stored value is corrupt; refuse rather than
-			-- overwrite whatever it was with defaults.
 			return nil
 		end
 		local migrated, schema = ProfileCore.migrate(record, 0)
@@ -156,14 +200,6 @@ function ProfileCore.claim(record: any, sessionId: string, now: number): (Record
 	return newRecord, data
 end
 
---[[
-	The save decision, mirroring the skill's save callback: build the record
-	to write, or return nil to cancel the write. A save is only ever written
-	by the session that owns the lease; anything else means this server is
-	holding a stale snapshot and must never overwrite newer progress. With
-	`release` set, the lease is cleared in the same write as the final data
-	(the leave/shutdown save).
-]]
 function ProfileCore.prepareSave(
 	record: any,
 	sessionId: string,
@@ -190,7 +226,6 @@ end
 local function sanitizeValue(value: any, seen: { [any]: boolean }): any
 	local valueType = type(value)
 	if valueType == "number" then
-		-- NaN and infinities are not JSON-encodable; drop them.
 		if value ~= value or value == math.huge or value == -math.huge then
 			return nil
 		end
@@ -199,13 +234,11 @@ local function sanitizeValue(value: any, seen: { [any]: boolean }): any
 		return value
 	elseif valueType == "table" then
 		if seen[value] then
-			-- Reference cycle: not serializable; drop this branch.
 			return nil
 		end
 		seen[value] = true
 		local out: { [any]: any } = {}
 		for key, child in value do
-			-- DataStore keys must be strings or sequential integers.
 			local keyOk = type(key) == "string"
 				or (type(key) == "number" and key >= 1 and key == math.floor(key))
 			if keyOk then
@@ -218,17 +251,9 @@ local function sanitizeValue(value: any, seen: { [any]: boolean }): any
 		seen[value] = nil
 		return out
 	end
-	-- Functions, Instances, userdata, threads: not serializable. Drop.
 	return nil
 end
 
---[[
-	Deep-copy a profile payload keeping only DataStore-serializable values
-	(numbers, strings, booleans, plain tables with string or sequential
-	integer keys). Anything else — functions, Instances, NaN/inf, cycles,
-	exotic keys — is dropped, so a save can never fail serialization or
-	smuggle a live object reference into the store.
-]]
 function ProfileCore.sanitize(data: ProfileData): ProfileData
 	local cleaned = sanitizeValue(data, {})
 	if type(cleaned) == "table" then
@@ -237,9 +262,6 @@ function ProfileCore.sanitize(data: ProfileData): ProfileData
 	return {}
 end
 
--- Exponential backoff with jitter, per the skill's retry pattern:
--- delay = 2^attempt + random. The random component is a parameter so the
--- math is deterministic under test; callers pass math.random().
 function ProfileCore.retryDelay(attempt: number, random01: number): number
 	return 2 ^ attempt + random01
 end

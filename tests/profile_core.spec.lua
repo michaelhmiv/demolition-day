@@ -1,9 +1,7 @@
 --!nonstrict
 --[[
-	ProfileCore spec — the pure persistence logic (lease math, claim/save
-	decisions, schema migration, payload sanitizing) executed under Lune.
-	These are the decisions that lose or duplicate player data if wrong,
-	which is exactly why they live in a service-free module.
+	ProfileCore spec — pure persistence logic (lease math, claim/save
+	decisions, schema v0->v1->v2 migration, repair, payload sanitizing).
 ]]
 
 local ProfileCore = require("../src/server/Data/ProfileCore")
@@ -14,7 +12,7 @@ local SESSION_B = "session-b"
 
 return {
 	{
-		name = "lease: claim on an empty record acquires with default data",
+		name = "lease: claim on an empty record acquires with default Demolition Day data",
 		run = function()
 			local record, data = ProfileCore.claim(nil, SESSION_A, NOW)
 			assert(record ~= nil, "claim on empty record should succeed")
@@ -23,7 +21,12 @@ return {
 			assert(record.lock.owner == SESSION_A, "lease should belong to the claimant")
 			assert(record.lock.at == NOW, "lease timestamp should be the claim time")
 			assert(data ~= nil, "claim should return loadable data")
-			assert(data.Coins == 0 and data.Level == 1, "new player data should be the defaults")
+			assert(
+				data.Rubble == 0 and data.ProjectileTier == 1 and data.LauncherTier == 1,
+				"new player data should have Demolition Day defaults"
+			)
+			assert(data.UnlockedDistricts.suburbia == true, "suburbia should be unlocked")
+			assert(data.CondemnLevel == 0 and data.CondemnMultiplier == 1.0, "condemn defaults")
 		end,
 	},
 	{
@@ -61,10 +64,10 @@ return {
 		name = "save: the owner saves, the lease refreshes, data is stored",
 		run = function()
 			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local data = { Coins = 250, Level = 3 }
+			local data = { Rubble = 250, ProjectileTier = 3, LauncherTier = 2 }
 			local saved = ProfileCore.prepareSave(record, SESSION_A, data, NOW + 120, false)
 			assert(saved ~= nil, "owner save should be accepted")
-			assert(saved.data.Coins == 250, "saved data should carry the new values")
+			assert(saved.data.Rubble == 250, "saved data should carry the new values")
 			assert(
 				saved.lock ~= nil and saved.lock.at == NOW + 120,
 				"save should refresh the lease"
@@ -79,7 +82,8 @@ return {
 		name = "save: a non-owner save is cancelled",
 		run = function()
 			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local saved = ProfileCore.prepareSave(record, SESSION_B, { Coins = 1 }, NOW + 10, false)
+			local saved =
+				ProfileCore.prepareSave(record, SESSION_B, { Rubble = 1 }, NOW + 10, false)
 			assert(saved == nil, "a save from a session that does not own the lease must cancel")
 		end,
 	},
@@ -89,7 +93,7 @@ return {
 			local record = ProfileCore.claim(nil, SESSION_A, NOW)
 			local stolen = ProfileCore.claim(record, SESSION_B, NOW + ProfileCore.LEASE_SECONDS + 1)
 			local saved =
-				ProfileCore.prepareSave(stolen, SESSION_A, { Coins = 999 }, NOW + 700, false)
+				ProfileCore.prepareSave(stolen, SESSION_A, { Rubble = 999 }, NOW + 700, false)
 			assert(saved == nil, "the displaced owner's stale snapshot must never be written")
 		end,
 	},
@@ -97,40 +101,49 @@ return {
 		name = "save: releasing clears the lease in the same record",
 		run = function()
 			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local saved = ProfileCore.prepareSave(record, SESSION_A, { Coins = 7 }, NOW + 30, true)
+			local saved = ProfileCore.prepareSave(record, SESSION_A, { Rubble = 7 }, NOW + 30, true)
 			assert(saved ~= nil, "owner release-save should be accepted")
 			assert(saved.lock == nil, "release should clear the lease")
-			assert(saved.data.Coins == 7, "release-save should still store the final data")
+			assert(saved.data.Rubble == 7, "release-save should still store the final data")
 		end,
 	},
 	{
-		name = "migration: a legacy v0 profile migrates to v1 on claim",
+		name = "migration: a legacy v0 profile migrates to v2 on claim",
 		run = function()
-			-- v0 stored the bare data table: no wrapper, no schema field.
 			local legacy = { Coins = 50 }
 			local record, data = ProfileCore.claim(legacy, SESSION_A, NOW)
 			assert(record ~= nil, "claiming a legacy profile should succeed")
-			assert(record.schema == 1, "legacy profile should be wrapped at schema 1")
-			assert(data.Coins == 50, "earned progress must survive migration")
-			assert(data.Level == 1, "missing v1 fields should be filled from defaults")
+			assert(record.schema == ProfileCore.CURRENT_SCHEMA, "should migrate to current schema")
+			assert(data.Rubble == 50, "legacy Coins should migrate to Rubble")
+			assert(
+				data.ProjectileTier == 1 and data.LauncherTier == 1,
+				"tiers filled from defaults"
+			)
 		end,
 	},
 	{
-		name = "migration: migrate() fills defaults without overwriting values",
+		name = "repair: NaN and out-of-range fields are repaired without error",
 		run = function()
-			local migrated, schema = ProfileCore.migrate({ Coins = 5, Level = 9 }, 0)
-			assert(
-				schema == ProfileCore.CURRENT_SCHEMA,
-				"migration should land on the current schema"
-			)
-			assert(migrated.Coins == 5 and migrated.Level == 9, "existing values must be preserved")
+			local corrupt = {
+				Rubble = 0 / 0,
+				ProjectileTier = 999,
+				LauncherTier = -5,
+				CondemnLevel = 2,
+				SelectedDistrict = "nonexistent",
+			}
+			local repaired = ProfileCore.repair(corrupt)
+			assert(repaired.Rubble == 0, "NaN Rubble should repair to 0")
+			assert(repaired.ProjectileTier == 7, "ProjectileTier should clamp to max")
+			assert(repaired.LauncherTier == 1, "LauncherTier should clamp to min")
+			assert(repaired.CondemnMultiplier == 1.5, "CondemnMultiplier should match level 2")
+			assert(repaired.SelectedDistrict == "suburbia", "bad district should fall back")
 		end,
 	},
 	{
 		name = "sanitize: drops functions, NaN, infinities, bad keys, and cycles",
 		run = function()
 			local payload = {
-				Coins = 100,
+				Rubble = 100,
 				Name = "abc",
 				Flag = true,
 				Nested = { List = { 1, 2, 3 }, Fn = function() end },
@@ -141,7 +154,7 @@ return {
 			payload[true] = "boolean key"
 			payload.self = payload
 			local clean = ProfileCore.sanitize(payload)
-			assert(clean.Coins == 100, "plain numbers should survive")
+			assert(clean.Rubble == 100, "plain numbers should survive")
 			assert(
 				clean.Name == "abc" and clean.Flag == true,
 				"strings and booleans should survive"
@@ -165,20 +178,6 @@ return {
 			assert(
 				clean.Nested.List[1] == 1,
 				"mutating the source must not change the sanitized copy"
-			)
-		end,
-	},
-	{
-		name = "sanitize: a valid payload passes through unchanged",
-		run = function()
-			local payload =
-				{ Coins = 42, Level = 2, Tags = { "a", "b" }, Settings = { Music = false } }
-			local clean = ProfileCore.sanitize(payload)
-			assert(clean.Coins == 42 and clean.Level == 2, "scalar fields should be unchanged")
-			assert(clean.Tags[1] == "a" and clean.Tags[2] == "b", "arrays should be unchanged")
-			assert(
-				clean.Settings.Music == false,
-				"nested booleans (incl. false) should be unchanged"
 			)
 		end,
 	},

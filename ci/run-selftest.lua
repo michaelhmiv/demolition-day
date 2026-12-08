@@ -38,7 +38,9 @@ local function run()
 	local Server = ServerScriptService:WaitForChild("Server")
 	local Data = Server:WaitForChild("Data")
 	local ProfileRoundTripSelfTest = require(Data:WaitForChild("ProfileRoundTripSelfTest"))
+	local DemolitionSelfTest = require(Server:WaitForChild("DemolitionSelfTest"))
 	SelfTest.RegisterCheck(ProfileRoundTripSelfTest.check)
+	DemolitionSelfTest.registerAll()
 
 	local summary = SelfTest.RunSuite()
 
