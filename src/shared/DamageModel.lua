@@ -272,6 +272,7 @@ function DamageModel.evaluateReaction(
 	}
 end
 
+-- Knocking out any load-bearing pillar topples supported slabs/upper stories (#14).
 local function isSupportBroken(runtime: SegmentRuntimeState, partState: PartRuntimeState): boolean
 	local deps = partState.spec.supportedBy
 	if #deps == 0 then
@@ -279,11 +280,11 @@ local function isSupportBroken(runtime: SegmentRuntimeState, partState: PartRunt
 	end
 	for _, depId in deps do
 		local dep = runtime.parts[depId]
-		if dep ~= nil and not dep.broken then
-			return false
+		if dep ~= nil and dep.broken then
+			return true
 		end
 	end
-	return true
+	return false
 end
 
 local function dist3(a: { number }, b: { number }): number

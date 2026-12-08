@@ -1,0 +1,229 @@
+--!strict
+--[[
+	AudioController — dynamic flight & demolition audio engine (#36, #66, #85-#90).
+
+	Uses Roblox built-in client sounds (`rbxasset://sounds/...`) so zero
+	third-party asset permission errors occur in-engine, with dynamic pitch,
+	volume, pentatonic chain escalation (#88), explosion ducking (#90), and
+	single-table swap-in for custom Creator Hub audio IDs.
+]]
+
+local SoundService = game:GetService("SoundService")
+
+local AudioController = {}
+
+-- Swap in custom Creator Hub rbxassetid:// assets here at Stage 5 if desired
+AudioController.SOUND_IDS = {
+	thrusterLoop = "rbxasset://sounds/Rocket whoosh 01.wav",
+	windLoop = "rbxasset://sounds/action_falling.mp3",
+	glassImpact = "rbxasset://sounds/electronicpingshort.wav",
+	woodImpact = "rbxasset://sounds/impact_generic.mp3",
+	stoneImpact = "rbxasset://sounds/impact_explosion_03.mp3",
+	steelImpact = "rbxasset://sounds/metal_clang.mp3",
+	explosion = "rbxasset://sounds/impact_explosion_03.mp3",
+	sputter = "rbxasset://sounds/action_footsteps_plastic.mp3",
+	pickup = "rbxasset://sounds/electronicpingshort.wav",
+	gateChime = "rbxasset://sounds/victory.wav",
+	odometerTick = "rbxasset://sounds/button.wav",
+	bgmLoop = "rbxasset://sounds/music_loop.mp3",
+}
+
+-- Pentatonic pitch ratios for Destruction Chain escalation (#88)
+local CHAIN_PITCH_SCALE = { 1.0, 1.122, 1.26, 1.498, 1.682, 2.0 }
+
+local audioFolder: Folder? = nil
+local thrusterSound: Sound? = nil
+local windSound: Sound? = nil
+local sputterSound: Sound? = nil
+local bgmSound: Sound? = nil
+local musicMuted = false
+local duckUntil = 0
+local inFlight = false
+
+local function makeSound(name: string, id: string, looped: boolean, volume: number): Sound
+	local s = Instance.new("Sound")
+	s.Name = name
+	s.SoundId = id
+	s.Looped = looped
+	s.Volume = volume
+	if audioFolder ~= nil then
+		s.Parent = audioFolder
+	else
+		s.Parent = SoundService
+	end
+	return s
+end
+
+function AudioController.init()
+	if audioFolder ~= nil then
+		return
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "DemolitionAudio"
+	folder.Parent = SoundService
+	audioFolder = folder
+
+	thrusterSound = makeSound("ThrusterLoop", AudioController.SOUND_IDS.thrusterLoop, true, 0)
+	windSound = makeSound("WindLoop", AudioController.SOUND_IDS.windLoop, true, 0)
+	sputterSound = makeSound("SputterLoop", AudioController.SOUND_IDS.sputter, true, 0)
+	bgmSound = makeSound("ArcadeBGM", AudioController.SOUND_IDS.bgmLoop, true, 0.22)
+
+	if bgmSound ~= nil and not musicMuted then
+		pcall(function()
+			bgmSound:Play()
+		end)
+	end
+end
+
+function AudioController.toggleMusicMute(): boolean
+	musicMuted = not musicMuted
+	if bgmSound ~= nil then
+		bgmSound.Volume = if musicMuted then 0 else 0.22
+	end
+	return musicMuted
+end
+
+function AudioController.setInFlight(flying: boolean)
+	inFlight = flying
+	if flying then
+		if thrusterSound ~= nil then
+			thrusterSound.Volume = 0.28
+			thrusterSound.PlaybackSpeed = 1.0
+			if not thrusterSound.IsPlaying then
+				pcall(function()
+					thrusterSound:Play()
+				end)
+			end
+		end
+		if windSound ~= nil then
+			windSound.Volume = 0.14
+			windSound.PlaybackSpeed = 0.9
+			if not windSound.IsPlaying then
+				pcall(function()
+					windSound:Play()
+				end)
+			end
+		end
+	else
+		if thrusterSound ~= nil then
+			thrusterSound.Volume = 0
+		end
+		if windSound ~= nil then
+			windSound.Volume = 0
+		end
+		if sputterSound ~= nil then
+			sputterSound.Volume = 0
+		end
+	end
+end
+
+-- Continuously scales thruster (#85), wind (#86), sputter (#89), and BGM ducking/intensity (#90)
+function AudioController.updateFlight(
+	speed: number,
+	airBrake: boolean,
+	sputterActive: boolean,
+	chainMult: number
+)
+	if not inFlight then
+		return
+	end
+	local speedNorm = math.clamp((speed - 25) / 85, 0, 1.3)
+	if thrusterSound ~= nil then
+		if airBrake then
+			thrusterSound.Volume = 0.10
+			thrusterSound.PlaybackSpeed = 0.62
+		else
+			thrusterSound.Volume = 0.22 + speedNorm * 0.28
+			thrusterSound.PlaybackSpeed = 0.85 + speedNorm * 0.65
+		end
+	end
+
+	if windSound ~= nil then
+		windSound.Volume = math.clamp(speedNorm * 0.28, 0.04, 0.36)
+		windSound.PlaybackSpeed = 0.75 + speedNorm * 0.6
+	end
+
+	if sputterSound ~= nil then
+		if sputterActive then
+			local cough = (math.floor(os.clock() * 9) % 2 == 0)
+			sputterSound.Volume = if cough then 0.38 else 0.04
+			sputterSound.PlaybackSpeed = 0.65
+			if not sputterSound.IsPlaying then
+				pcall(function()
+					sputterSound:Play()
+				end)
+			end
+		else
+			sputterSound.Volume = 0
+		end
+	end
+
+	if bgmSound ~= nil and not musicMuted then
+		local now = os.clock()
+		local baseVol = if now < duckUntil then 0.08 else 0.22
+		bgmSound.Volume = baseVol
+		bgmSound.PlaybackSpeed = 1.0 + math.clamp((chainMult - 1) * 0.035, 0, 0.14)
+	end
+end
+
+local function playOneShot(id: string, volume: number, pitch: number)
+	local s = makeSound("OneShot", id, false, volume)
+	s.PlaybackSpeed = pitch
+	pcall(function()
+		s:Play()
+	end)
+	s.Ended:Connect(function()
+		s:Destroy()
+	end)
+	task.delay(3.0, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
+
+-- Material-specific impact SFX (#87) + pentatonic chain pitch escalation (#88)
+function AudioController.playImpact(
+	materialId: string,
+	chainMult: number,
+	isExplosive: boolean,
+	isCore: boolean
+)
+	local idx = math.clamp(math.floor(chainMult), 1, #CHAIN_PITCH_SCALE)
+	local pitchMult = CHAIN_PITCH_SCALE[idx]
+	if isExplosive then
+		duckUntil = os.clock() + 0.9
+		playOneShot(AudioController.SOUND_IDS.explosion, 0.72, 0.85)
+		return
+	end
+	if materialId == "glass" then
+		playOneShot(AudioController.SOUND_IDS.glassImpact, 0.45, 1.35 * pitchMult)
+	elseif materialId == "wood" then
+		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.55, 1.05 * pitchMult)
+	elseif materialId == "stone" then
+		playOneShot(AudioController.SOUND_IDS.stoneImpact, 0.65, 0.75 * pitchMult)
+	elseif materialId == "steel" then
+		playOneShot(AudioController.SOUND_IDS.steelImpact, 0.62, 0.95 * pitchMult)
+	else
+		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.5, pitchMult)
+	end
+	if isCore then
+		duckUntil = os.clock() + 0.6
+		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.1)
+	end
+end
+
+function AudioController.playPickup(kind: string)
+	local pitch = if kind == "fuel" then 1.15 elseif kind == "shield" then 1.35 else 1.55
+	playOneShot(AudioController.SOUND_IDS.pickup, 0.45, pitch)
+end
+
+function AudioController.playGateShatter()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.2)
+end
+
+function AudioController.playOdometerTick()
+	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.25, 1.4)
+end
+
+return AudioController

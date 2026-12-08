@@ -271,6 +271,68 @@ function GameServer.start()
 				local _ = segIdx
 			end
 			FieldBuilder.despawnPassedSegments(built, math.max(1, curSeg - 2))
+
+			-- Apply swept collisions & fractures immediately to Workspace (#11, #12, #14, #18, #19)
+			local ev = state.stepEvents
+			if type(ev) == "table" then
+				local vel = sess.activeRun.vel
+				local hitDir = Vector3.new(vel[1], vel[2] + 8, vel[3])
+				if type(ev.impacts) == "table" then
+					for _, imp in ev.impacts do
+						for _, change in imp.outcome.crackedChanges do
+							FieldBuilder.applyCrackAndBreak(
+								built,
+								imp.segmentIndex,
+								change.partId,
+								change.crackState,
+								hitDir
+							)
+						end
+						serverEvent:FireClient(player, "ImpactResolved", {
+							outcome = imp.outcome,
+							hitPos = imp.hitPos,
+							normal = imp.normal,
+							isRicochet = imp.isRicochet,
+							isRooftopScrape = imp.isRooftopScrape,
+							rubbleGain = imp.rubbleGain,
+							chainMultiplier = state.chainMultiplier,
+							fuel = state.fuel,
+							integrity = state.integrity,
+							damageDealt = state.damageDealt,
+						})
+					end
+				end
+				if type(ev.pickups) == "table" then
+					for _, pk in ev.pickups do
+						FieldBuilder.removePickup(built, pk.segmentIndex, pk.id)
+						serverEvent:FireClient(player, "PickupCollected", {
+							id = pk.id,
+							kind = pk.kind,
+							applied = pk.applied,
+							pos = pk.pos,
+							fuel = state.fuel,
+							maxFuel = state.maxFuel,
+							integrity = state.integrity,
+							maxIntegrity = state.maxIntegrity,
+						})
+					end
+				end
+				if ev.wallBounce ~= nil then
+					serverEvent:FireClient(player, "WallBounce", ev.wallBounce)
+				end
+				if ev.updraftEntered == true then
+					serverEvent:FireClient(player, "UpdraftBoost", { pos = state.pos })
+				end
+				if ev.chainDropped == true then
+					serverEvent:FireClient(player, "ChainDropped", {})
+				end
+			end
+			if type(state.contractToasts) == "table" then
+				for _, toast in state.contractToasts do
+					serverEvent:FireClient(player, "ContractToast", toast)
+				end
+			end
+			flushCallouts(serverEvent)
 		end
 		serverEvent:FireClient(player, "FlightTick", state)
 
@@ -284,6 +346,8 @@ function GameServer.start()
 						targetName = player.Name,
 						courseIndex = if sess ~= nil then sess.courseIndex else 1,
 						pos = state.pos,
+						vel = state.vel,
+						speed = state.speed,
 						distance = state.distance,
 						chainMultiplier = state.chainMultiplier,
 					})

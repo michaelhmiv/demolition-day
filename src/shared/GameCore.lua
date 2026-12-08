@@ -34,6 +34,7 @@ export type PlayerSession = {
 	lastActionAt: { [string]: number },
 	spectatingUserId: number?,
 	alive: boolean,
+	notifiedContracts: { [string]: boolean },
 }
 
 export type ServerCallout = {
@@ -123,6 +124,7 @@ function GameCore.addPlayer(
 		lastActionAt = {},
 		spectatingUserId = nil,
 		alive = true,
+		notifiedContracts = {},
 	}
 	core.sessions[userId] = session
 	local pb = (profile.BestDistance :: number?) or 0
@@ -215,6 +217,7 @@ function GameCore.handleStartRun(
 	local run =
 		RunCore.createRun(session.runNonce, seed, session.profile.TrackLevels, isFirstRun, isCotD)
 	session.activeRun = run
+	session.notifiedContracts = {}
 	session.inFlightOp = false
 
 	local gates = MetaSystem.buildDistanceGates(
@@ -237,6 +240,10 @@ function GameCore.handleStartRun(
 			maxFuel = run.maxFuel,
 			maxIntegrity = run.maxIntegrity,
 			gates = gates,
+			trackLevels = session.profile.TrackLevels,
+			equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
+			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
 		}
 end
 
@@ -281,6 +288,66 @@ function GameCore.handleFlightIntent(
 		airBrake = payload.airBrake == true,
 	})
 
+	-- Server Callout for major core breaks discovered in swept step
+	for _, imp in run.stepEvents.impacts do
+		if imp.outcome.destroyedCore and imp.outcome.effectiveScoreDamage >= 500 then
+			table.insert(core.pendingCallouts, {
+				kind = "core_shatter",
+				message = string.format(
+					"%s shattered a Core for %d damage!",
+					session.name,
+					math.floor(imp.outcome.effectiveScoreDamage)
+				),
+				actorUserId = userId,
+			})
+		end
+	end
+
+	-- Live mid-run Demolition Contract completion toasts (#96)
+	local contractToasts: { { label: string, reward: number } } = {}
+	if type(session.profile.ActiveContracts) == "table" then
+		for _, c in session.profile.ActiveContracts do
+			if
+				type(c) == "table"
+				and type(c.id) == "string"
+				and not session.notifiedContracts[c.id]
+			then
+				local target = if type(c.target) == "number" then c.target else 0
+				local baseProg = if type(c.progress) == "number" then c.progress else 0
+				local delta = 0
+				if c.kind == "shatter_glass" then
+					delta = run.glassBroken
+				elseif c.kind == "smash_wood" then
+					delta = run.woodBroken
+				elseif c.kind == "crack_stone" then
+					delta = run.stoneBroken
+				elseif c.kind == "destroy_cores" then
+					delta = run.coresDestroyed
+				elseif c.kind == "detonate_explosives" then
+					delta = run.explosivesDetonated
+				elseif c.kind == "reach_distance" then
+					delta = if run.distance >= target then target else 0
+				elseif c.kind == "reach_chain" then
+					delta = if run.maxChainMultiplier >= target then target else 0
+				elseif c.kind == "collect_pickups" then
+					delta = run.pickupsCollected
+				end
+				if target > 0 and (baseProg + delta) >= target then
+					session.notifiedContracts[c.id] = true
+					table.insert(contractToasts, {
+						label = tostring(c.label or "Contract"),
+						reward = if type(c.reward) == "number" then c.reward else 0,
+					})
+				end
+			end
+		end
+	end
+
+	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local themeId = CanyonGenerator.getThemeForSegment(segIndex)
+	local fuelRatio = run.fuel / math.max(1, run.maxFuel)
+	local nearestFuelAhead = if fuelRatio < 0.30 then RunCore.findNearestFuelAhead(run) else nil
+
 	local chainWindowRemaining = 0
 	if run.chainMultiplier > 1 then
 		chainWindowRemaining =
@@ -305,11 +372,16 @@ function GameCore.handleFlightIntent(
 			integrity = run.integrity,
 			maxIntegrity = run.maxIntegrity,
 			sputterActive = run.sputterActive,
+			glidingEmpty = run.fuel <= 0 and not run.ended,
 			chainMultiplier = run.chainMultiplier,
 			chainHits = run.chainHits,
 			chainWindowRemaining = chainWindowRemaining,
 			damageDealt = run.damageDealt,
 			estimatedRubble = estimatedRubble,
+			themeId = themeId,
+			nearestFuelAhead = nearestFuelAhead,
+			stepEvents = run.stepEvents,
+			contractToasts = contractToasts,
 			ended = run.ended,
 			endReason = run.endReason,
 			awaitingContinue = run.awaitingContinue,

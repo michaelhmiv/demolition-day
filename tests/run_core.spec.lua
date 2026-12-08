@@ -19,7 +19,8 @@ return {
 			RunCore.reportImpact(run, 1, seg1.parts[2].id, 40, nil)
 			assert(run.chainMultiplier == 2, "expected 2x chain after 2 quick hits")
 
-			-- Fly empty air past WINDOW_SECONDS (2.8s)
+			-- Fly empty air high above structures past WINDOW_SECONDS (2.8s)
+			run.pos = { 0, 58, -10 }
 			for _ = 1, 35 do
 				RunCore.step(
 					run,
@@ -31,13 +32,22 @@ return {
 		end,
 	},
 	{
-		name = "all three run-end reasons (fuel, integrity, ground) and exact §6.11 payout formula",
+		name = "all three run-end reasons (fuel + 1s glide, integrity, ground) and exact §6.11 payout formula",
 		run = function()
-			-- 1. Fuel end
+			-- 1. Fuel end with 1.0s grace glide (#50)
 			local rFuel = RunCore.createRun(1, 101, TrackSystem.defaultLevels(), false, false)
+			rFuel.pos = { 0, 58, 0 }
 			rFuel.fuel = 0.1
 			RunCore.step(rFuel, 0.2, { steerX = 0, steerY = 0.2, throttle = 1.0, airBrake = false })
-			assert(rFuel.ended and rFuel.endReason == "fuel", "expected fuel end")
+			assert(not rFuel.ended, "expected 1s grace glide when fuel first hits 0")
+			for _ = 1, 12 do
+				RunCore.step(
+					rFuel,
+					0.1,
+					{ steerX = 0, steerY = 0.2, throttle = 1.0, airBrake = false }
+				)
+			end
+			assert(rFuel.ended and rFuel.endReason == "fuel", "expected fuel end after grace glide")
 
 			-- 2. Ground end
 			local rGround = RunCore.createRun(2, 102, TrackSystem.defaultLevels(), false, false)
@@ -74,6 +84,45 @@ return {
 				RunCore.settleRun(rInt, 1.25, true, false) == nil,
 				"replayed settle must return nil"
 			)
+		end,
+	},
+	{
+		name = "Fix Pass 1: swept flight collision (#11), single-pillar collapse (#14), pickup magnet (#16), 0.25s panel invuln (#20)",
+		run = function()
+			-- Teaching run starts at (0, 22, 0) heading directly through center glass archway at z = -28
+			local run = RunCore.createRun(10, 777, TrackSystem.defaultLevels(), true, false)
+			local sawImpact = false
+			local sawPickup = false
+			for _ = 1, 25 do
+				RunCore.step(
+					run,
+					0.05,
+					{ steerX = 0, steerY = 0, throttle = 1.0, airBrake = false }
+				)
+				if #run.stepEvents.impacts > 0 then
+					sawImpact = true
+				end
+				if #run.stepEvents.pickups > 0 then
+					sawPickup = true
+				end
+			end
+			assert(sawImpact and run.damageDealt > 0, "swept flight must hit teaching glass archway (#11)")
+			assert(sawPickup and run.pickupsCollected > 0, "swept magnet must collect teaching fuel cell (#16)")
+			assert(run.glassBroken >= 1, "glass panel must shatter on swept impact (#12)")
+
+			-- Single load-bearing pillar break collapses supported roof (#14)
+			local run2 = RunCore.createRun(11, 888, TrackSystem.getPresetBuild("max_warhead"), false, false)
+			local seg1 = run2.segments[1]
+			local supportId: string? = nil
+			for _, p in seg1.parts do
+				if p.isLoadBearing and p.kind == "support" then
+					supportId = p.id
+					break
+				end
+			end
+			assert(supportId ~= nil, "expected load-bearing support in generated segment")
+			local out = RunCore.reportImpact(run2, 1, supportId :: string, 240, nil)
+			assert(out ~= nil and #out.newlyBrokenIds >= 2, "breaking 1 pillar must collapse supported roof (#14)")
 		end,
 	},
 }
