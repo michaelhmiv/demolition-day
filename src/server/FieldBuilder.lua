@@ -940,21 +940,19 @@ function FieldBuilder.buildRocketMorphModel(
 	nose.Anchored = true
 	nose.CanCollide = false
 	nose.Size = Vector3.new(
-		1.8 * morph.warheadNoseScale,
-		2.4 * morph.warheadNoseScale,
-		1.8 * morph.warheadNoseScale
+		1.8 * morph.warheadTipScale,
+		2.4 * morph.warheadTipScale,
+		1.8 * morph.warheadTipScale
 	)
-	nose.Color = if morph.warheadNoseScale >= 1.3
+	nose.Color = if morph.warheadTipScale >= 1.3
 		then Color3.fromRGB(249, 115, 22)
 		else Color3.fromRGB(220, 38, 38)
-	nose.Material = if morph.warheadNoseScale >= 1.3
-		then Enum.Material.Neon
-		else Enum.Material.Metal
+	nose.Material = if morph.warheadTipScale >= 1.3 then Enum.Material.Neon else Enum.Material.Metal
 	nose.CFrame = originCFrame * CFrame.new(0, 8.8, 0)
 	nose.Parent = model
 
-	for i = 1, morph.engineNozzles do
-		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.engineNozzles))
+	for i = 1, morph.engineNozzleCount do
+		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.engineNozzleCount))
 		local noz = Instance.new("Part")
 		noz.Name = "EngineNozzle_" .. tostring(i)
 		noz.Anchored = true
@@ -966,7 +964,7 @@ function FieldBuilder.buildRocketMorphModel(
 		noz.Parent = model
 	end
 
-	for i = 1, morph.armorPlates do
+	for i = 1, morph.hullArmorPlates do
 		local plate = Instance.new("Part")
 		plate.Name = "ArmorCollar_" .. tostring(i)
 		plate.Anchored = true
@@ -978,8 +976,8 @@ function FieldBuilder.buildRocketMorphModel(
 		plate.Parent = model
 	end
 
-	for i = 1, morph.guidanceFins do
-		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.guidanceFins))
+	for i = 1, morph.guidanceStabilizers do
+		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.guidanceStabilizers))
 		local fin = Instance.new("Part")
 		fin.Name = "GuidanceFin_" .. tostring(i)
 		fin.Anchored = true

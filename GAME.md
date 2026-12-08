@@ -210,3 +210,12 @@ Version-pinned Luau Execution SelfTest on published v7 (task 8e6923ea): **COMPLE
 ## Supervisor CI Note — 2026-12-08 ~17:42 ET (Fix Pass 1, PR #7, run 48178681556)
 
 **CI red — luau-lsp type check (StyLua, Selene, persistence, Rojo sourcemap all PASS now). Plain-language diagnosis:** this one is a real bug, not a formatting nit. Fix Pass 1's new rocket-morph code (`FieldBuilder.buildRocketMorphModel`, `RocketVisuals.lua`) reads four fields that do not exist on `TrackSystem.computeMorph`'s `MorphDescriptor` — it asks for `warheadNoseScale`, `engineNozzles`, `armorPlates`, `guidanceFins`, but the descriptor actually provides `warheadTipScale`, `engineNozzleCount`, `hullArmorPlates`, `guidanceStabilizers`. At runtime those reads are nil, so the morph rocket would error when built. **Next:** Neon relaunched by supervisor on the narrow task file `AGY_TASK_FIX1_TYPES.md` to rename the reads to the real fields at the source (no strict-mode loosening, no casts); supervisor commits/pushes and watches CI. Lune tests / Rojo build / build_structure are next after types pass.
+
+## Builder Type-Fix Note — 2026-12-08 ~17:52 ET (Fix Pass 1, PR #7, run 48178681556)
+
+Fixed all mismatched `MorphDescriptor` field reads at the source (strict mode untouched, zero `:: any` casts):
+- `src/client/RocketVisuals.lua`: renamed `morph.armorPlates` -> `morph.hullArmorPlates`, `morph.engineNozzles` -> `morph.engineNozzleCount`, `morph.warheadNoseScale` -> `morph.warheadTipScale`, and `morph.guidanceFins` -> `morph.guidanceStabilizers` (13 reads).
+- `src/server/FieldBuilder.lua` (`buildRocketMorphModel`): renamed `morph.warheadNoseScale` -> `morph.warheadTipScale`, `morph.engineNozzles` -> `morph.engineNozzleCount`, `morph.armorPlates` -> `morph.hullArmorPlates`, and `morph.guidanceFins` -> `morph.guidanceStabilizers` (10 reads).
+- Audited all other `morph.*` reads across `src/` and `tests/`; `HubSurface.lua` and `ShopSurface.lua` already used the exact `MorphDescriptor` field names.
+
+**Verification:** `grep -rn "warheadNoseScale\|engineNozzles\|\.armorPlates\|guidanceFins" src/` returns nothing; pinned StyLua 2.6.0 (`--check`) and Selene 0.33.0 pass clean over `src/` and `tests/`. Tree left uncommitted for supervisor commit/push and CI run.

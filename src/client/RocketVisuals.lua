@@ -101,11 +101,11 @@ function RocketVisuals.create(
 	model.PrimaryPart = root
 
 	-- Duct-tape wrap bands on starter cardboard rocket (#4) / Hull armor collars (#98)
-	local bandCount = math.max(2, 1 + morph.armorPlates)
-	local bandColor = if morph.armorPlates >= 2
+	local bandCount = math.max(2, 1 + morph.hullArmorPlates)
+	local bandColor = if morph.hullArmorPlates >= 2
 		then Color3.fromRGB(71, 85, 105)
 		else Color3.fromRGB(148, 163, 184)
-	local bandMat = if morph.armorPlates >= 2 then Enum.Material.Metal else Enum.Material.Fabric
+	local bandMat = if morph.hullArmorPlates >= 2 then Enum.Material.Metal else Enum.Material.Fabric
 	for i = 1, bandCount do
 		local zOff = -1.8 + (i - 1) * (3.6 / math.max(1, bandCount - 1))
 		local band = makePart(
@@ -119,31 +119,29 @@ function RocketVisuals.create(
 	end
 
 	-- Taped-on side booster bottles (#4, scaled up by Engine morph #98)
-	local boosterScale = 0.85 + morph.engineNozzles * 0.18
+	local boosterScale = 0.85 + morph.engineNozzleCount * 0.18
 	for _, side in { -1, 1 } do
 		local booster = makePart(
 			if side < 0 then "BoosterL" else "BoosterR",
 			Vector3.new(0.85 * boosterScale, 0.85 * boosterScale, 3.4 * boosterScale),
-			if morph.engineNozzles >= 2
+			if morph.engineNozzleCount >= 2
 				then Color3.fromRGB(234, 88, 12)
 				else Color3.fromRGB(96, 165, 250),
-			if morph.engineNozzles >= 2 then Enum.Material.Metal else Enum.Material.Glass,
+			if morph.engineNozzleCount >= 2 then Enum.Material.Metal else Enum.Material.Glass,
 			model
 		)
 		booster:SetAttribute("LocalOffset", Vector3.new(side * 1.25, -0.15, 0.9))
 	end
 
 	-- Nose cone (armored for Hull, glowing tip for Warhead #98)
-	local noseColor = if morph.warheadNoseScale >= 1.3
+	local noseColor = if morph.warheadTipScale >= 1.3
 		then Color3.fromRGB(251, 146, 60)
-		elseif morph.armorPlates >= 2 then Color3.fromRGB(100, 116, 139)
+		elseif morph.hullArmorPlates >= 2 then Color3.fromRGB(100, 116, 139)
 		else Color3.fromRGB(239, 68, 68)
-	local noseMat = if morph.warheadNoseScale >= 1.3
-		then Enum.Material.Neon
-		else Enum.Material.Metal
+	local noseMat = if morph.warheadTipScale >= 1.3 then Enum.Material.Neon else Enum.Material.Metal
 	local nose = makePart(
 		"NoseCone",
-		Vector3.new(1.7 * morph.warheadNoseScale, 1.7 * morph.warheadNoseScale, 2.3),
+		Vector3.new(1.7 * morph.warheadTipScale, 1.7 * morph.warheadTipScale, 2.3),
 		noseColor,
 		noseMat,
 		model
@@ -151,11 +149,11 @@ function RocketVisuals.create(
 	nose:SetAttribute("LocalOffset", Vector3.new(0, 0, -4.1))
 
 	-- 4 tail fins (cardboard red/orange -> sleek glowing Guidance/Warhead stabilizers #4, #98)
-	local finColor = if morph.warheadNoseScale >= 1.2
+	local finColor = if morph.warheadTipScale >= 1.2
 		then Color3.fromRGB(249, 115, 22)
-		elseif morph.guidanceFins >= 2 then Color3.fromRGB(56, 189, 248)
+		elseif morph.guidanceStabilizers >= 2 then Color3.fromRGB(56, 189, 248)
 		else Color3.fromRGB(220, 38, 38)
-	local finSpan = 1.6 + morph.guidanceFins * 0.35
+	local finSpan = 1.6 + morph.guidanceStabilizers * 0.35
 	local finSpecs = {
 		{ name = "FinL", size = Vector3.new(finSpan, 0.22, 1.8), off = Vector3.new(-1.35, 0, 2.1) },
 		{ name = "FinR", size = Vector3.new(finSpan, 0.22, 1.8), off = Vector3.new(1.35, 0, 2.1) },
