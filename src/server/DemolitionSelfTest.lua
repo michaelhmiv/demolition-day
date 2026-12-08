@@ -97,9 +97,13 @@ local function checkFullRunLifecycle(): SelfTest.CheckResult
 	-- Spend on all 4 tracks and verify stat changes
 	profile.Rubble = 500
 	local beforeStats = TrackSystem.computeStats(profile.TrackLevels)
+	-- NOTE: timestamps must be strictly increasing per call — GameCore's
+	-- per-action cooldown (UpgradeLine = 0.08s) rate-limits equal or
+	-- backwards clocks, exactly as it would a real bursting client.
+	local upgradeClock = 13.0
 	for _, lineId in { "tank_capacity", "max_integrity", "mass_class", "turn_rate" } do
-		local okUp =
-			GameCore.handleUpgradeLine(core, 1001, { lineId = lineId }, 13.0 + #lineId * 0.2)
+		upgradeClock += 1.0
+		local okUp = GameCore.handleUpgradeLine(core, 1001, { lineId = lineId }, upgradeClock)
 		if not okUp then
 			return {
 				name = "§9B.4 full run lifecycle",
