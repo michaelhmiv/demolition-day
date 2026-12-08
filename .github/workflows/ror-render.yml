@@ -70,39 +70,39 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/ror" --version
 
-      - name: Render named cameras (hub overview, lane 1 close-up, pre-shot structure field)
+      - name: Render named cameras (v2.1 hub overview, canyon showcase, distance gate & toys)
         env:
           RENDER_SIZE: ${{ inputs.size || '1280x720' }}
         run: |
           set -euo pipefail
           mkdir -p renders/raw
 
-          # 1. Shared Hub overview (HubFloor, Spawn, Shops, CondemnPlaza, LauncherDisplays)
+          # 1. Shared Hub overview (RocketPads, 4 CosmeticPedestals, UpgradeStation, CotDBoard, CondemnArch)
           ror render build.rbxl \
-            --camera '{"mode":"lookAt","eye":[0,46,84],"target":[0,4,-12],"fov":60}' \
+            --camera '{"mode":"lookAt","eye":[0,52,92],"target":[0,4,10],"fov":60}' \
             --size "$RENDER_SIZE" \
             --out renders/raw/hub-overview \
             | tee renders/hub-overview.log
           cp "$(find renders/raw/hub-overview -name '*.png' | head -n 1)" renders/hub-overview.png
           cp renders/raw/hub-overview/summary.json renders/hub-overview.summary.json
 
-          # 2. Lane 1 close-up (LauncherPad at (-540, 0.5, -165) looking downrange -Z)
+          # 2. Course 1 canyon overview (LaunchPad at (-990, 0.75, -180) looking downrange -Z)
           ror render build.rbxl \
-            --camera '{"mode":"lookAt","eye":[-540,14,-138],"target":[-540,6,-215],"fov":55}' \
+            --camera '{"mode":"lookAt","eye":[-990,26,-145],"target":[-990,14,-310],"fov":58}' \
             --size "$RENDER_SIZE" \
-            --out renders/raw/lane-closeup \
-            | tee renders/lane-closeup.log
-          cp "$(find renders/raw/lane-closeup -name '*.png' | head -n 1)" renders/lane-closeup.png
-          cp renders/raw/lane-closeup/summary.json renders/lane-closeup.summary.json
+            --out renders/raw/canyon-overview \
+            | tee renders/canyon-overview.log
+          cp "$(find renders/raw/canyon-overview -name '*.png' | head -n 1)" renders/canyon-overview.png
+          cp renders/raw/canyon-overview/summary.json renders/canyon-overview.summary.json
 
-          # 3. Structure field pre-shot (Lane_1/ActiveField: glass front, wood supports/walls/roof, stone base, crate)
+          # 3. Course 1 showcase close-up (glass arch, wood frame, stone tower + gold core, propane, tanker, updraft, distance gate)
           ror render build.rbxl \
-            --camera '{"mode":"lookAt","eye":[-514,16,-196],"target":[-536,7,-226],"fov":50}' \
+            --camera '{"mode":"lookAt","eye":[-962,24,-232],"target":[-990,14,-315],"fov":52}' \
             --size "$RENDER_SIZE" \
-            --out renders/raw/field-preshot \
-            | tee renders/field-preshot.log
-          cp "$(find renders/raw/field-preshot -name '*.png' | head -n 1)" renders/field-preshot.png
-          cp renders/raw/field-preshot/summary.json renders/field-preshot.summary.json
+            --out renders/raw/canyon-showcase \
+            | tee renders/canyon-showcase.log
+          cp "$(find renders/raw/canyon-showcase -name '*.png' | head -n 1)" renders/canyon-showcase.png
+          cp renders/raw/canyon-showcase/summary.json renders/canyon-showcase.summary.json
 
           ls -lh renders/*.png renders/*.summary.json
 

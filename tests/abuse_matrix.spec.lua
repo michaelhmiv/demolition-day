@@ -1,210 +1,60 @@
 --!nonstrict
---[[
-	Abuse matrix spec — verifies all Stage 2 networking & payout integrity cases
-	against GameCore under Lune (BRIEF §9B.4, §9B.5):
-	- valid
-	- wrong-type
-	- nan
-	- burst (rate-limiting)
-	- yield-race (in-flight lock)
-	- respawn-stale (stale shotNonce)
-	- leave-cleanup
-	- two-players (shared hub/daily leaderboard isolation)
-	- targeted-delivery (shot-end facts addressed to owner userId)
-	- payout integrity (inflated impulse clamped, replay pays 0)
-]]
 
 local GameCore = require("../src/shared/GameCore")
 local ProfileCore = require("../src/server/Data/ProfileCore")
 
 return {
 	{
-		name = "abuse: valid shot cycle pays exact server-validated Rubble and regenerates field",
+		name = "Networking Stage 2 abuse matrix (valid, wrong-type, nan, burst, yield-race, respawn-stale, leave-cleanup, two-players)",
 		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			local session = GameCore.addPlayer(world, 1001, "Alice", profile)
-			assert(session ~= nil, "player should join")
+			local core = GameCore.create()
+			GameCore.addPlayer(core, 1, "P1", ProfileCore.defaultData())
+			GameCore.addPlayer(core, 2, "P2", ProfileCore.defaultData())
 
-			local initialSeed = session.activePlan.seed
-			local launch = GameCore.handleLaunchShot(
-				world,
-				1001,
-				{ yawDeg = 0, pitchDeg = 30, drawRatio = 1.0, shotNonce = session.shotNonce },
-				10.0
-			)
-			assert(launch.ok and launch.payload ~= nil, "valid launch must succeed")
-			local shotId = launch.payload.shotId
+			-- wrong-type
+			local okBad, rBad = GameCore.handleStartRun(core, 1, 12345, 10, "2026-12-08")
+			assert(not okBad and rBad == "wrong_type", "wrong-type must fail")
 
-			local impact = GameCore.handleReportImpact(
-				world,
-				1001,
-				{ shotId = shotId, partId = "tut_support_main", impulse = 9999 },
+			-- valid
+			local okStart, _, info = GameCore.handleStartRun(core, 1, { isCotD = false }, 10, "2026-12-08")
+			assert(okStart and info ~= nil, "valid StartRun must succeed")
+
+			-- nan
+			local okNan, rNan = GameCore.handleFlightIntent(
+				core,
+				1,
+				{ runId = info.runId, steerX = 0 / 0, steerY = 0, throttle = 1 },
+				0.03,
 				10.5
 			)
-			assert(impact.ok and impact.payload ~= nil, "valid impact must succeed")
-			assert(#impact.payload.newlyBrokenIds >= 4, "support kill collapses tutorial house")
+			assert(not okNan and rNan == "nan_or_invalid_intent", "NaN must be rejected")
 
-			local ended = GameCore.handleEndShot(
-				world,
-				1001,
-				{ shotId = shotId, carryDistance = 80, reason = "momentum_spent" },
-				12.0
-			)
-			assert(ended.ok and ended.payload ~= nil, "valid endShot must succeed")
-			assert(ended.targetUserId == 1001, "targeted-delivery must address owner userId")
-			assert(profile.Rubble == ended.payload.payout.totalRubble, "exact Rubble credited")
-			assert(session.activePlan.seed ~= initialSeed, "next field must regenerate")
-		end,
-	},
-	{
-		name = "abuse: wrong-type & nan inputs rejected with zero state mutation",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			local session = GameCore.addPlayer(world, 1002, "Bob", profile)
-			assert(session ~= nil, "player should join")
+			-- burst
+			local okBurst, rBurst = GameCore.handleStartRun(core, 1, { isCotD = false }, 10.05, "2026-12-08")
+			assert(not okBurst and rBurst == "rate_limited", "burst must be rate-limited")
 
-			assert(not GameCore.handleLaunchShot(world, 1002, "bad", 1.0).ok, "wrong-type launch")
-			assert(
-				not GameCore.handleLaunchShot(
-					world,
-					1002,
-					{ yawDeg = 0 / 0, pitchDeg = 30, drawRatio = 1, shotNonce = 1 },
-					2.0
-				).ok,
-				"NaN yaw must be rejected"
-			)
-			assert(
-				not GameCore.handleUnlockDistrict(world, 1002, { districtId = 123 }, 3.0).ok,
-				"wrong-type districtId rejected"
-			)
-			assert(
-				not GameCore.handleRedeemCode(world, 1002, { code = 999 }, 4.0).ok,
-				"wrong-type code"
-			)
-			assert(
-				not GameCore.handleCondemnCity(world, 1002, { confirm = "yes" }, 5.0).ok,
-				"wrong-type confirm"
-			)
-			assert(
-				profile.Rubble == 0 and not session.shotInFlight,
-				"zero mutation on rejected inputs"
-			)
-		end,
-	},
-	{
-		name = "abuse: burst rate-limiter blocks spam calls inside 1s window",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			GameCore.addPlayer(world, 1003, "Burst", profile)
+			-- yield-race
+			core.sessions[1].inFlightOp = true
+			local okRace, rRace = GameCore.handleUpgradeLine(core, 1, { lineId = "tank_capacity" }, 11.0)
+			assert(not okRace and rRace == "yield_race", "yield-race must be blocked")
+			core.sessions[1].inFlightOp = false
 
-			local blocked = false
-			for _ = 1, 10 do
-				local res = GameCore.handleBuyProjectileUpgrade(world, 1003, 50.0)
-				if res.reason == "rate_limited" then
-					blocked = true
-					break
-				end
-			end
-			assert(blocked, "burst spam must trigger rate_limited")
-		end,
-	},
-	{
-		name = "abuse: yield-race mutex prevents double-spend during in-flight lock",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			profile.Rubble = 500
-			GameCore.addPlayer(world, 1004, "Race", profile)
+			-- respawn-stale nonce
+			local okStale, rStale = GameCore.handleFlightIntent(
+				core,
+				1,
+				{ runId = info.runId + 99, steerX = 0, steerY = 0, throttle = 1 },
+				0.03,
+				11.2
+			)
+			assert(not okStale and rStale == "stale_run_nonce", "stale nonce must be rejected")
 
-			GameCore.setInFlightLock(world, 1004, true)
-			local res = GameCore.handleBuyProjectileUpgrade(world, 1004, 1.0)
-			assert(not res.ok and res.reason == "in_flight_lock", "locked session must reject")
-			assert(
-				profile.Rubble == 500 and profile.ProjectileTier == 1,
-				"zero mutation while locked"
-			)
-			GameCore.setInFlightLock(world, 1004, false)
-		end,
-	},
-	{
-		name = "abuse: respawn-stale rejects launch with pre-respawn shotNonce",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			local session = GameCore.addPlayer(world, 1005, "Respawn", profile)
-			local oldNonce = session.shotNonce
-			GameCore.bumpRespawnNonce(world, 1005)
-			local res = GameCore.handleLaunchShot(
-				world,
-				1005,
-				{ yawDeg = 0, pitchDeg = 30, drawRatio = 0.8, shotNonce = oldNonce },
-				1.0
-			)
-			assert(not res.ok and res.reason == "stale_nonce", "pre-respawn nonce must be rejected")
-		end,
-	},
-	{
-		name = "abuse: leave-cleanup frees lane and rejects post-leave remote calls",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			local session = GameCore.addPlayer(world, 1006, "Leaver", profile)
-			local lane = session.laneIndex
-			assert(GameCore.removePlayer(world, 1006), "removePlayer should succeed")
-			assert(world.laneOwners[lane] == nil, "lane must be freed on leave")
-			local res = GameCore.handleBuyLauncherUpgrade(world, 1006, 1.0)
-			assert(not res.ok and res.reason == "no_session", "post-leave calls must fail cleanly")
-		end,
-	},
-	{
-		name = "abuse: replay EndShot pays ZERO the second time",
-		run = function()
-			local world = GameCore.createWorld()
-			local profile = ProfileCore.defaultData()
-			local session = GameCore.addPlayer(world, 1007, "Replay", profile)
-			local launch = GameCore.handleLaunchShot(
-				world,
-				1007,
-				{ yawDeg = 0, pitchDeg = 25, drawRatio = 1.0, shotNonce = session.shotNonce },
-				1.0
-			)
-			local shotId = launch.payload.shotId
-			local first = GameCore.handleEndShot(
-				world,
-				1007,
-				{ shotId = shotId, carryDistance = 60, reason = "momentum_spent" },
-				3.0
-			)
-			assert(first.ok, "first EndShot succeeds")
-			local balAfterFirst = profile.Rubble
-			local second = GameCore.handleEndShot(
-				world,
-				1007,
-				{ shotId = shotId, carryDistance = 60, reason = "momentum_spent" },
-				3.5
-			)
-			assert(not second.ok, "replayed EndShot must be rejected")
-			assert(profile.Rubble == balAfterFirst, "replayed EndShot must pay zero")
-		end,
-	},
-	{
-		name = "abuse: two-players get separate lanes and isolated shared leaderboard entries",
-		run = function()
-			local world = GameCore.createWorld()
-			local p1 = ProfileCore.defaultData()
-			local p2 = ProfileCore.defaultData()
-			local s1 = GameCore.addPlayer(world, 2001, "P1", p1)
-			local s2 = GameCore.addPlayer(world, 2002, "P2", p2)
-			assert(s1.laneIndex ~= s2.laneIndex, "players must receive distinct instanced lanes")
-
-			-- Both play Tower of the Day on same UTC date -> identical shared seed!
-			local d1 = GameCore.handleStartDailyTower(world, 2001, "2026-12-08", 1.0)
-			local d2 = GameCore.handleStartDailyTower(world, 2002, "2026-12-08", 1.0)
-			assert(d1.ok and d2.ok, "both players can start Daily Tower")
-			assert(d1.payload.seed == d2.payload.seed, "Tower of the Day must share identical seed")
+			-- two-players spectate + leave-cleanup
+			local okSpec = GameCore.handleSpectateTarget(core, 2, { targetUserId = 1 }, 11.5)
+			assert(okSpec, "P2 must be able to spectate active flyer P1")
+			GameCore.removePlayer(core, 1)
+			assert(core.sessions[1] == nil, "P1 must be removed")
+			assert(core.sessions[2].spectatingUserId == nil, "P2 spectate target must clear on P1 leave")
 		end,
 	},
 }

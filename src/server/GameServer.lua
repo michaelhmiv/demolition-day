@@ -1,13 +1,11 @@
 --!strict
 --[[
-	GameServer — engine-facing server wiring for Demolition Day.
+	GameServer — live server wiring for Demolition Day v2.1.
 
-	Connects:
-	- Players join/leave -> ProfileStore + GameCore + FieldBuilder + Hub LauncherDisplays + Telemetry
-	- All 14 ReplicatedStorage/Remotes -> GameCore pure validators + FieldBuilder + targeted ServerEvent
-	- RunService.Heartbeat -> FieldBuilder.stepProgressiveUnanchor (awake parts <= 150)
-	- Throttled OrderedDataStore leaderboards (AllTime Distance, AllTime Destruction, Weekly, DailyTower)
-	- MarketplaceService ProcessReceipt & GamePass checks (BRIEF §8 — zero power items)
+	Connects Players, ProfileStore, GameCore, FieldBuilder, Telemetry,
+	OrderedDataStore leaderboards (week-keyed & day-keyed CotD),
+	MarketplaceService §8 ProcessReceipt, 1-tap Hub Spectating,
+	Server Callouts, and Heartbeat progressive unanchoring.
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -18,254 +16,114 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Remotes = ReplicatedStorage:WaitForChild("Remotes")
-
-local BalanceConfig = require(Shared:WaitForChild("BalanceConfig"))
-local Economy = require(Shared:WaitForChild("Economy"))
+local balance = require(Shared:WaitForChild("balance"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
+local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
+local Monetization = require(Shared:WaitForChild("Monetization"))
 local Telemetry = require(Shared:WaitForChild("Telemetry"))
+local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 
-local FieldBuilder = require(script.Parent.FieldBuilder)
-local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
-
-type BuiltField = FieldBuilder.BuiltField
-type CoreWorld = GameCore.CoreWorld
+local FieldBuilder = require(script.Parent.FieldBuilder)
 
 local GameServer = {}
 
-local world: CoreWorld = GameCore.createWorld()
-local builtFields: { [number]: BuiltField } = {} -- userId -> BuiltField
-local playersByUserId: { [number]: Player } = {}
+local core = GameCore.create()
+local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
+local playersById: { [number]: Player } = {}
 local started = false
 
-local serverEvent = Remotes:WaitForChild("ServerEvent") :: RemoteEvent
-
-local function getUtcDateString(): string
-	return os.date("!%Y-%m-%d") :: string
+local function getUtcDate(): string
+	return os.date("!%Y-%m-%d")
 end
 
 local function getUtcWeekKey(): string
-	return os.date("!%Y-W%W") :: string
+	return os.date("!%Y-W%W")
 end
 
-local function updateHubLauncherDisplay(
-	slotIndex: number,
-	displayName: string?,
-	launcherTier: number,
-	condemnLevel: number
-)
-	local hub = Workspace:FindFirstChild("Hub")
-	if hub == nil then
-		return
-	end
-	local displays = hub:FindFirstChild("LauncherDisplays")
-	if displays == nil then
-		return
-	end
-	local pedestal = displays:FindFirstChild("Pedestal_" .. tostring(slotIndex))
-	if pedestal == nil or not pedestal:IsA("BasePart") then
-		return
-	end
+local function getRemotes(): Folder
+	return ReplicatedStorage:WaitForChild("Remotes") :: Folder
+end
 
-	local old = pedestal:FindFirstChild("LauncherProp")
+local function flushCallouts(serverEvent: RemoteEvent)
+	if #core.pendingCallouts == 0 then
+		return
+	end
+	for _, callout in core.pendingCallouts do
+		serverEvent:FireAllClients("ServerCallout", callout)
+	end
+	table.clear(core.pendingCallouts)
+end
+
+local function refreshHubRocketPad(userId: number)
+	local sess = core.sessions[userId]
+	if sess == nil then
+		return
+	end
+	local hub = Workspace:FindFirstChild("Hub")
+	local pads = if hub ~= nil then hub:FindFirstChild("RocketPads") else nil
+	local pad = if pads ~= nil then pads:FindFirstChild("Pad_" .. tostring(sess.courseIndex)) else nil
+	if pad == nil or not pad:IsA("BasePart") then
+		return
+	end
+	local old = pad:FindFirstChild("RocketDisplay")
 	if old ~= nil then
 		old:Destroy()
 	end
-	if displayName == nil then
-		return
-	end
-
-	local def = BalanceConfig.getLauncher(launcherTier)
-	local prop = Instance.new("Part")
-	prop.Name = "LauncherProp"
-	prop.Anchored = true
-	prop.CanCollide = false
-	local scale = 1.0 + (launcherTier - 1) * 0.35
-	prop.Size = Vector3.new(2.2 * scale, 2.2 * scale, 3.2 * scale)
-	prop.CFrame = pedestal.CFrame * CFrame.new(0, 1.5 + scale, 0)
-	prop.Color = Color3.fromRGB(def.accentColor[1], def.accentColor[2], def.accentColor[3])
-	prop.Material = if launcherTier >= 7 then Enum.Material.Neon else Enum.Material.Metal
-	prop.Parent = pedestal
-
-	-- Condemn prestige aura (BRIEF §6.10)
-	if condemnLevel > 0 then
-		local aura = Instance.new("PointLight")
-		aura.Color = Color3.fromRGB(248, 198, 56)
-		aura.Brightness = math.min(5, 1.5 + condemnLevel * 0.6)
-		aura.Range = 14
-		aura.Parent = prop
-	end
-
-	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(180, 44)
-	bb.StudsOffset = Vector3.new(0, 3.5 + scale, 0)
-	bb.AlwaysOnTop = false
-	bb.Parent = prop
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.fromScale(1, 1)
-	lbl.BackgroundTransparency = 1
-	lbl.TextScaled = true
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	lbl.TextStrokeTransparency = 0.2
-	local auraTag = if condemnLevel > 0 then string.format(" [C%d]", condemnLevel) else ""
-	lbl.Text = string.format("%s%s\n%s", displayName, auraTag, def.name)
-	lbl.Parent = bb
+	FieldBuilder.buildRocketMorphModel(
+		pad,
+		pad.CFrame * CFrame.new(0, 0.5, 0),
+		sess.profile.TrackLevels,
+		(sess.profile.EquippedSkin :: string?) or "",
+		(sess.profile.CondemnLevel :: number?) or 0
+	)
 end
 
-local function writeLeaderboardAsync(storeName: string, userId: number, score: number)
-	local intScore = math.max(0, math.floor(score))
-	if intScore <= 0 then
+local function updateOrderedLeaderboard(storeName: string, userId: number, score: number)
+	if score <= 0 then
 		return
 	end
 	task.spawn(function()
 		pcall(function()
 			local ods = DataStoreService:GetOrderedDataStore(storeName)
-			ods:UpdateAsync("U_" .. tostring(userId), function(oldVal)
-				if type(oldVal) == "number" and oldVal >= intScore then
-					return nil :: any
+			ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal)
+				local prev = if type(oldVal) == "number" then oldVal else 0
+				local nextVal = math.floor(score)
+				if nextVal > prev then
+					return nextVal
 				end
-				return intScore :: any
+				return nil
 			end)
 		end)
 	end)
 end
 
-local function syncFieldToLane(player: Player, session: GameCore.PlayerSession)
-	local old = builtFields[player.UserId]
-	if old ~= nil then
-		FieldBuilder.destroyBuiltField(old)
+local function makeStateSnapshot(userId: number): { [string]: any }?
+	local sess = core.sessions[userId]
+	if sess == nil then
+		return nil
 	end
-	local built = FieldBuilder.buildField(session.laneIndex, player.UserId, session.activePlan)
-	if built ~= nil then
-		builtFields[player.UserId] = built
+	local activeFlyers: { { userId: number, name: string, distance: number, courseIndex: number } } = {}
+	for uid, other in core.sessions do
+		if other.activeRun ~= nil and not other.activeRun.ended then
+			table.insert(activeFlyers, {
+				userId = uid,
+				name = other.name,
+				distance = math.floor(other.activeRun.distance),
+				courseIndex = other.courseIndex,
+			})
+		end
 	end
-	serverEvent:FireClient(player, "FieldReady", {
-		laneIndex = session.laneIndex,
-		shotNonce = session.shotNonce,
-		seed = session.activePlan.seed,
-		districtId = session.activePlan.districtId,
-		isLandmark = session.activePlan.isLandmark,
-		landmarkKind = session.activePlan.landmarkKind,
-		isFirstShot = session.activePlan.isFirstShot,
-		isDailyTower = session.isDailyTower,
-		partCount = session.activePlan.partCount,
-	})
-end
-
-local function buildClientStateSnapshot(session: GameCore.PlayerSession): { [string]: any }
 	return {
-		laneIndex = session.laneIndex,
-		shotNonce = session.shotNonce,
-		profile = ProfileCore.sanitize(session.profile),
-		field = {
-			seed = session.activePlan.seed,
-			districtId = session.activePlan.districtId,
-			isLandmark = session.activePlan.isLandmark,
-			landmarkKind = session.activePlan.landmarkKind,
-			isFirstShot = session.activePlan.isFirstShot,
-			isDailyTower = session.isDailyTower,
-			partCount = session.activePlan.partCount,
-		},
+		profile = sess.profile,
+		courseIndex = sess.courseIndex,
+		runNonce = sess.runNonce,
+		morph = TrackSystem.computeMorph(sess.profile.TrackLevels),
+		featuredPedestals = Monetization.getFeaturedPedestalItems(getUtcDate()),
+		frenzyActiveUntil = core.frenzy.activeUntil,
+		activeFlyers = activeFlyers,
+		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
 	}
-end
-
-local function onPlayerAdded(player: Player)
-	playersByUserId[player.UserId] = player
-
-	-- Wait briefly for ProfileStore to load (never block forever)
-	local deadline = os.clock() + 10
-	local data = ProfileStore.getSessionData(player)
-	while data == nil and os.clock() < deadline and player.Parent ~= nil do
-		task.wait(0.1)
-		data = ProfileStore.getSessionData(player)
-	end
-	if player.Parent == nil then
-		return
-	end
-
-	local profile: Economy.PlayerEconomyState
-	if data ~= nil then
-		profile = ProfileCore.repair(data) :: any
-	else
-		Telemetry.logErrorBreadcrumb(player, "profile_load_fallback", "session_not_loaded")
-		profile = ProfileCore.defaultData() :: any
-	end
-
-	-- Sync GamePass ownership (BRIEF §8: 2x Rubble, VIP)
-	local pass2x = BalanceConfig.MONETIZATION.double_rubble.productId
-	if pass2x > 0 then
-		local ok, owns = pcall(
-			MarketplaceService.UserOwnsGamePassAsync,
-			MarketplaceService,
-			player.UserId,
-			pass2x
-		)
-		if ok and owns then
-			profile.Owns2xRubble = true
-		end
-	end
-	local passVip = BalanceConfig.MONETIZATION.vip.productId
-	if passVip > 0 then
-		local ok, owns = pcall(
-			MarketplaceService.UserOwnsGamePassAsync,
-			MarketplaceService,
-			player.UserId,
-			passVip
-		)
-		if ok and owns then
-			profile.OwnsVIP = true
-		end
-	end
-
-	local session, reason = GameCore.addPlayer(world, player.UserId, player.DisplayName, profile)
-	if session == nil then
-		Telemetry.logErrorBreadcrumb(player, "add_player_failed", reason)
-		return
-	end
-
-	syncFieldToLane(player, session)
-	updateHubLauncherDisplay(
-		session.laneIndex,
-		player.DisplayName,
-		profile.LauncherTier,
-		profile.CondemnLevel
-	)
-	Telemetry.logSessionStart(
-		player,
-		profile.SelectedDistrict,
-		profile.ProjectileTier,
-		profile.LauncherTier
-	)
-
-	-- Respawn invalidates stale shot nonces (respawn-stale guard)
-	player.CharacterAdded:Connect(function()
-		GameCore.bumpRespawnNonce(world, player.UserId)
-		local s = world.sessions[player.UserId]
-		if s ~= nil then
-			serverEvent:FireClient(player, "StateSync", buildClientStateSnapshot(s))
-		end
-	end)
-end
-
-local function onPlayerRemoving(player: Player)
-	local session = world.sessions[player.UserId]
-	if session ~= nil then
-		updateHubLauncherDisplay(session.laneIndex, nil, 1, 0)
-	end
-	local built = builtFields[player.UserId]
-	if built ~= nil then
-		FieldBuilder.destroyBuiltField(built)
-		builtFields[player.UserId] = nil
-	end
-	GameCore.removePlayer(world, player.UserId)
-	playersByUserId[player.UserId] = nil
-end
-
-function GameServer.getWorld(): CoreWorld
-	return world
 end
 
 function GameServer.start()
@@ -273,320 +131,279 @@ function GameServer.start()
 		return
 	end
 	started = true
+
 	FieldBuilder.ensureCollisionGroups()
 
-	-- Wire RemoteEvents
-	local launchShot = Remotes:WaitForChild("LaunchShot") :: RemoteEvent
-	local reportImpact = Remotes:WaitForChild("ReportImpact") :: RemoteEvent
-	local endShot = Remotes:WaitForChild("EndShot") :: RemoteEvent
-	local purchaseIntent = Remotes:WaitForChild("PurchaseProductIntent") :: RemoteEvent
+	local remotes = getRemotes()
+	local requestStateFn = remotes:WaitForChild("RequestState") :: RemoteFunction
+	local startRunEv = remotes:WaitForChild("StartRun") :: RemoteEvent
+	local flightIntentEv = remotes:WaitForChild("FlightIntent") :: RemoteEvent
+	local reportImpactEv = remotes:WaitForChild("ReportImpact") :: RemoteEvent
+	local collectPickupEv = remotes:WaitForChild("CollectPickup") :: RemoteEvent
+	local settleRunEv = remotes:WaitForChild("SettleRun") :: RemoteEvent
+	local upgradeLineFn = remotes:WaitForChild("UpgradeLine") :: RemoteFunction
+	local selectLoadoutFn = remotes:WaitForChild("SelectLoadout") :: RemoteFunction
+	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
+	local redeemCodeFn = remotes:WaitForChild("RedeemCode") :: RemoteFunction
+	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
+	local serverEvent = remotes:WaitForChild("ServerEvent") :: RemoteEvent
 
-	launchShot.OnServerEvent:Connect(function(player: Player, args: any)
-		local res = GameCore.handleLaunchShot(world, player.UserId, args, os.clock())
-		if not res.ok or res.payload == nil then
+	local function onPlayerReady(player: Player)
+		local data = ProfileStore.getSessionData(player)
+		if data == nil then
 			return
 		end
-		local session = world.sessions[player.UserId]
-		if session ~= nil then
-			Telemetry.logShotStart(
-				player,
-				session.activePlan.seed,
-				session.activePlan.districtId,
-				session.activePlan.powerBand,
-				session.profile.ProjectileTier,
-				session.profile.LauncherTier
-			)
-		end
-		serverEvent:FireClient(player, "ShotApproved", res.payload)
-	end)
+		playersById[player.UserId] = player
+		local sess = GameCore.addPlayer(core, player.UserId, player.Name, data)
+		refreshHubRocketPad(player.UserId)
 
-	reportImpact.OnServerEvent:Connect(function(player: Player, args: any)
-		local res = GameCore.handleReportImpact(world, player.UserId, args, os.clock())
-		if not res.ok or res.payload == nil then
-			return
-		end
-		local built = builtFields[player.UserId]
-		if built ~= nil then
-			local hitDir = res.payload.hitDir :: { number }?
-			local targetId = res.payload.partId :: string
-			local remainingHealth = res.payload.remainingHealth :: number?
-			local targetPart: BasePart? = built.partsById[targetId]
-			if targetPart ~= nil and remainingHealth ~= nil then
-				targetPart:SetAttribute("Health", remainingHealth)
-			end
-			local cracks = res.payload.crackedChanges :: { { partId: string, crackState: number } }
-			for _, change in cracks do
-				local rem = if change.partId == targetId then remainingHealth else 0
-				FieldBuilder.applyCrackState(built, change.partId, change.crackState, hitDir, rem)
-			end
-		end
-		serverEvent:FireClient(player, "ImpactResolved", res.payload)
-	end)
-
-	endShot.OnServerEvent:Connect(function(player: Player, args: any)
-		local res = GameCore.handleEndShot(world, player.UserId, args, os.clock())
-		if not res.ok or res.payload == nil then
-			return
-		end
-		local payload = res.payload
-		local payout = payload.payout :: Economy.ShotPayoutBreakdown
-		Telemetry.logShotEnd(
+		Telemetry.logSessionStart(
 			player,
-			tostring(payload.endReason),
-			payload.destructionPercent :: number,
-			payout.totalRubble,
-			payload.carryDistance :: number
+			(data.CondemnLevel :: number?) or 0,
+			TrackSystem.formatTrackSummary(data.TrackLevels),
+			#(data.ActiveContracts or {})
 		)
 
-		-- Throttled OrderedDataStore leaderboard updates (BRIEF §6.12)
-		writeLeaderboardAsync(
-			"DD_BestDistance_AllTime",
-			player.UserId,
-			payload.carryDistance :: number
-		)
-		writeLeaderboardAsync("DD_BestShot_AllTime", player.UserId, payout.totalRubble)
-		writeLeaderboardAsync("DD_Weekly_" .. getUtcWeekKey(), player.UserId, payout.totalRubble)
-		if (payload.dailyBonusRubble :: number) > 0 then
-			writeLeaderboardAsync(
-				"DD_DailyTower_" .. getUtcDateString(),
-				player.UserId,
-				math.floor((payload.destructionPercent :: number) * 10)
-			)
+		local snap = makeStateSnapshot(player.UserId)
+		if snap ~= nil then
+			serverEvent:FireClient(player, "StateSync", snap)
 		end
-
-		serverEvent:FireClient(player, "ShotEnded", {
-			shotId = payload.shotId,
-			destructionPercent = payload.destructionPercent,
-			brokenCount = payload.brokenCount,
-			carryDistance = payload.carryDistance,
-			payout = payout,
-			dailyBonusRubble = payload.dailyBonusRubble,
-			newRubbleBalance = payload.newRubbleBalance,
-		})
-
-		-- Build the pre-generated next field immediately
-		local session = world.sessions[player.UserId]
-		if session ~= nil then
-			syncFieldToLane(player, session)
-		end
-	end)
-
-	purchaseIntent.OnServerEvent:Connect(function(player: Player, args: any)
-		if type(args) ~= "table" or type(args.itemId) ~= "string" then
-			return
-		end
-		local item = BalanceConfig.MONETIZATION[args.itemId]
-		if item == nil or item.productId <= 0 then
-			return
-		end
-		Telemetry.logErrorBreadcrumb(player, "purchase_prompt", item.id)
-		if item.kind == "gamepass" then
-			pcall(
-				MarketplaceService.PromptGamePassPurchase,
-				MarketplaceService,
-				player,
-				item.productId
-			)
-		else
-			pcall(
-				MarketplaceService.PromptProductPurchase,
-				MarketplaceService,
-				player,
-				item.productId
-			)
-		end
-	end)
-
-	-- Wire RemoteFunctions
-	local buyProj = Remotes:WaitForChild("BuyProjectileUpgrade") :: RemoteFunction
-	local buyLaunch = Remotes:WaitForChild("BuyLauncherUpgrade") :: RemoteFunction
-	local unlockDist = Remotes:WaitForChild("UnlockDistrict") :: RemoteFunction
-	local selectDist = Remotes:WaitForChild("SelectDistrict") :: RemoteFunction
-	local condemnCity = Remotes:WaitForChild("CondemnCity") :: RemoteFunction
-	local redeemCode = Remotes:WaitForChild("RedeemCode") :: RemoteFunction
-	local equipCosmetic = Remotes:WaitForChild("EquipCosmetic") :: RemoteFunction
-	local startDaily = Remotes:WaitForChild("StartDailyTower") :: RemoteFunction
-	local requestState = Remotes:WaitForChild("RequestState") :: RemoteFunction
-
-	buyProj.OnServerInvoke = function(player: Player)
-		local res = GameCore.handleBuyProjectileUpgrade(world, player.UserId, os.clock())
-		if res.ok and res.payload ~= nil then
-			Telemetry.logEconomyEvent(
-				player,
-				"buy_projectile",
-				"tier_" .. tostring(res.payload.projectileTier),
-				res.payload.cost :: number
-			)
-			local session = world.sessions[player.UserId]
-			if session ~= nil and res.payload.regeneratedPlan ~= nil then
-				syncFieldToLane(player, session)
-			end
-		end
-		return res
+		-- Notify hub of updated player/pad state
+		serverEvent:FireAllClients("HubUpdated", { courseIndex = sess.courseIndex })
 	end
 
-	buyLaunch.OnServerInvoke = function(player: Player)
-		local res = GameCore.handleBuyLauncherUpgrade(world, player.UserId, os.clock())
-		if res.ok and res.payload ~= nil then
-			Telemetry.logEconomyEvent(
-				player,
-				"buy_launcher",
-				"tier_" .. tostring(res.payload.launcherTier),
-				res.payload.cost :: number
-			)
-			local session = world.sessions[player.UserId]
-			if session ~= nil then
-				updateHubLauncherDisplay(
-					session.laneIndex,
-					player.DisplayName,
-					session.profile.LauncherTier,
-					session.profile.CondemnLevel
-				)
-				if res.payload.regeneratedPlan ~= nil then
-					syncFieldToLane(player, session)
+	Players.PlayerAdded:Connect(function(player: Player)
+		task.spawn(function()
+			for _ = 1, 40 do
+				if player:GetAttribute("DataLoaded") == true then
+					onPlayerReady(player)
+					return
 				end
+				task.wait(0.25)
 			end
+		end)
+	end)
+
+	Players.PlayerRemoving:Connect(function(player: Player)
+		local uid = player.UserId
+		local built = builtCourses[uid]
+		if built ~= nil then
+			built.destroyed = true
+			FieldBuilder.clearCourse(built.courseIndex)
+			builtCourses[uid] = nil
 		end
-		return res
-	end
+		GameCore.removePlayer(core, uid)
+		playersById[uid] = nil
+	end)
 
-	unlockDist.OnServerInvoke = function(player: Player, args: any)
-		local res = GameCore.handleUnlockDistrict(world, player.UserId, args, os.clock())
-		if res.ok and res.payload ~= nil then
-			Telemetry.logEconomyEvent(
-				player,
-				"unlock_district",
-				tostring(res.payload.districtId),
-				res.payload.cost :: number
-			)
-			local session = world.sessions[player.UserId]
-			if session ~= nil and res.payload.regeneratedPlan ~= nil then
-				syncFieldToLane(player, session)
-			end
-		end
-		return res
-	end
-
-	selectDist.OnServerInvoke = function(player: Player, args: any)
-		local res = GameCore.handleSelectDistrict(world, player.UserId, args, os.clock())
-		if res.ok and res.payload ~= nil then
-			local session = world.sessions[player.UserId]
-			if session ~= nil and res.payload.regeneratedPlan ~= nil then
-				syncFieldToLane(player, session)
-			end
-		end
-		return res
-	end
-
-	condemnCity.OnServerInvoke = function(player: Player, args: any)
-		local res = GameCore.handleCondemnCity(world, player.UserId, args, os.clock())
-		if res.ok and res.payload ~= nil then
-			Telemetry.logEconomyEvent(
-				player,
-				"condemn",
-				"level_" .. tostring(res.payload.condemnLevel),
-				0
-			)
-			local session = world.sessions[player.UserId]
-			if session ~= nil then
-				updateHubLauncherDisplay(
-					session.laneIndex,
-					player.DisplayName,
-					session.profile.LauncherTier,
-					session.profile.CondemnLevel
-				)
-				syncFieldToLane(player, session)
-			end
-		end
-		return res
-	end
-
-	redeemCode.OnServerInvoke = function(player: Player, args: any)
-		local res = GameCore.handleRedeemCode(world, player.UserId, args, os.clock())
-		if res.ok and res.payload ~= nil then
-			Telemetry.logEconomyEvent(
-				player,
-				"redeem_code",
-				"code",
-				res.payload.grantedRubble :: number
-			)
-		end
-		return res
-	end
-
-	equipCosmetic.OnServerInvoke = function(player: Player, args: any)
-		return GameCore.handleEquipCosmetic(world, player.UserId, args, os.clock())
-	end
-
-	startDaily.OnServerInvoke = function(player: Player)
-		local res =
-			GameCore.handleStartDailyTower(world, player.UserId, getUtcDateString(), os.clock())
-		if res.ok then
-			local session = world.sessions[player.UserId]
-			if session ~= nil then
-				syncFieldToLane(player, session)
-			end
-		end
-		return res
-	end
-
-	requestState.OnServerInvoke = function(player: Player)
-		local session = world.sessions[player.UserId]
-		if session == nil then
+	requestStateFn.OnServerInvoke = function(player: Player)
+		local snap = makeStateSnapshot(player.UserId)
+		if snap == nil then
 			return { ok = false, reason = "loading" }
 		end
-		return { ok = true, state = buildClientStateSnapshot(session) }
+		return { ok = true, state = snap }
 	end
 
-	-- MarketplaceService receipt handler (BRIEF §8 — never grants tiers/power)
-	MarketplaceService.ProcessReceipt = function(receiptInfo)
-		local player: Player? = playersByUserId[receiptInfo.PlayerId]
-		if player == nil then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
+	startRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, reason, info =
+			GameCore.handleStartRun(core, player.UserId, payload, os.clock(), getUtcDate())
+		if not ok or info == nil then
+			serverEvent:FireClient(player, "ActionRejected", { action = "StartRun", reason = reason })
+			return
 		end
-		local session = world.sessions[player.UserId]
-		if session == nil then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-		Telemetry.logErrorBreadcrumb(player, "process_receipt", tostring(receiptInfo.ProductId))
-		for _, item in BalanceConfig.MONETIZATION do
-			if item.productId > 0 and item.productId == receiptInfo.ProductId then
-				if item.kind == "rubble_pack" and item.rubbleGrant ~= nil then
-					Economy.creditRubble(session.profile, item.rubbleGrant)
-					Telemetry.logEconomyEvent(
-						player,
-						"robux_rubble_pack",
-						item.id,
-						item.rubbleGrant
-					)
-				elseif item.kind == "skin" then
-					session.profile.OwnedSkins[item.id] = true
-					session.profile.EquippedSkin = item.id
-					Telemetry.logEconomyEvent(player, "robux_skin", item.id, item.robuxPrice)
-				elseif item.kind == "trail" then
-					session.profile.OwnedTrails[item.id] = true
-					session.profile.EquippedTrail = item.id
-					Telemetry.logEconomyEvent(player, "robux_trail", item.id, item.robuxPrice)
+		local sess = core.sessions[player.UserId]
+		if sess ~= nil and sess.activeRun ~= nil then
+			local built = FieldBuilder.createCourseContainer(sess.courseIndex, player.UserId, sess.activeRun.seed)
+			if built ~= nil then
+				builtCourses[player.UserId] = built
+				for segIdx, plan in sess.activeRun.segments do
+					FieldBuilder.buildSegment(built, plan)
+					local _ = segIdx
 				end
-				serverEvent:FireClient(player, "StateSync", buildClientStateSnapshot(session))
-				return Enum.ProductPurchaseDecision.PurchaseGranted
+				FieldBuilder.buildDistanceGates(built, info.gates)
 			end
+			Telemetry.logRunStart(
+				player,
+				sess.activeRun.seed,
+				TrackSystem.formatTrackSummary(sess.profile.TrackLevels),
+				(sess.profile.ActiveLoadoutIndex :: number?) or 1,
+				sess.activeRun.isCotD,
+				sess.activeRun.isLoaner
+			)
+		end
+		serverEvent:FireClient(player, "RunStarted", info)
+	end)
+
+	flightIntentEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, _reason, state =
+			GameCore.handleFlightIntent(core, player.UserId, payload, 1 / 30, os.clock())
+		if not ok or state == nil then
+			return
+		end
+		local sess = core.sessions[player.UserId]
+		local built = builtCourses[player.UserId]
+		if sess ~= nil and sess.activeRun ~= nil and built ~= nil then
+			local curSeg = math.max(1, math.floor(sess.activeRun.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+			for segIdx, plan in sess.activeRun.segments do
+				FieldBuilder.buildSegment(built, plan)
+				local _ = segIdx
+			end
+			FieldBuilder.despawnPassedSegments(built, math.max(1, curSeg - 2))
+		end
+		serverEvent:FireClient(player, "FlightTick", state)
+
+		-- Stream to any hub spectators watching this flyer (BRIEF §6.9)
+		for uid, other in core.sessions do
+			if other.spectatingUserId == player.UserId then
+				local specPlayer = playersById[uid]
+				if specPlayer ~= nil then
+					serverEvent:FireClient(specPlayer, "SpectateTick", {
+						targetUserId = player.UserId,
+						targetName = player.Name,
+						pos = state.pos,
+						distance = state.distance,
+						chainMultiplier = state.chainMultiplier,
+					})
+				end
+			end
+		end
+	end)
+
+	reportImpactEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, _reason, res = GameCore.handleReportImpact(core, player.UserId, payload, os.clock())
+		if not ok or res == nil then
+			return
+		end
+		local built = builtCourses[player.UserId]
+		if built ~= nil and type(payload) == "table" and type(payload.segmentIndex) == "number" then
+			for _, change in res.outcome.crackedChanges do
+				FieldBuilder.applyCrackAndBreak(built, math.floor(payload.segmentIndex), change.partId, change.crackState, nil)
+			end
+		end
+		serverEvent:FireClient(player, "ImpactResolved", res)
+		flushCallouts(serverEvent)
+	end)
+
+	collectPickupEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, _kind, res = GameCore.handleCollectPickup(core, player.UserId, payload, os.clock())
+		if ok then
+			serverEvent:FireClient(player, "PickupCollected", res)
+		end
+	end)
+
+	settleRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, reason, res =
+			GameCore.handleSettleRun(core, player.UserId, payload, os.clock(), getUtcDate())
+		if not ok or res == nil then
+			serverEvent:FireClient(player, "ActionRejected", { action = "SettleRun", reason = reason })
+			return
+		end
+		local summary = res.summary
+		Telemetry.logRunEnd(
+			player,
+			summary.endReason,
+			summary.distance,
+			summary.maxChainMultiplier,
+			summary.damageDealt,
+			summary.finalRubble,
+			summary.pickupsCollected,
+			summary.tankerDropsCollected,
+			summary.usedEmergencyRefuel,
+			summary.isCotD
+		)
+		-- Update OrderedDataStore leaderboards ONLY when qualifying (BRIEF §6.6, §6.12)
+		if not summary.nonQualifying then
+			if summary.isCotD then
+				local score = math.floor(summary.damageDealt + summary.distance * 2 + 0.5)
+				updateOrderedLeaderboard("CotD_" .. getUtcDate(), player.UserId, score)
+			else
+				updateOrderedLeaderboard("WeeklyDist_" .. getUtcWeekKey(), player.UserId, summary.distance)
+			end
+		end
+		serverEvent:FireClient(player, "RunSettled", res)
+		flushCallouts(serverEvent)
+	end)
+
+	upgradeLineFn.OnServerInvoke = function(player: Player, payload: any)
+		local ok, reason, res = GameCore.handleUpgradeLine(core, player.UserId, payload, os.clock())
+		if ok then
+			refreshHubRocketPad(player.UserId)
+			Telemetry.logEconomyEvent(player, "upgrade_line", tostring(payload.lineId), res.cost)
+		end
+		return { ok = ok, reason = reason, data = res }
+	end
+
+	selectLoadoutFn.OnServerInvoke = function(player: Player, payload: any)
+		local ok, reason, res = GameCore.handleSelectLoadout(core, player.UserId, payload, os.clock())
+		return { ok = ok, reason = reason, data = res }
+	end
+
+	condemnFn.OnServerInvoke = function(player: Player)
+		local ok, reason, res = GameCore.handleCondemn(core, player.UserId, os.clock())
+		if ok then
+			refreshHubRocketPad(player.UserId)
+			Telemetry.logEconomyEvent(player, "condemn", "prestige", res.condemnLevel)
+		end
+		return { ok = ok, reason = reason, data = res }
+	end
+
+	redeemCodeFn.OnServerInvoke = function(player: Player, payload: any)
+		local ok, reason, res = GameCore.handleRedeemCode(core, player.UserId, payload, os.clock())
+		if ok then
+			Telemetry.logEconomyEvent(player, "redeem_code", tostring(payload.code), res.rubbleGranted)
+		end
+		return { ok = ok, reason = reason, data = res }
+	end
+
+	spectateTargetEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local ok, reason, res = GameCore.handleSpectateTarget(core, player.UserId, payload, os.clock())
+		if ok then
+			Telemetry.logEconomyEvent(player, "spectate", tostring(res.targetUserId), 1)
+			serverEvent:FireClient(player, "SpectateChanged", res)
+		else
+			serverEvent:FireClient(player, "ActionRejected", { action = "SpectateTarget", reason = reason })
+		end
+	end)
+
+	-- MarketplaceService §8 ProcessReceipt wiring (product IDs filled at Stage 5)
+	MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): Enum.ProductPurchaseDecision
+		local userId = receiptInfo.PlayerId :: number
+		local productId = receiptInfo.ProductId :: number
+		local receiptId = tostring(receiptInfo.PurchaseId)
+
+		local matchedItemId: string? = nil
+		for id, item in balance.MONETIZATION do
+			if item.productId > 0 and item.productId == productId then
+				matchedItemId = id
+				break
+			end
+		end
+		if matchedItemId == nil then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+
+		local outcome = GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
+		local buyer = playersById[userId]
+		if outcome.granted or outcome.reason == "already_processed" then
+			if buyer ~= nil and outcome.granted then
+				Telemetry.logEconomyEvent(buyer, "purchase_" .. matchedItemId, receiptId, outcome.rubbleGranted)
+				local snap = makeStateSnapshot(userId)
+				if snap ~= nil then
+					serverEvent:FireClient(buyer, "StateSync", snap)
+				end
+			end
+			flushCallouts(serverEvent)
+			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	-- Progressive unanchoring on Heartbeat (BRIEF §6.8, §7.3)
+	-- Heartbeat progressive unanchoring capped at 150 awake parts
 	RunService.Heartbeat:Connect(function()
-		for _, built in builtFields do
+		for _, built in builtCourses do
 			FieldBuilder.stepProgressiveUnanchor(built)
 		end
 	end)
-
-	for _, player in Players:GetPlayers() do
-		task.spawn(onPlayerAdded, player)
-	end
-	Players.PlayerAdded:Connect(onPlayerAdded)
-	Players.PlayerRemoving:Connect(onPlayerRemoving)
 end
 
 return GameServer

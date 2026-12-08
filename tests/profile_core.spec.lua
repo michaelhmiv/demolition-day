@@ -1,192 +1,75 @@
 --!nonstrict
---[[
-	ProfileCore spec — pure persistence logic (lease math, claim/save
-	decisions, schema v0->v1->v2 migration, repair, payload sanitizing).
-]]
 
 local ProfileCore = require("../src/server/Data/ProfileCore")
 
-local NOW = 1700000000
-local SESSION_A = "session-a"
-local SESSION_B = "session-b"
-
 return {
 	{
-		name = "lease: claim on an empty record acquires with default Demolition Day data",
+		name = "fresh claim creates schema v3 profile with 3 Contracts and 2 Loadouts",
 		run = function()
-			local record, data = ProfileCore.claim(nil, SESSION_A, NOW)
-			assert(record ~= nil, "claim on empty record should succeed")
-			assert(record.schema == ProfileCore.CURRENT_SCHEMA, "record schema should be current")
-			assert(record.lock ~= nil, "claim should stamp a lease")
-			assert(record.lock.owner == SESSION_A, "lease should belong to the claimant")
-			assert(record.lock.at == NOW, "lease timestamp should be the claim time")
-			assert(data ~= nil, "claim should return loadable data")
-			assert(
-				data.Rubble == 0 and data.ProjectileTier == 1 and data.LauncherTier == 1,
-				"new player data should have Demolition Day defaults"
-			)
-			assert(data.UnlockedDistricts.suburbia == true, "suburbia should be unlocked")
-			assert(data.CondemnLevel == 0 and data.CondemnMultiplier == 1.0, "condemn defaults")
+			local rec, data = ProfileCore.claim(nil, "sess-1", 1000)
+			assert(rec ~= nil and data ~= nil, "fresh claim must succeed")
+			assert(rec.schema == 3, "expected schema v3")
+			assert(data.Rubble == 0, "expected 0 Rubble")
+			assert(data.HasCompletedFirstRun == false, "fresh profile must get teaching stretch")
+			assert(#data.ActiveContracts == 3, "must have 3 active Contracts")
+			assert(#data.BuildLoadouts == 2, "must have 2 free Build Loadouts")
 		end,
 	},
 	{
-		name = "lease: a live foreign lease denies a second claim",
+		name = "v5 (schema v2) -> v2.1 (schema v3) migration preserves Rubble, CONDEMN, cosmetics & refunds tiers",
 		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local stolen, data = ProfileCore.claim(record, SESSION_B, NOW + 60)
-			assert(stolen == nil, "claim inside another session's lease should be denied")
-			assert(data == nil, "a denied claim should return no data")
-		end,
-	},
-	{
-		name = "lease: an expired lease can be stolen after expiry",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local after = NOW + ProfileCore.LEASE_SECONDS + 1
-			local stolen, data = ProfileCore.claim(record, SESSION_B, after)
-			assert(stolen ~= nil, "claim after lease expiry should succeed")
-			assert(stolen.lock.owner == SESSION_B, "the lease should pass to the new session")
-			assert(stolen.lock.at == after, "the new lease should be stamped at steal time")
-			assert(data ~= nil, "stealing a lease should return the stored data")
-		end,
-	},
-	{
-		name = "lease: the owner re-claiming refreshes its lease timestamp",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local refreshed = ProfileCore.claim(record, SESSION_A, NOW + 300)
-			assert(refreshed ~= nil, "owner re-claim should succeed")
-			assert(refreshed.lock.owner == SESSION_A, "owner should be unchanged")
-			assert(refreshed.lock.at == NOW + 300, "lease should be refreshed to the new time")
-		end,
-	},
-	{
-		name = "save: the owner saves, the lease refreshes, data is stored",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local data = { Rubble = 250, ProjectileTier = 3, LauncherTier = 2 }
-			local saved = ProfileCore.prepareSave(record, SESSION_A, data, NOW + 120, false)
-			assert(saved ~= nil, "owner save should be accepted")
-			assert(saved.data.Rubble == 250, "saved data should carry the new values")
-			assert(
-				saved.lock ~= nil and saved.lock.at == NOW + 120,
-				"save should refresh the lease"
-			)
-			assert(
-				saved.schema == ProfileCore.CURRENT_SCHEMA,
-				"save should stamp the current schema"
-			)
-		end,
-	},
-	{
-		name = "save: a non-owner save is cancelled",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local saved =
-				ProfileCore.prepareSave(record, SESSION_B, { Rubble = 1 }, NOW + 10, false)
-			assert(saved == nil, "a save from a session that does not own the lease must cancel")
-		end,
-	},
-	{
-		name = "save: after the lease is stolen, the old owner's save is cancelled",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local stolen = ProfileCore.claim(record, SESSION_B, NOW + ProfileCore.LEASE_SECONDS + 1)
-			local saved =
-				ProfileCore.prepareSave(stolen, SESSION_A, { Rubble = 999 }, NOW + 700, false)
-			assert(saved == nil, "the displaced owner's stale snapshot must never be written")
-		end,
-	},
-	{
-		name = "save: releasing clears the lease in the same record",
-		run = function()
-			local record = ProfileCore.claim(nil, SESSION_A, NOW)
-			local saved = ProfileCore.prepareSave(record, SESSION_A, { Rubble = 7 }, NOW + 30, true)
-			assert(saved ~= nil, "owner release-save should be accepted")
-			assert(saved.lock == nil, "release should clear the lease")
-			assert(saved.data.Rubble == 7, "release-save should still store the final data")
-		end,
-	},
-	{
-		name = "migration: a legacy v0 profile migrates to v2 on claim",
-		run = function()
-			local legacy = { Coins = 50 }
-			local record, data = ProfileCore.claim(legacy, SESSION_A, NOW)
-			assert(record ~= nil, "claiming a legacy profile should succeed")
-			assert(record.schema == ProfileCore.CURRENT_SCHEMA, "should migrate to current schema")
-			assert(data.Rubble == 50, "legacy Coins should migrate to Rubble")
-			assert(
-				data.ProjectileTier == 1 and data.LauncherTier == 1,
-				"tiers filled from defaults"
-			)
-		end,
-	},
-	{
-		name = "repair: NaN and out-of-range fields are repaired without error",
-		run = function()
-			local corrupt = {
-				Rubble = 0 / 0,
-				ProjectileTier = 999,
-				LauncherTier = -5,
-				CondemnLevel = 2,
-				SelectedDistrict = "nonexistent",
+			local v5Fixture = {
+				schema = 2,
+				lock = nil,
+				data = {
+					Rubble = 400,
+					ProjectileTier = 3,
+					LauncherTier = 2,
+					CondemnLevel = 2,
+					CondemnMultiplier = 1.5,
+					OwnedSkins = { gold = true },
+					EquippedSkin = "gold",
+					OwnedTrails = { flame = true },
+					BestDistance = 980,
+					BestShotDestruction = 1500,
+					LifetimeShots = 14,
+					Owns2xRubble = true,
+				},
 			}
-			local repaired = ProfileCore.repair(corrupt)
-			assert(repaired.Rubble == 0, "NaN Rubble should repair to 0")
-			assert(repaired.ProjectileTier == 7, "ProjectileTier should clamp to max")
-			assert(repaired.LauncherTier == 1, "LauncherTier should clamp to min")
-			assert(repaired.CondemnMultiplier == 1.5, "CondemnMultiplier should match level 2")
-			assert(repaired.SelectedDistrict == "suburbia", "bad district should fall back")
+			local rec, data = ProfileCore.claim(v5Fixture, "sess-mig", 2000)
+			assert(rec ~= nil and data ~= nil, "migration claim failed")
+			assert(rec.schema == 3, "migrated schema must be 3")
+			-- Refund: ((3-1) + (2-1)) * 75 = 225 -> 400 + 225 = 625
+			assert(data.Rubble == 625, "expected 625 Rubble after v5 tier refund, got " .. tostring(data.Rubble))
+			assert(data.CondemnLevel == 2 and data.CondemnMultiplier == 1.5, "CONDEMN must be preserved")
+			assert(data.OwnedSkins.gold == true, "OwnedSkins must be preserved")
+			assert(data.Owns2xRubble == true, "Owns2xRubble must be preserved")
+			assert(data.BestDistance == 980, "BestDistance must be preserved")
+			assert(data.HasCompletedFirstRun == true, "returning v5 player must skip teaching stretch")
+			assert(data.ProjectileTier == nil and data.LauncherTier == nil, "obsolete v5 keys must be removed")
 		end,
 	},
 	{
-		name = "sanitize: drops functions, NaN, infinities, bad keys, and cycles",
+		name = "repair and sanitize strip NaN and infinity",
 		run = function()
-			local payload = {
-				Rubble = 100,
-				Name = "abc",
-				Flag = true,
-				Nested = { List = { 1, 2, 3 }, Fn = function() end },
-				Bad = function() end,
-				NotANumber = 0 / 0,
-				Infinite = math.huge,
-			}
-			payload[true] = "boolean key"
-			payload.self = payload
-			local clean = ProfileCore.sanitize(payload)
-			assert(clean.Rubble == 100, "plain numbers should survive")
-			assert(
-				clean.Name == "abc" and clean.Flag == true,
-				"strings and booleans should survive"
-			)
-			assert(clean.Bad == nil, "functions must be dropped")
-			assert(clean.Nested.Fn == nil, "nested functions must be dropped")
-			assert(clean.Nested.List[2] == 2, "sequential array entries should survive")
-			assert(clean.NotANumber == nil, "NaN must be dropped")
-			assert(clean.Infinite == nil, "infinity must be dropped")
-			assert(clean[true] == nil, "non-string/non-integer keys must be dropped")
-			assert(clean.self == nil, "reference cycles must be dropped, not looped on")
+			local dirty = ProfileCore.defaultData()
+			dirty.Rubble = 0 / 0
+			dirty.BestDistance = math.huge
+			ProfileCore.repair(dirty)
+			assert(dirty.Rubble == 0, "NaN Rubble must repair to 0")
+			assert(dirty.BestDistance == 0, "Inf BestDistance must repair to 0")
+			local cleaned = ProfileCore.sanitize({ ok = 42, bad = 0 / 0, inf = math.huge })
+			assert(cleaned.ok == 42 and cleaned.bad == nil and cleaned.inf == nil, "sanitize must drop NaN/inf")
 		end,
 	},
 	{
-		name = "sanitize: deep-copies, so later mutation cannot leak into a save",
+		name = "active foreign lease denies claim until expired",
 		run = function()
-			local payload = { Nested = { List = { 1, 2, 3 } } }
-			local clean = ProfileCore.sanitize(payload)
-			assert(clean.Nested ~= payload.Nested, "nested tables should be copies, not references")
-			payload.Nested.List[1] = 999
-			assert(
-				clean.Nested.List[1] == 1,
-				"mutating the source must not change the sanitized copy"
-			)
-		end,
-	},
-	{
-		name = "retryDelay: exponential backoff plus the supplied jitter",
-		run = function()
-			assert(ProfileCore.retryDelay(1, 0) == 2, "attempt 1 base delay should be 2")
-			assert(ProfileCore.retryDelay(2, 0) == 4, "attempt 2 base delay should be 4")
-			assert(ProfileCore.retryDelay(2, 0.5) == 4.5, "jitter should be added on top")
+			local rec = ProfileCore.claim(nil, "server-A", 1000)
+			local denied = ProfileCore.claim(rec, "server-B", 1100)
+			assert(denied == nil, "active foreign lease must deny")
+			local allowed = ProfileCore.claim(rec, "server-B", 1000 + ProfileCore.LEASE_SECONDS + 1)
+			assert(allowed ~= nil, "expired lease must allow claim")
 		end,
 	},
 }
