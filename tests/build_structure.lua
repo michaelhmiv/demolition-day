@@ -14,6 +14,8 @@
 local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 
+local BalanceConfig = require("../src/shared/BalanceConfig")
+
 local BUILD_PATH = "build.rbxl"
 
 local requiredInstances = {
@@ -28,6 +30,11 @@ local requiredInstances = {
 	{
 		service = "ReplicatedStorage",
 		path = { "Shared", "DamageModel" },
+		className = "ModuleScript",
+	},
+	{
+		service = "ReplicatedStorage",
+		path = { "Shared", "HitDetection" },
 		className = "ModuleScript",
 	},
 	{
@@ -278,6 +285,63 @@ if originParts == 0 then
 	print("OK ZERO parts stacked at origin (0,0,0)")
 end
 
+-- Verify collision-group interaction matrix and every structure part in ActiveField
+local projGroup = BalanceConfig.COLLISION_GROUPS.PROJECTILE
+local structGroup = BalanceConfig.COLLISION_GROUPS.STRUCTURE
+if not BalanceConfig.groupsCollide(projGroup, structGroup) then
+	table.insert(failures, "Collision matrix: Projectile does not collide with Structure")
+end
+
+local structurePartsChecked = 0
+local lanesFolder = workspace:FindFirstChild("Lanes")
+if lanesFolder ~= nil then
+	for _, lane in lanesFolder:GetChildren() do
+		local activeField = lane:FindFirstChild("ActiveField")
+		if activeField ~= nil then
+			for _, part in activeField:GetChildren() do
+				if part.ClassName == "Part" then
+					structurePartsChecked += 1
+					local partGroup = part.CollisionGroup or "Default"
+					if part.CanCollide ~= true then
+						table.insert(
+							failures,
+							"Structure part has CanCollide=false: " .. part:GetFullName()
+						)
+					end
+					if part.CanQuery == false then
+						table.insert(
+							failures,
+							"Structure part has CanQuery=false: " .. part:GetFullName()
+						)
+					end
+					if not BalanceConfig.groupsCollide(projGroup, partGroup) then
+						table.insert(
+							failures,
+							string.format(
+								"Structure part %s CollisionGroup=%s does not interact with %s",
+								part:GetFullName(),
+								partGroup,
+								projGroup
+							)
+						)
+					end
+				end
+			end
+		end
+	end
+end
+if structurePartsChecked == 0 then
+	table.insert(failures, "No pre-shot structure parts found in Lanes/*/ActiveField to validate")
+else
+	print(
+		string.format(
+			"OK COLLISION %d structure part(s) have CanCollide=true, CanQuery=true, and interact with %s",
+			structurePartsChecked,
+			projGroup
+		)
+	)
+end
+
 if #failures > 0 then
 	for _, failure in failures do
 		print("FAIL " .. failure)
@@ -288,6 +352,6 @@ end
 print(
 	string.format(
 		"build structure: all %d assertions passed",
-		#requiredInstances + #requiredRemotes + #requiredPositions + 1
+		#requiredInstances + #requiredRemotes + #requiredPositions + 2
 	)
 )

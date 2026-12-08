@@ -1,0 +1,117 @@
+name: ror Render (Named Cameras)
+
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "Output resolution WxH (e.g. 1280x720 or 1920x1080)"
+        required: false
+        default: "1280x720"
+
+jobs:
+  render:
+    name: Build place & render named cameras (ror v0.22.0 + mesa lavapipe)
+    runs-on: ubuntu-latest
+    env:
+      ROR_VERSION: "v0.22.0"
+      ROR_ZIP: "ror-0.22.0-linux-x86_64.zip"
+      ROR_SHA256: "ae638ebf610c0eaa29b86e5c8fbd3973cfbf3e093ad113ddd75d7ed693153567"
+      RUR_VERSION: "v0.23.0"
+      RUR_ZIP: "rur-native-0.23.0-linux-x86_64.zip"
+      RUR_SHA256: "bf436a19afb4102444d266207b17e3291665ab925815323db98948c88ff58155"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Mesa Lavapipe Vulkan ICD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools unzip
+          LVP_ICD="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          test -n "$LVP_ICD"
+          echo "VK_ICD_FILENAMES=$LVP_ICD" >> "$GITHUB_ENV"
+          echo "Using Vulkan ICD: $LVP_ICD"
+          vulkaninfo --summary || true
+
+      - name: Install Rokit & build place (Rojo)
+        uses: CompeyDev/setup-rokit@v0.2.1
+        with:
+          version: "v1.2.0"
+
+      - name: Build build.rbxl
+        run: |
+          rokit install --no-trust-check
+          rojo build default.project.json --output build.rbxl
+
+      - name: Download & checksum-verify ror v0.22.0 and rur v0.23.0
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/render-tools/ror" "$RUNNER_TEMP/render-tools/rur" "$RUNNER_TEMP/bin"
+
+          curl -fsSL -o "$RUNNER_TEMP/render-tools/$ROR_ZIP" \
+            "https://github.com/Anime-Vanguards/roblox-object-renderer/releases/download/${ROR_VERSION}/${ROR_ZIP}"
+          echo "${ROR_SHA256}  $RUNNER_TEMP/render-tools/$ROR_ZIP" | sha256sum -c -
+          unzip -q -o "$RUNNER_TEMP/render-tools/$ROR_ZIP" -d "$RUNNER_TEMP/render-tools/ror"
+          ROR_BIN="$(find "$RUNNER_TEMP/render-tools/ror" -type f -name 'ror' | head -n 1)"
+          test -n "$ROR_BIN"
+          chmod +x "$ROR_BIN"
+          ln -sf "$ROR_BIN" "$RUNNER_TEMP/bin/ror"
+
+          curl -fsSL -o "$RUNNER_TEMP/render-tools/$RUR_ZIP" \
+            "https://github.com/Anime-Vanguards/roblox-ui-renderer/releases/download/${RUR_VERSION}/${RUR_ZIP}"
+          echo "${RUR_SHA256}  $RUNNER_TEMP/render-tools/$RUR_ZIP" | sha256sum -c -
+          unzip -q -o "$RUNNER_TEMP/render-tools/$RUR_ZIP" -d "$RUNNER_TEMP/render-tools/rur"
+          RUR_BIN="$(find "$RUNNER_TEMP/render-tools/rur" -type f \( -name 'rur-native' -o -name 'rur' \) | head -n 1)"
+          test -n "$RUR_BIN"
+          chmod +x "$RUR_BIN"
+          ln -sf "$RUR_BIN" "$RUNNER_TEMP/bin/rur-native"
+          ln -sf "$RUR_BIN" "$RUNNER_TEMP/bin/rur"
+
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/ror" --version
+
+      - name: Render named cameras (hub overview, lane 1 close-up, pre-shot structure field)
+        env:
+          RENDER_SIZE: ${{ inputs.size || '1280x720' }}
+        run: |
+          set -euo pipefail
+          mkdir -p renders/raw
+
+          # 1. Shared Hub overview (HubFloor, Spawn, Shops, CondemnPlaza, LauncherDisplays)
+          ror render build.rbxl \
+            --camera '{"mode":"lookAt","eye":[0,46,84],"target":[0,4,-12],"fov":60}' \
+            --size "$RENDER_SIZE" \
+            --out renders/raw/hub-overview \
+            | tee renders/hub-overview.log
+          cp "$(find renders/raw/hub-overview -name '*.png' | head -n 1)" renders/hub-overview.png
+          cp renders/raw/hub-overview/summary.json renders/hub-overview.summary.json
+
+          # 2. Lane 1 close-up (LauncherPad at (-540, 0.5, -165) looking downrange -Z)
+          ror render build.rbxl \
+            --camera '{"mode":"lookAt","eye":[-540,14,-138],"target":[-540,6,-215],"fov":55}' \
+            --size "$RENDER_SIZE" \
+            --out renders/raw/lane-closeup \
+            | tee renders/lane-closeup.log
+          cp "$(find renders/raw/lane-closeup -name '*.png' | head -n 1)" renders/lane-closeup.png
+          cp renders/raw/lane-closeup/summary.json renders/lane-closeup.summary.json
+
+          # 3. Structure field pre-shot (Lane_1/ActiveField: glass front, wood supports/walls/roof, stone base, crate)
+          ror render build.rbxl \
+            --camera '{"mode":"lookAt","eye":[-514,16,-184],"target":[-536,7,-216],"fov":50}' \
+            --size "$RENDER_SIZE" \
+            --out renders/raw/field-preshot \
+            | tee renders/field-preshot.log
+          cp "$(find renders/raw/field-preshot -name '*.png' | head -n 1)" renders/field-preshot.png
+          cp renders/raw/field-preshot/summary.json renders/field-preshot.summary.json
+
+          ls -lh renders/*.png renders/*.summary.json
+
+      - name: Upload rendered stills
+        uses: actions/upload-artifact@v4
+        with:
+          name: ror-renders
+          path: |
+            renders/*.png
+            renders/*.summary.json
+            renders/*.log
+          if-no-files-found: error

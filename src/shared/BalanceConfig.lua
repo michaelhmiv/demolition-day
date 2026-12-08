@@ -18,6 +18,29 @@ BalanceConfig.MIN_PANEL_DIMENSION = 2.0 -- [LAW] studs; prevents tiny brick pile
 BalanceConfig.SHOT_MAX_DURATION_SECONDS = 35
 BalanceConfig.MAX_LANES = 10
 
+-- Explicit collision groups & interaction matrix (round-2 physics fix)
+BalanceConfig.COLLISION_GROUPS = {
+	PROJECTILE = "Projectile",
+	STRUCTURE = "Structure",
+	DEBRIS = "Debris",
+	ENVIRONMENT = "Default",
+}
+
+BalanceConfig.COLLISION_MATRIX = {
+	Projectile = { Structure = true, Default = true, Debris = false, Projectile = false },
+	Structure = { Projectile = true, Default = true, Structure = true, Debris = true },
+	Debris = { Projectile = false, Default = true, Structure = true, Debris = true },
+	Default = { Projectile = true, Structure = true, Debris = true, Default = true },
+} :: { [string]: { [string]: boolean } }
+
+function BalanceConfig.groupsCollide(groupA: string, groupB: string): boolean
+	local row = BalanceConfig.COLLISION_MATRIX[groupA]
+	if row == nil then
+		return groupA == "Default" and groupB == "Default"
+	end
+	return row[groupB] == true
+end
+
 -- Crack state thresholds (BRIEF §6.6)
 BalanceConfig.CRACK_THRESHOLD_LIGHT = 2 / 3
 BalanceConfig.CRACK_THRESHOLD_HEAVY = 1 / 3
@@ -50,6 +73,9 @@ export type MaterialDef = {
 	name: string,
 	minMassClass: number,
 	impulseThreshold: number,
+	brittleShatter: boolean,
+	breakDamping: number,
+	bounceRestitution: number,
 	density: number,
 	baseHealth: number,
 	baseRubble: number,
@@ -63,7 +89,10 @@ BalanceConfig.MATERIALS = {
 		id = "glass",
 		name = "Glass",
 		minMassClass = 1,
-		impulseThreshold = 12,
+		impulseThreshold = 4, -- Low threshold: shatters immediately on any real hit
+		brittleShatter = true,
+		breakDamping = 0.92,
+		bounceRestitution = 0.25,
 		density = 0.7,
 		baseHealth = 25,
 		baseRubble = 8,
@@ -75,7 +104,10 @@ BalanceConfig.MATERIALS = {
 		id = "wood",
 		name = "Wood",
 		minMassClass = 1,
-		impulseThreshold = 24,
+		impulseThreshold = 14, -- Cracks visibly on light hits, breaks on solid hits
+		brittleShatter = false,
+		breakDamping = 0.74,
+		bounceRestitution = 0.30,
 		density = 1.0,
 		baseHealth = 58,
 		baseRubble = 15,
@@ -87,7 +119,10 @@ BalanceConfig.MATERIALS = {
 		id = "stone",
 		name = "Stone",
 		minMassClass = 3,
-		impulseThreshold = 105,
+		impulseThreshold = 105, -- Resists weak/low-mass hits; deflects & sparks
+		brittleShatter = false,
+		breakDamping = 0.58,
+		bounceRestitution = 0.42,
 		density = 2.4,
 		baseHealth = 210,
 		baseRubble = 45,
@@ -99,7 +134,10 @@ BalanceConfig.MATERIALS = {
 		id = "steel",
 		name = "Steel",
 		minMassClass = 5,
-		impulseThreshold = 320,
+		impulseThreshold = 320, -- Heavy resistance; requires Iron Ball+ and real impulse
+		brittleShatter = false,
+		breakDamping = 0.48,
+		bounceRestitution = 0.52,
 		density = 4.5,
 		baseHealth = 640,
 		baseRubble = 135,

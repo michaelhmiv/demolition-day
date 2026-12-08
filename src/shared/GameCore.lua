@@ -342,6 +342,21 @@ function GameCore.handleReportImpact(
 		return { ok = false, reason = "non_positive_impulse" }
 	end
 
+	-- Sanitize optional impact direction for server knockback visuals
+	local safeHitDir = { 0, 0.28, -1 }
+	if
+		type(args.hitDir) == "table"
+		and isFinite(args.hitDir[1])
+		and isFinite(args.hitDir[2])
+		and isFinite(args.hitDir[3])
+	then
+		local hx, hy, hz = args.hitDir[1], args.hitDir[2], args.hitDir[3]
+		local mag = math.sqrt(hx * hx + hy * hy + hz * hz)
+		if mag > 1e-4 then
+			safeHitDir = { hx / mag, hy / mag, hz / mag }
+		end
+	end
+
 	-- Server validates against its own field model & maxAllowedImpulse (BRIEF §7.2)
 	local outcome = DamageModel.applyImpact(
 		session.activeRuntime,
@@ -365,6 +380,10 @@ function GameCore.handleReportImpact(
 		targetUserId = userId,
 		payload = {
 			partId = partId,
+			reaction = outcome.reaction,
+			materialId = outcome.materialId,
+			remainingHealth = outcome.remainingHealth,
+			hitDir = safeHitDir,
 			appliedDamage = outcome.appliedDamage,
 			newlyBrokenIds = outcome.newlyBrokenIds,
 			crackedChanges = outcome.crackedChanges,

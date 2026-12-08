@@ -60,6 +60,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		AimController.onShotApproved(payload)
 	elseif kind == "ImpactResolved" then
 		HudController.onImpactResolved(payload)
+		AimController.onImpactResolved(payload)
 		local gained = (payload.popupRubble :: number?) or 0
 		if gained > 0 and type(payload.partId) == "string" then
 			local lanes = Workspace:FindFirstChild("Lanes")

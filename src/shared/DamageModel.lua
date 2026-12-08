@@ -54,8 +54,20 @@ export type ImpactEvent = {
 	impulse: number,
 }
 
+export type ReactionKind = "shatter" | "break" | "crack" | "deflect"
+
+export type ReactionEvaluation = {
+	reaction: ReactionKind,
+	damage: number,
+	remainingHealth: number,
+	newCrackState: number,
+}
+
 export type ImpactOutcome = {
 	appliedDamage: number,
+	reaction: ReactionKind,
+	materialId: string,
+	remainingHealth: number,
 	newlyBrokenIds: { string },
 	crackedChanges: { { partId: string, crackState: number } },
 	baseRubbleEarned: number,
@@ -137,7 +149,52 @@ function DamageModel.computeDirectDamage(
 	end
 	local excess = impulse - mat.impulseThreshold
 	local classBonus = 1 + (proj.massClass - mat.minMassClass) * 0.25
-	return excess * classBonus
+	local rawDamage = excess * classBonus
+	-- Brittle materials (glass) shatter cleanly on any valid hit above threshold
+	if mat.brittleShatter then
+		return math.max(rawDamage, mat.baseHealth * 2)
+	end
+	return rawDamage
+end
+
+-- Pure reaction evaluator shared by server damage application and client hit feedback.
+-- Returns "shatter" (glass immediate break), "break" (health -> 0), "crack" (damaged
+-- but still standing), or "deflect" (zero damage: tier too low or impulse <= threshold).
+function DamageModel.evaluateReaction(
+	materialId: string,
+	currentHealth: number,
+	maxHealth: number,
+	impulse: number,
+	projectileTier: number
+): ReactionEvaluation
+	local mat = BalanceConfig.MATERIALS[materialId]
+	local dmg = DamageModel.computeDirectDamage(materialId, impulse, projectileTier)
+	if mat == nil or dmg <= 0 then
+		return {
+			reaction = "deflect",
+			damage = 0,
+			remainingHealth = currentHealth,
+			newCrackState = DamageModel.computeCrackState(currentHealth, maxHealth),
+		}
+	end
+	-- Brittle materials (glass) always shatter completely on a valid hit
+	if mat.brittleShatter then
+		return {
+			reaction = "shatter",
+			damage = math.max(dmg, currentHealth),
+			remainingHealth = 0,
+			newCrackState = 3,
+		}
+	end
+	local remaining = math.max(0, currentHealth - dmg)
+	local crack = DamageModel.computeCrackState(remaining, maxHealth)
+	local reaction: ReactionKind = if remaining <= 0 then "break" else "crack"
+	return {
+		reaction = reaction,
+		damage = dmg,
+		remainingHealth = remaining,
+		newCrackState = crack,
+	}
 end
 
 local function isSupportBroken(runtime: FieldRuntimeState, partState: PartRuntimeState): boolean
@@ -180,6 +237,9 @@ function DamageModel.applyImpact(
 	if target == nil or target.broken then
 		return {
 			appliedDamage = 0,
+			reaction = "deflect",
+			materialId = if target ~= nil then target.spec.materialId else "",
+			remainingHealth = 0,
 			newlyBrokenIds = newlyBrokenIds,
 			crackedChanges = crackedChanges,
 			baseRubbleEarned = 0,
@@ -195,10 +255,19 @@ function DamageModel.applyImpact(
 		then math.min(rawImpulse, maxAllowedImpulse)
 		else 0
 
-	local dmg = DamageModel.computeDirectDamage(target.spec.materialId, safeImpulse, projectileTier)
-	if dmg <= 0 then
+	local eval = DamageModel.evaluateReaction(
+		target.spec.materialId,
+		target.health,
+		target.spec.maxHealth,
+		safeImpulse,
+		projectileTier
+	)
+	if eval.damage <= 0 then
 		return {
 			appliedDamage = 0,
+			reaction = "deflect",
+			materialId = target.spec.materialId,
+			remainingHealth = target.health,
 			newlyBrokenIds = newlyBrokenIds,
 			crackedChanges = crackedChanges,
 			baseRubbleEarned = 0,
@@ -206,9 +275,9 @@ function DamageModel.applyImpact(
 		}
 	end
 
-	appliedDamage = dmg
-	target.health = math.max(0, target.health - dmg)
-	local newCrack = DamageModel.computeCrackState(target.health, target.spec.maxHealth)
+	appliedDamage = eval.damage
+	target.health = eval.remainingHealth
+	local newCrack = eval.newCrackState
 	if newCrack ~= target.crackState then
 		target.crackState = newCrack
 		table.insert(crackedChanges, { partId = partId, crackState = newCrack })
@@ -244,6 +313,9 @@ function DamageModel.applyImpact(
 
 	return {
 		appliedDamage = appliedDamage,
+		reaction = eval.reaction,
+		materialId = target.spec.materialId,
+		remainingHealth = target.health,
 		newlyBrokenIds = newlyBrokenIds,
 		crackedChanges = crackedChanges,
 		baseRubbleEarned = baseRubbleEarned,
@@ -262,6 +334,9 @@ function DamageModel.applyImpactBatch(
 	local allBroken: { string } = {}
 	local allCracks: { { partId: string, crackState: number } } = {}
 	local totalRubble = 0
+	local lastReaction: ReactionKind = "deflect"
+	local lastMaterialId = ""
+	local lastRemainingHealth = 0
 
 	for _, ev in impacts do
 		local outcome = DamageModel.applyImpact(
@@ -273,6 +348,9 @@ function DamageModel.applyImpactBatch(
 		)
 		totalDamage += outcome.appliedDamage
 		totalRubble += outcome.baseRubbleEarned
+		lastReaction = outcome.reaction
+		lastMaterialId = outcome.materialId
+		lastRemainingHealth = outcome.remainingHealth
 		for _, id in outcome.newlyBrokenIds do
 			table.insert(allBroken, id)
 		end
@@ -283,6 +361,9 @@ function DamageModel.applyImpactBatch(
 
 	return {
 		appliedDamage = totalDamage,
+		reaction = lastReaction,
+		materialId = lastMaterialId,
+		remainingHealth = lastRemainingHealth,
 		newlyBrokenIds = allBroken,
 		crackedChanges = allCracks,
 		baseRubbleEarned = totalRubble,

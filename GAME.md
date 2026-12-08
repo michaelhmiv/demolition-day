@@ -1,17 +1,42 @@
 # Demolition Day — Build Status & Verification Log
 
 **Experience:** Demolition Day (Railside Studio, **Private**)
+**Status:** **READY TO PUBLISH — round 2** (code & `build.rbxl` ready; awaiting supervisor push/PR/CI/publish/SelfTest/ror-render dispatch)
 **Universe ID:** `10781248815`
 **Root Place ID:** `93527447120514` (resolved via Open Cloud `GET /cloud/v2/universes/10781248815`)
-**Published Place Version:** **v3** (published 2026-12-08 via Open Cloud `custom.roblox-open-cloud`)
+**Published Place Version:** **v3** (round 1 live; round 2 built locally as `build.rbxl`, awaiting supervisor publish)
 **Playtest Link (Private):** `https://www.roblox.com/games/93527447120514`
-**Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK.md](AGY_TASK.md)
+**Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK.md](AGY_TASK.md) · [AGY_TASK_ROUND2.md](AGY_TASK_ROUND2.md)
 
-> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — this build has **not** been playtested on a device yet.
+> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 has **not** been published or phone-playtested yet.
 
 ---
 
-## Verification Evidence Summary
+## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**READY TO PUBLISH — round 2**)
+
+### Owner Playtest Defect (v3 on phone)
+> "The physics aren't very good — like I was shooting through glass, etc., and there was no reaction."
+
+### Root Causes Found (Verified in Shipped v3 Code)
+1. **Un-swept center-distance hit detection + non-colliding kinematic ball (`src/client/AimController.lua`):** The projectile was `Anchored = true, CanCollide = false` with no `CollisionGroup`, and tested hits via `dist = (child.Position - pos).Magnitude <= projDef.radius + child.Size.Magnitude * 0.35`. On a 30fps phone (`dt` up to `0.05s`), a projectile at `58–350` studs/s moves `2.9–17.5` studs/frame — tunneling cleanly past `2`-stud-thick glass walls without ever landing inside `hitRadius`. Even at slow speeds, shots through the left/right edges of wide panels (`10×8×2`, `14×4×2`, `16×2.2×12`) exceeded `hitRadius` and ghosted straight through.
+2. **Zero deflection/bounce on non-breaking hits (`src/client/AimController.lua`):** Even when a hit did register, `AimController` unconditionally applied `vel *= 0.82` and kept flying through unbroken panels (e.g. Pebble passing straight through Stone or partially damaged Wood).
+3. **Glass threshold & crack visibility (`src/shared/BalanceConfig.lua`, `src/shared/DamageModel.lua`):** Glass had `impulseThreshold = 12` and `baseHealth = 25` with no brittle-shatter rule. A partial-draw or rolling Pebble (`impulse ~ 14–20`) dealt only `2–8` damage, leaving `health / maxHealth > 0.66` (`crackState` stayed `0`), so `crackedChanges` was empty and **nothing visibly happened**.
+4. **No `PhysicsService` collision groups, no glass shatter visual, and zero knockback velocity (`src/server/FieldBuilder.lua`):** `FieldBuilder` never registered or assigned `Projectile` / `Structure` / `Debris` collision groups; broken glass unanchored as an intact translucent rectangle; and `stepProgressiveUnanchor` unanchored broken parts with zero `AssemblyLinearVelocity` / `AssemblyAngularVelocity`.
+
+### What Changed (Round 2)
+- **`src/shared/BalanceConfig.lua`:** Added explicit `COLLISION_GROUPS` (`Projectile`, `Structure`, `Debris`, `Default`), `COLLISION_MATRIX`, and `groupsCollide()`. Updated `MATERIALS` with `brittleShatter`, `breakDamping`, and `bounceRestitution`; lowered `glass.impulseThreshold` to `4` (`brittleShatter = true`) and `wood.impulseThreshold` to `14` while keeping `stone` (`minMassClass = 3`, `impulseThreshold = 105`) and `steel` (`minMassClass = 5`, `impulseThreshold = 320`) resistant.
+- **`src/shared/DamageModel.lua`:** Added pure `DamageModel.evaluateReaction()` returning `"shatter" | "break" | "crack" | "deflect"`, guaranteed immediate shatter on valid glass hits above threshold, and included `reaction`, `materialId`, and `remainingHealth` in `ImpactOutcome` (server-authoritative payouts & impulse clamping unchanged per BRIEF §7.2).
+- **`src/shared/HitDetection.lua` (new):** Pure swept sphere-vs-AABB (`sweepSphereAABB`, `sweepField`) and `resolveVelocity` module shared by client, Lune specs, and SelfTest. Prevents tunneling through 2-stud panels and reflects velocity off surface normals on `"crack"` / `"deflect"` so projectiles never pass through unbroken parts.
+- **`src/server/FieldBuilder.lua`:** Added `ensureCollisionGroups()` (`PhysicsService`), set `CanCollide = true`, `CanQuery = true`, `CanTouch = true`, `CollisionGroup = "Structure"`, and `Health`/`MaxHealth` attributes on every generated structure part. Added high-contrast `SelectionBox` stress outlines at 66% (`crackState=1`) and 33% (`crackState=2`), immediate glass shatter hide/cleanup on break, and real `AssemblyLinearVelocity` + `AssemblyAngularVelocity` knockback when progressively unanchoring broken wood/stone/steel parts.
+- **`src/shared/GameCore.lua` & `src/server/GameServer.lua`:** Registered collision groups on server startup, validated optional `hitDir` on `ReportImpact`, and propagated `reaction`, `remainingHealth`, and `hitDir` into `FieldBuilder.applyCrackState` and `ImpactResolved`.
+- **`src/client/AimController.lua` & `src/client/ClientBootstrap.client.lua`:** Replaced center-distance check with swept `HitDetection.sweepField` + `Workspace:Spherecast` along `[prevPos, pos]`, assigned `ball.CollisionGroup = "Projectile"`, snapped & deflected the projectile off surface normals on `"crack"` / `"deflect"` hits (never passing through!), and added distinct client-side VFX (cyan-white flying glass shards on shatter, wood/stone/steel chunks on break, chips on crack, bright sparks on deflect, and cascade pops on `ImpactResolved`).
+- **`default.project.json`:** Added a 9-part pre-shot `ActiveField` in `Workspace/Lanes/Lane_1` (Glass, Wood, Stone panels authored with `CFrame`, `CanCollide = true`, `CanQuery = true`, `CollisionGroup = "Structure"`; cleared & replaced by procedural fields when a player claims Lane 1) for both `build_structure.lua` collision assertions and `ror` pre-shot renders.
+- **Tests & SelfTest:** Extended `tests/damage_model.spec.lua` (full per-material threshold table + glass shatter + wood crack→break + stone/steel deflect + swept tunneling & edge-hit specs), `tests/build_structure.lua` (verifies `HitDetection` module + collision matrix + every structure part's `CanCollide`, `CanQuery`, and `CollisionGroup` interaction with `Projectile`), and `src/server/DemolitionSelfTest.lua` (5th logic-level check `checkHitRegistrationAndReactions` — no fake physics stepping).
+- **Render workflow (`.github/workflows/ror-render.yml`):** Added `workflow_dispatch` GitHub Actions workflow using Mesa Lavapipe (`mesa-vulkan-drivers`), pinned & SHA256-verified `ror` v0.22.0 (`ae638ebf...`) + `rur` v0.23.0 (`bf436a19...`), rendering 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`) and uploading stills + `summary.json` + logs as the `ror-renders` artifact.
+
+---
+
+## Verification Evidence Summary (Round 2 Local + Round 1 Published)
 
 | Check | Evidence Level | Result |
 |---|---|---|
@@ -19,16 +44,15 @@
 | Selene lint (`src`, `tests`, `ci`) | **statically checked** | PASS (0 errors, 0 warnings) |
 | Persistence checklist (`BindToClose`, no unreasoned `SetAsync`) | **statically checked** | PASS |
 | `luau-lsp analyze` (`--platform roblox`, strict) | **statically checked** | PASS (0 diagnostics) |
-| Lune unit specs (`lune run tests/run_tests`) | **executed (Lune)** | PASS (**39 passed, 0 failed**) |
+| Lune unit specs (`lune run tests/run_tests`) | **executed (Lune)** | PASS (**42 passed, 0 failed**) |
 | Economy balance calculator (`lune run tests/balance`) | **executed (Lune)** | PASS (first upgrade **28s** < 60s; Main Street unlock **224s** <= 600s) |
-| Rojo build + `deserializePlace` structure & CFrame assertions (`lune run tests/build_structure`) | **statically checked** | PASS (**47/47 assertions**: 19 scripts/modules, 14 remotes, 13 CFrame positions, **0 parts at origin**) |
-| Open Cloud publish (`build.rbxl` -> Universe `10781248815` / Place `93527447120514`) | **executed (Open Cloud)** | PASS (HTTP 200, **versionNumber: 3**) |
-| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, version-pinned v3) | **executed (Open Cloud Luau Execution)** | PASS (`state: COMPLETE`, **6 passed, 0 failed**, real DataStore round-trip included; task `bb0186d4-712c-446e-b763-a02cd53faf4e`) |
-| Observability `filter-options` (`universe:read`) | **executed (Open Cloud)** | PASS (HTTP 200; server regions returned, no crashes) |
-| Place Thumbnail API (`thumbnails.roblox.com/v1/places/gameicons`) | **executed (HTTP)** | PASS (`state: Completed`, TN3) |
-| `ror` headless render look-check | **unverified (env)** | No Vulkan ICD (`/usr/share/vulkan/icd.d/`) on this headless VM; mitigated by 13 exact CFrame position assertions + 0-origin-parts check in `build_structure.lua` + baked `ThumbnailCamera` |
+| Rojo build + `deserializePlace` structure, CFrame & collision assertions (`lune run tests/build_structure`) | **statically checked** | PASS (**49/49 assertions**: 20 scripts/modules, 14 remotes, 13 CFrame positions, **0 parts at origin**, **9 structure parts** verified `CanCollide=true`, `CanQuery=true`, `CollisionGroup=Structure` interacting with `Projectile`) |
+| `.github/workflows/ror-render.yml` YAML syntax & pinned checksums | **statically checked** | PASS (valid YAML; `ror` v0.22.0 & `rur` v0.23.0 SHA256 pinned from official releases; awaiting supervisor push + dispatch) |
+| Open Cloud publish (round 2 `build.rbxl`) | **prepared-not-run** | Awaits supervisor push/CI/publish (round 1 v3 previously published HTTP 200) |
+| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **prepared-not-run** | Awaits supervisor publish + Luau Execution run (round 1 v3 passed 6/6) |
+| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **prepared-not-run** | Workflow ready with 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`); awaits supervisor dispatch & drop into `renders/` |
 | Multi-server DataStore rate-limit contention | **prepared-not-run** | Single-server task session by definition (BRIEF §6.12) |
-| Phone playtest (aim feel, preview arc, collapse satisfaction, low-end smoothness, fresh-account first shot) | **unverified (owner gate)** | Awaits Michael's phone playtest on Private Place `93527447120514` v3 |
+| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest after round 2 publish |
 
 ---
 

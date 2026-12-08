@@ -24,6 +24,7 @@ local DamageModel = require(Shared:WaitForChild("DamageModel"))
 local Economy = require(Shared:WaitForChild("Economy"))
 local FieldGenerator = require(Shared:WaitForChild("FieldGenerator"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
+local HitDetection = require(Shared:WaitForChild("HitDetection"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 
 local FieldBuilder = require(script.Parent.FieldBuilder)
@@ -387,11 +388,84 @@ local function checkPhysicsBudget(): CheckResult
 	}
 end
 
+local function checkHitRegistrationAndReactions(): CheckResult
+	local name =
+		"hit registration & material reactions (logic-level): swept glass shatter, wood crack->break, stone deflect, collision groups"
+
+	-- 1. Swept hit detection catches a fast 20-stud frame step through a 2-stud glass wall
+	local glassBox: HitDetection.TargetBox = {
+		id = "selftest_glass",
+		center = { 0, 5, -200 },
+		size = { 10, 8, 2 },
+		materialId = "glass",
+		collisionGroup = BalanceConfig.COLLISION_GROUPS.STRUCTURE,
+	}
+	local hits = HitDetection.sweepField({ 0, 5, -190 }, { 0, 5, -210 }, 1.2, { glassBox })
+	if #hits ~= 1 or hits[1].id ~= "selftest_glass" then
+		return { name = name, passed = false, detail = "swept hit detection missed 2-stud glass" }
+	end
+
+	-- 2. Material reaction logic: glass shatters immediately, wood cracks then breaks, stone deflects Pebble
+	local glassEval = DamageModel.evaluateReaction("glass", 25, 25, 8, 1)
+	if glassEval.reaction ~= "shatter" or glassEval.remainingHealth ~= 0 then
+		return { name = name, passed = false, detail = "glass did not shatter on low-impulse hit" }
+	end
+	local woodCrack = DamageModel.evaluateReaction("wood", 58, 58, 36, 1)
+	if woodCrack.reaction ~= "crack" or woodCrack.newCrackState ~= 1 then
+		return { name = name, passed = false, detail = "wood did not crack on moderate hit" }
+	end
+	local stoneResist = DamageModel.evaluateReaction("stone", 210, 210, 500, 1)
+	if stoneResist.reaction ~= "deflect" or stoneResist.damage ~= 0 then
+		return { name = name, passed = false, detail = "stone did not deflect Pebble" }
+	end
+	local bounceVel = HitDetection.resolveVelocity({ 0, 0, -60 }, { 0, 0, 1 }, "deflect", "stone")
+	if bounceVel[3] <= 0 then
+		return {
+			name = name,
+			passed = false,
+			detail = "deflected velocity did not bounce back off stone",
+		}
+	end
+
+	-- 3. Verify FieldBuilder sets collidable Structure collision group on every generated part
+	local plan = FieldGenerator.generate(3030, "main_street", 3, 3, false, false)
+	local built = FieldBuilder.buildField(9, 900401, plan)
+	if built == nil then
+		return { name = name, passed = false, detail = "FieldBuilder failed on Lane_9" }
+	end
+	local projGroup = BalanceConfig.COLLISION_GROUPS.PROJECTILE
+	for id, part in built.partsById do
+		if
+			not part.CanCollide
+			or not part.CanQuery
+			or not BalanceConfig.groupsCollide(projGroup, part.CollisionGroup)
+		then
+			FieldBuilder.destroyBuiltField(built)
+			return {
+				name = name,
+				passed = false,
+				detail = "generated part has non-colliding settings: " .. id,
+			}
+		end
+	end
+	FieldBuilder.destroyBuiltField(built)
+
+	return {
+		name = name,
+		passed = true,
+		detail = string.format(
+			"swept glass shatter, wood crack, stone deflect, and %d FieldBuilder parts verified",
+			plan.partCount
+		),
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkCoreLoop)
 	SelfTest.RegisterCheck(checkAbuseMatrix)
 	SelfTest.RegisterCheck(checkPayoutIntegrity)
 	SelfTest.RegisterCheck(checkPhysicsBudget)
+	SelfTest.RegisterCheck(checkHitRegistrationAndReactions)
 end
 
 return DemolitionSelfTest
