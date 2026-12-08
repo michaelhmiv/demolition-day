@@ -35,16 +35,18 @@ local isFlying = false
 local isSpectating = false
 
 function HudController.showServerCallout(message: string)
-	if calloutBanner == nil or calloutLabel == nil then
+	local banner = calloutBanner
+	local label = calloutLabel
+	if banner == nil or label == nil then
 		return
 	end
 	calloutNonce += 1
 	local myNonce = calloutNonce
-	calloutLabel.Text = message
-	calloutBanner.Visible = true
+	label.Text = message
+	banner.Visible = true
 	task.delay(4.5, function()
-		if calloutNonce == myNonce and calloutBanner ~= nil then
-			calloutBanner.Visible = false
+		if calloutNonce == myNonce then
+			banner.Visible = false
 		end
 	end)
 end

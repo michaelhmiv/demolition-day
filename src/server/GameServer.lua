@@ -30,7 +30,7 @@ local GameServer = {}
 
 local core = GameCore.create()
 local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
-local playersById: { [number]: Player } = {}
+local playersById: { [number]: Player? } = {}
 local started = false
 
 local function getUtcDate(): string
@@ -88,7 +88,7 @@ local function updateOrderedLeaderboard(storeName: string, userId: number, score
 	task.spawn(function()
 		pcall(function()
 			local ods = DataStoreService:GetOrderedDataStore(storeName)
-			ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal)
+			ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal): number?
 				local prev = if type(oldVal) == "number" then oldVal else 0
 				local nextVal = math.floor(score)
 				if nextVal > prev then

@@ -24,7 +24,7 @@ balance.COLLISION_GROUPS = {
 	DEFAULT = "Default",
 }
 
-balance.COLLISION_MATRIX = {
+local collisionMatrix: { [string]: { [string]: boolean? }? } = {
 	Projectile = {
 		Projectile = false,
 		Structure = true,
@@ -44,11 +44,15 @@ balance.COLLISION_MATRIX = {
 		Default = true,
 	},
 }
+balance.COLLISION_MATRIX = collisionMatrix
 
 function balance.groupsCollide(groupA: string, groupB: string): boolean
 	local row = balance.COLLISION_MATRIX[groupA]
-	if row ~= nil and row[groupB] ~= nil then
-		return row[groupB]
+	if row ~= nil then
+		local collides = row[groupB]
+		if collides ~= nil then
+			return collides
+		end
 	end
 	return true
 end

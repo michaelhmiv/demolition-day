@@ -145,3 +145,15 @@
 6. `src/client/HudController.lua` line 46: `Frame` and `nil` cannot be compared with `~=`.
 (Also noted, non-TypeError: `DemolitionSelfTest.lua` lines 58/63 LocalShadow/PlaceholderRead warnings for `_`.)
 **Next:** supervisor commits + pushes the two partial fixes, relaunches Neon on AGY_TASK_V21.md to fix the remaining 7 TypeErrors properly (narrow/annotate types at the source, do not silence the checker globally), then watches the fresh CI run. v5 remains live; no Published publish.
+
+## Builder Type-Fix Note — 2026-12-08 ~15:44 ET
+
+Fixed all 7 remaining `luau-lsp` strict TypeErrors and the 2 `DemolitionSelfTest.lua` warnings at the source (no global suppression, no `:: any`):
+1. `src/shared/balance.luau` + `src/server/FieldBuilder.lua` (line 59): typed `COLLISION_MATRIX` at declaration as `{ [string]: { [string]: boolean? }? }`, narrowed `row` and `collides` in `balance.groupsCollide` and `FieldBuilder.ensureCollisionGroups`.
+2. `src/server/FieldBuilder.lua` (lines 133, 298): typed `BuiltCourse.segmentFolders` as `{ [number]: Folder? }` and `BuiltCourse.partsByKey` as `{ [string]: BasePart? }` (narrowing in `despawnPassedSegments` as well).
+3. `src/server/GameServer.lua` (line 97): annotated `OrderedDataStore:UpdateAsync` callback return type as `number?` so returning `nil` to cancel an update satisfies strict typing.
+4. `src/server/GameServer.lua` (lines 281, 459): typed `playersById` as `{ [number]: Player? }` so miss checks (`~= nil`) are valid.
+5. `src/client/HudController.lua` (line 46): captured narrowed `banner` and `label` locals in `showServerCallout` and removed the redundant `calloutBanner ~= nil` check inside `task.delay`.
+6. `src/server/DemolitionSelfTest.lua` (lines 58, 63): renamed loop index `_` to `idx` to eliminate `LocalShadow` / `PlaceholderRead` warnings.
+
+**Evidence:** statically checked (tabs, LF, zero trailing whitespace, all edited lines ≤ 100 cols). `luau-lsp`, Lune test suite, Rojo build, `--version-type Saved` upload, and SelfTest remain **prepared-not-run** pending supervisor commit/push & CI. v5 remains live; zero Published publishes.

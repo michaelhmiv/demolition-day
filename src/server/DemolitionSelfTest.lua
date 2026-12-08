@@ -55,12 +55,12 @@ local function checkFullRunLifecycle(): SelfTest.CheckResult
 		10.2
 	)
 	local seg1 = run.segments[1]
-	for _, p in seg1.parts do
+	for idx, p in seg1.parts do
 		GameCore.handleReportImpact(
 			core,
 			1001,
 			{ runId = run.runId, segmentIndex = 1, partId = p.id, impulse = 45 },
-			10.3 + _ * 0.05
+			10.3 + idx * 0.05
 		)
 	end
 	if run.maxChainMultiplier < 2 then

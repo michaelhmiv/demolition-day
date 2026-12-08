@@ -37,8 +37,8 @@ export type UnanchorEntry = {
 export type BuiltCourse = {
 	courseIndex: number,
 	folder: Folder,
-	segmentFolders: { [number]: Folder },
-	partsByKey: { [string]: BasePart },
+	segmentFolders: { [number]: Folder? },
+	partsByKey: { [string]: BasePart? },
 	awakeCount: number,
 	unanchorQueue: { UnanchorEntry },
 	destroyed: boolean,
@@ -56,10 +56,14 @@ function FieldBuilder.ensureCollisionGroups()
 		end)
 	end
 	for groupA, row in balance.COLLISION_MATRIX do
-		for groupB, collides in row do
-			pcall(function()
-				PhysicsService:CollisionGroupSetCollidable(groupA, groupB, collides)
-			end)
+		if row ~= nil then
+			for groupB, collides in row do
+				if collides ~= nil then
+					pcall(function()
+						PhysicsService:CollisionGroupSetCollidable(groupA, groupB, collides)
+					end)
+				end
+			end
 		end
 	end
 end
@@ -271,13 +275,13 @@ function FieldBuilder.despawnPassedSegments(built: BuiltCourse, minKeepSegment: 
 		return
 	end
 	for segIdx, folder in built.segmentFolders do
-		if segIdx < minKeepSegment then
+		if folder ~= nil and segIdx < minKeepSegment then
 			folder:Destroy()
 			built.segmentFolders[segIdx] = nil
 		end
 	end
 	for key, part in built.partsByKey do
-		if part.Parent == nil then
+		if part ~= nil and part.Parent == nil then
 			built.partsByKey[key] = nil
 		end
 	end
