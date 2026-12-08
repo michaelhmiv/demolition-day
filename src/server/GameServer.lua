@@ -273,6 +273,7 @@ function GameServer.start()
 		return
 	end
 	started = true
+	FieldBuilder.ensureCollisionGroups()
 
 	-- Wire RemoteEvents
 	local launchShot = Remotes:WaitForChild("LaunchShot") :: RemoteEvent
@@ -306,9 +307,17 @@ function GameServer.start()
 		end
 		local built = builtFields[player.UserId]
 		if built ~= nil then
+			local hitDir = res.payload.hitDir :: { number }?
+			local targetId = res.payload.partId :: string
+			local remainingHealth = res.payload.remainingHealth :: number?
+			local targetPart: BasePart? = built.partsById[targetId]
+			if targetPart ~= nil and remainingHealth ~= nil then
+				targetPart:SetAttribute("Health", remainingHealth)
+			end
 			local cracks = res.payload.crackedChanges :: { { partId: string, crackState: number } }
 			for _, change in cracks do
-				FieldBuilder.applyCrackState(built, change.partId, change.crackState)
+				local rem = if change.partId == targetId then remainingHealth else 0
+				FieldBuilder.applyCrackState(built, change.partId, change.crackState, hitDir, rem)
 			end
 		end
 		serverEvent:FireClient(player, "ImpactResolved", res.payload)

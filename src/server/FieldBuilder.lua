@@ -12,6 +12,7 @@
 ]]
 
 local Debris = game:GetService("Debris")
+local PhysicsService = game:GetService("PhysicsService")
 local Workspace = game:GetService("Workspace")
 
 local BalanceConfig = require(game:GetService("ReplicatedStorage").Shared.BalanceConfig)
@@ -21,15 +22,42 @@ local LaneLayout = require(game:GetService("ReplicatedStorage").Shared.LaneLayou
 type FieldPlan = FieldGenerator.FieldPlan
 
 local FieldBuilder = {}
+local collisionGroupsReady = false
+
+export type UnanchorEntry = {
+	part: BasePart,
+	knockback: Vector3,
+}
 
 export type BuiltField = {
 	laneIndex: number,
 	folder: Folder,
 	partsById: { [string]: BasePart },
 	awakeCount: number,
-	unanchorQueue: { BasePart },
+	unanchorQueue: { UnanchorEntry },
 	destroyed: boolean,
 }
+
+function FieldBuilder.ensureCollisionGroups()
+	if collisionGroupsReady then
+		return
+	end
+	collisionGroupsReady = true
+	local groups = BalanceConfig.COLLISION_GROUPS
+	local toRegister = { groups.PROJECTILE, groups.STRUCTURE, groups.DEBRIS }
+	for _, groupName in toRegister do
+		pcall(function()
+			PhysicsService:RegisterCollisionGroup(groupName)
+		end)
+	end
+	for groupA, row in BalanceConfig.COLLISION_MATRIX do
+		for groupB, collides in row do
+			pcall(function()
+				PhysicsService:CollisionGroupSetCollidable(groupA, groupB, collides)
+			end)
+		end
+	end
+end
 
 local function materialEnumFromName(name: string): Enum.Material
 	if name == "Glass" then
@@ -77,6 +105,7 @@ function FieldBuilder.buildField(
 		return nil
 	end
 
+	FieldBuilder.ensureCollisionGroups()
 	FieldBuilder.clearLane(laneIndex)
 
 	local folder = Instance.new("Folder")
@@ -95,6 +124,9 @@ function FieldBuilder.buildField(
 		part.Name = spec.id
 		part.Anchored = true -- Spawn asleep (BRIEF §6.6, §6.8)
 		part.CanCollide = true
+		part.CanQuery = true
+		part.CanTouch = true
+		part.CollisionGroup = BalanceConfig.COLLISION_GROUPS.STRUCTURE
 		part.Size = Vector3.new(spec.size[1], spec.size[2], spec.size[3])
 
 		local wx, wy, wz = LaneLayout.fieldLocalToWorld(
@@ -115,6 +147,8 @@ function FieldBuilder.buildField(
 		part:SetAttribute("Kind", spec.kind)
 		part:SetAttribute("IsLoadBearing", spec.isLoadBearing)
 		part:SetAttribute("CrackState", 0)
+		part:SetAttribute("Health", spec.maxHealth)
+		part:SetAttribute("MaxHealth", spec.maxHealth)
 		part:SetAttribute("OwnerUserId", ownerUserId)
 		part:SetAttribute("DebrisLifetime", spec.debrisLifetime)
 		part:SetAttribute("UnanchorBatch", spec.unanchorBatch)
@@ -138,8 +172,44 @@ function FieldBuilder.buildField(
 	}
 end
 
+local function setCrackOutline(part: BasePart, crackState: number)
+	local existing = part:FindFirstChild("CrackOutline")
+	if crackState <= 0 or crackState >= 3 then
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		return
+	end
+	local box: SelectionBox
+	if existing ~= nil and existing:IsA("SelectionBox") then
+		box = existing
+	else
+		box = Instance.new("SelectionBox")
+		box.Name = "CrackOutline"
+		box.Adornee = part
+		box.Parent = part
+	end
+	if crackState == 1 then
+		box.Color3 = Color3.fromRGB(255, 206, 86)
+		box.LineThickness = 0.08
+		box.SurfaceTransparency = 0.85
+		box.SurfaceColor3 = Color3.fromRGB(255, 196, 68)
+	else
+		box.Color3 = Color3.fromRGB(255, 78, 42)
+		box.LineThickness = 0.14
+		box.SurfaceTransparency = 0.72
+		box.SurfaceColor3 = Color3.fromRGB(255, 62, 32)
+	end
+end
+
 -- Updates crack state visuals (66% light crack, 33% heavy crack, 3 broken)
-function FieldBuilder.applyCrackState(built: BuiltField, partId: string, crackState: number)
+function FieldBuilder.applyCrackState(
+	built: BuiltField,
+	partId: string,
+	crackState: number,
+	hitDir: { number }?,
+	remainingHealth: number?
+)
 	if built.destroyed then
 		return
 	end
@@ -148,15 +218,46 @@ function FieldBuilder.applyCrackState(built: BuiltField, partId: string, crackSt
 		return
 	end
 	part:SetAttribute("CrackState", crackState)
+	if remainingHealth ~= nil then
+		part:SetAttribute("Health", remainingHealth)
+	end
+	setCrackOutline(part, crackState)
+
 	if crackState == 1 then
-		-- 66% health: visible light crack darken
-		part.Color = part.Color:Lerp(Color3.fromRGB(48, 42, 38), 0.25)
+		-- 66% health: visible light crack darken + amber stress outline
+		part.Color = part.Color:Lerp(Color3.fromRGB(48, 42, 38), 0.28)
 	elseif crackState == 2 then
-		-- 33% health: heavy crack darken + stress neon outline tint
-		part.Color = part.Color:Lerp(Color3.fromRGB(30, 24, 22), 0.5)
+		-- 33% health: heavy crack darken + high-contrast red-orange stress outline
+		part.Color = part.Color:Lerp(Color3.fromRGB(30, 24, 22), 0.52)
 	elseif crackState >= 3 then
-		-- Broken: queue progressive unanchoring & schedule Debris cleanup
-		table.insert(built.unanchorQueue, part)
+		part.CollisionGroup = BalanceConfig.COLLISION_GROUPS.DEBRIS
+		local matId = part:GetAttribute("MaterialId")
+		if matId == "glass" then
+			-- Glass shatters immediately: hide intact pane & disable collision
+			-- while client renders the flying glass shard burst.
+			part.Transparency = 1
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			Debris:AddItem(part, 0.25)
+			return
+		end
+
+		-- Wood / Stone / Steel: queue progressive unanchoring with knockback impulse
+		local dir = if hitDir ~= nil and #hitDir >= 3
+			then Vector3.new(hitDir[1], hitDir[2], hitDir[3])
+			else Vector3.new(0, 0.28, -1)
+		if dir.Magnitude > 1e-4 then
+			dir = dir.Unit
+		else
+			dir = Vector3.new(0, 0.28, -1).Unit
+		end
+		local speed = if matId == "wood" then 34 elseif matId == "stone" then 24 else 18
+		local knockback = dir * speed + Vector3.new(0, 10, 0)
+		table.insert(built.unanchorQueue, {
+			part = part,
+			knockback = knockback,
+		})
 		local lifetime = part:GetAttribute("DebrisLifetime")
 		local secs = if type(lifetime) == "number" and lifetime > 0
 			then lifetime
@@ -177,12 +278,21 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltField)
 		and wokenThisTick < BalanceConfig.PROGRESSIVE_UNANCHOR_PER_TICK
 		and built.awakeCount < BalanceConfig.AWAKE_PART_BUDGET
 	do
-		local part = table.remove(built.unanchorQueue, 1)
-		if part ~= nil and part.Parent ~= nil and part.Anchored then
-			part.Anchored = false
-			part.CanCollide = true
-			built.awakeCount += 1
-			wokenThisTick += 1
+		local entry = table.remove(built.unanchorQueue, 1)
+		if entry ~= nil then
+			local part = entry.part
+			if part.Parent ~= nil and part.Anchored then
+				part.Anchored = false
+				part.CanCollide = true
+				part.AssemblyLinearVelocity = entry.knockback
+				part.AssemblyAngularVelocity = Vector3.new(
+					((built.awakeCount % 5) - 2) * 1.6,
+					((built.awakeCount % 3) - 1) * 1.4,
+					((built.awakeCount % 4) - 1.5) * 1.8
+				)
+				built.awakeCount += 1
+				wokenThisTick += 1
+			end
 		end
 	end
 end

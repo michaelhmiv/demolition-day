@@ -22,7 +22,9 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local BalanceConfig = require(Shared:WaitForChild("BalanceConfig"))
+local DamageModel = require(Shared:WaitForChild("DamageModel"))
 local Economy = require(Shared:WaitForChild("Economy"))
+local HitDetection = require(Shared:WaitForChild("HitDetection"))
 local LaneLayout = require(Shared:WaitForChild("LaneLayout"))
 
 local launchShotRemote = Remotes:WaitForChild("LaunchShot") :: RemoteEvent
@@ -129,6 +131,8 @@ function AimController.spawnRubblePopup(worldPos: Vector3, rubbleAmount: number)
 	anchor.Name = "RubblePopup"
 	anchor.Anchored = true
 	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
 	anchor.Transparency = 1
 	anchor.Size = Vector3.new(1, 1, 1)
 	anchor.CFrame = CFrame.new(worldPos + Vector3.new(0, 3, 0))
@@ -150,6 +154,118 @@ function AimController.spawnRubblePopup(worldPos: Vector3, rubbleAmount: number)
 	label.Parent = bb
 
 	Debris:AddItem(anchor, 1.1)
+end
+
+-- Spawns crisp, material-distinct client-side impact VFX:
+-- - glass shatter: bright cyan-white flying glass shards + flash
+-- - wood/stone/steel break: material-colored tumbling chunks
+-- - crack: stress splinters/chips along hit normal
+-- - deflect: bright ricochet sparks so non-breaking hits visibly bounce
+local function spawnImpactVfx(
+	worldPos: Vector3,
+	normal: Vector3,
+	reaction: DamageModel.ReactionKind,
+	materialId: string
+)
+	local matDef = BalanceConfig.MATERIALS[materialId] or BalanceConfig.MATERIALS.wood
+	local baseColor = Color3.fromRGB(matDef.color[1], matDef.color[2], matDef.color[3])
+
+	local count = if reaction == "shatter"
+		then 7
+		elseif reaction == "break" then 5
+		elseif reaction == "deflect" then 5
+		else 4
+
+	local outDir = if normal.Magnitude > 1e-4 then normal.Unit else Vector3.new(0, 0.5, 1).Unit
+
+	for i = 1, count do
+		local piece = Instance.new("Part")
+		piece.Name = "ImpactVfx_" .. reaction
+		piece.Anchored = false
+		piece.CanCollide = false
+		piece.CanQuery = false
+		piece.CanTouch = false
+		piece.TopSurface = Enum.SurfaceType.Smooth
+		piece.BottomSurface = Enum.SurfaceType.Smooth
+
+		local angle = (i / count) * math.pi * 2
+		local spread =
+			Vector3.new(math.cos(angle) * 0.85, 0.45 + (i % 3) * 0.25, math.sin(angle) * 0.85)
+		local launchDir = (outDir * 0.75 + spread).Unit
+
+		if reaction == "shatter" then
+			piece.Size = Vector3.new(0.8 + (i % 3) * 0.35, 0.9, 0.2)
+			piece.Color = if i % 2 == 0 then Color3.fromRGB(220, 248, 255) else baseColor
+			piece.Material = Enum.Material.Glass
+			piece.Transparency = 0.22
+			piece.CFrame = CFrame.new(worldPos + spread * 0.8)
+				* CFrame.Angles(i * 0.7, i * 1.1, i * 0.4)
+			piece.Parent = Workspace
+			piece.AssemblyLinearVelocity = launchDir * (28 + (i % 3) * 9)
+			piece.AssemblyAngularVelocity = Vector3.new(8, -10, 12)
+			Debris:AddItem(piece, 0.55)
+		elseif reaction == "deflect" then
+			piece.Shape = Enum.PartType.Ball
+			piece.Size = Vector3.new(0.45, 0.45, 0.45)
+			piece.Color = if i % 2 == 0
+				then Color3.fromRGB(255, 232, 92)
+				else Color3.fromRGB(255, 148, 48)
+			piece.Material = Enum.Material.Neon
+			piece.CFrame = CFrame.new(worldPos + outDir * 0.4)
+			piece.Parent = Workspace
+			piece.AssemblyLinearVelocity = launchDir * (26 + (i % 3) * 8)
+			Debris:AddItem(piece, 0.30)
+		elseif reaction == "crack" then
+			piece.Size = Vector3.new(0.55, 0.55, 0.55)
+			piece.Color = baseColor:Lerp(Color3.fromRGB(255, 210, 110), 0.35)
+			piece.Material = Enum.Material.SmoothPlastic
+			piece.CFrame = CFrame.new(worldPos + outDir * 0.5)
+			piece.Parent = Workspace
+			piece.AssemblyLinearVelocity = launchDir * (18 + (i % 3) * 6)
+			piece.AssemblyAngularVelocity = Vector3.new(6, 5, -7)
+			Debris:AddItem(piece, 0.35)
+		else
+			piece.Size = Vector3.new(1.1, 0.9, 0.9)
+			piece.Color = baseColor
+			piece.Material = if materialId == "wood"
+				then Enum.Material.WoodPlanks
+				elseif materialId == "stone" then Enum.Material.Concrete
+				else Enum.Material.Metal
+			piece.CFrame = CFrame.new(worldPos + spread * 0.6)
+			piece.Parent = Workspace
+			piece.AssemblyLinearVelocity = launchDir * (22 + (i % 3) * 7)
+			piece.AssemblyAngularVelocity = Vector3.new(5, -6, 7)
+			Debris:AddItem(piece, 0.55)
+		end
+	end
+end
+
+function AimController.onImpactResolved(payload: { [string]: any })
+	local lanes = Workspace:FindFirstChild("Lanes")
+	local lane = if lanes ~= nil
+		then lanes:FindFirstChild("Lane_" .. tostring(state.laneIndex))
+		else nil
+	local field = if lane ~= nil then lane:FindFirstChild("ActiveField") else nil
+	if field == nil then
+		return
+	end
+	local primaryId = payload.partId :: string?
+	local newlyBroken = payload.newlyBrokenIds :: { string }?
+	if newlyBroken ~= nil then
+		for _, id in newlyBroken do
+			if id ~= primaryId then
+				local part = field:FindFirstChild(id)
+				if part ~= nil and part:IsA("BasePart") then
+					local matAttr = part:GetAttribute("MaterialId")
+					local matId = if type(matAttr) == "string" then matAttr else "wood"
+					local rx: DamageModel.ReactionKind = if matId == "glass"
+						then "shatter"
+						else "break"
+					spawnImpactVfx(part.Position, Vector3.new(0, 1, 0), rx, matId)
+				end
+			end
+		end
+	end
 end
 
 function AimController.focusLauncherCamera()
@@ -219,6 +335,9 @@ function AimController.onShotApproved(payload: { [string]: any })
 	ball.Size = Vector3.new(projDef.radius * 2, projDef.radius * 2, projDef.radius * 2)
 	ball.Anchored = true
 	ball.CanCollide = false
+	ball.CanQuery = false
+	ball.CanTouch = false
+	ball.CollisionGroup = BalanceConfig.COLLISION_GROUPS.PROJECTILE
 	ball.CFrame = CFrame.new(startPos)
 	ball.Color = Color3.fromRGB(projDef.color[1], projDef.color[2], projDef.color[3])
 	ball.Material = if projDef.tier == 7 then Enum.Material.Neon else Enum.Material.Slate
@@ -238,7 +357,10 @@ function AimController.onShotApproved(payload: { [string]: any })
 	)
 	local pos = startPos
 	local shotId = state.activeShotId
+	local projectileTier = payload.projectileTier :: number
 	local hitCooldown: { [string]: number } = {}
+	local localHealth: { [string]: number } = {}
+	local localBroken: { [string]: boolean } = {}
 	local elapsed = 0
 	local maxImpulse = payload.maxAllowedImpulse :: number
 
@@ -253,6 +375,7 @@ function AimController.onShotApproved(payload: { [string]: any })
 		elapsed += step
 
 		-- Ballistic flight + ground roll-out (Shape B: BRIEF §4.3)
+		local prevPos = pos
 		vel += Vector3.new(0, -GRAVITY * step, 0)
 		pos += vel * step
 
@@ -277,6 +400,170 @@ function AimController.onShotApproved(payload: { [string]: any })
 			vel = Vector3.new(-math.abs(vel.X) * 0.6, vel.Y, vel.Z)
 		end
 
+		-- Swept collision check against field panels in our lane (Spherecast + swept AABB).
+		-- Eliminates tunneling through thin glass panels and guarantees non-breaking hits deflect.
+		local activeField = if laneFolder ~= nil
+			then laneFolder:FindFirstChild("ActiveField")
+			else nil
+		if activeField ~= nil then
+			local boxes: { HitDetection.TargetBox } = {}
+			local partById: { [string]: BasePart } = {}
+
+			for _, child in activeField:GetChildren() do
+				if child:IsA("BasePart") and child.CanCollide then
+					local crack = child:GetAttribute("CrackState")
+					local partId = child:GetAttribute("PartId")
+					if
+						type(partId) == "string"
+						and not localBroken[partId]
+						and (type(crack) ~= "number" or crack < 3)
+					then
+						local matAttr = child:GetAttribute("MaterialId")
+						local matId = if type(matAttr) == "string" then matAttr else "wood"
+						partById[partId] = child
+						table.insert(boxes, {
+							id = partId,
+							center = { child.Position.X, child.Position.Y, child.Position.Z },
+							size = { child.Size.X, child.Size.Y, child.Size.Z },
+							materialId = matId,
+							collisionGroup = child.CollisionGroup,
+						})
+					end
+				end
+			end
+
+			local segDelta = pos - prevPos
+			local hits = HitDetection.sweepField(
+				{ prevPos.X, prevPos.Y, prevPos.Z },
+				{ pos.X, pos.Y, pos.Z },
+				projDef.radius,
+				boxes,
+				BalanceConfig.COLLISION_GROUPS.PROJECTILE
+			)
+
+			-- Also assist with engine Spherecast along the swept segment
+			if segDelta.Magnitude > 1e-3 then
+				local rcParams = RaycastParams.new()
+				rcParams.FilterType = Enum.RaycastFilterType.Include
+				rcParams.FilterDescendantsInstances = { activeField }
+				rcParams.CollisionGroup = BalanceConfig.COLLISION_GROUPS.PROJECTILE
+				local castRes = Workspace:Spherecast(prevPos, projDef.radius, segDelta, rcParams)
+				if castRes ~= nil and castRes.Instance:IsA("BasePart") then
+					local pid = castRes.Instance:GetAttribute("PartId")
+					local matchedPart: BasePart? = if type(pid) == "string"
+						then partById[pid]
+						else nil
+					if type(pid) == "string" and matchedPart ~= nil then
+						local alreadyListed = false
+						for _, h in hits do
+							if h.id == pid then
+								alreadyListed = true
+								break
+							end
+						end
+						if not alreadyListed then
+							local matAttr = castRes.Instance:GetAttribute("MaterialId")
+							local matId = if type(matAttr) == "string" then matAttr else "wood"
+							local tFrac = math.clamp(castRes.Distance / segDelta.Magnitude, 0, 1)
+							table.insert(hits, 1, {
+								id = pid,
+								t = tFrac,
+								hitPos = {
+									castRes.Position.X,
+									castRes.Position.Y,
+									castRes.Position.Z,
+								},
+								normal = {
+									castRes.Normal.X,
+									castRes.Normal.Y,
+									castRes.Normal.Z,
+								},
+								materialId = matId,
+							})
+						end
+					end
+				end
+			end
+
+			for _, hit in hits do
+				local part: BasePart? = partById[hit.id]
+				if part ~= nil and not localBroken[hit.id] then
+					local lastHit = hitCooldown[hit.id] or -10
+					if elapsed - lastHit > 0.12 then
+						hitCooldown[hit.id] = elapsed
+						local speed = vel.Magnitude
+						local frac = math.clamp(
+							speed / math.max(1, payload.launchVelocity :: number),
+							0.25,
+							1.0
+						)
+						local hitImpulse = maxImpulse * frac
+						local dirUnit = if speed > 1e-3 then vel.Unit else Vector3.new(0, 0, -1)
+
+						-- Server-authoritative impact report (BRIEF §7.2)
+						reportImpactRemote:FireServer({
+							shotId = shotId,
+							partId = hit.id,
+							impulse = hitImpulse,
+							hitDir = { dirUnit.X, dirUnit.Y, dirUnit.Z },
+						})
+
+						-- Local reaction prediction for zero-latency visual/deflection feel
+						local maxHpAttr = part:GetAttribute("MaxHealth")
+						local curHpAttr = part:GetAttribute("Health")
+						local maxHp = if type(maxHpAttr) == "number" and maxHpAttr > 0
+							then maxHpAttr
+							else (
+								BalanceConfig.MATERIALS[hit.materialId]
+								or BalanceConfig.MATERIALS.wood
+							).baseHealth
+						local curHp = if localHealth[hit.id] ~= nil
+							then localHealth[hit.id]
+							elseif type(curHpAttr) == "number" then curHpAttr
+							else maxHp
+
+						local eval = DamageModel.evaluateReaction(
+							hit.materialId,
+							curHp,
+							maxHp,
+							hitImpulse,
+							projectileTier
+						)
+						localHealth[hit.id] = eval.remainingHealth
+
+						local hitVec = Vector3.new(hit.hitPos[1], hit.hitPos[2], hit.hitPos[3])
+						local normalVec = Vector3.new(hit.normal[1], hit.normal[2], hit.normal[3])
+						spawnImpactVfx(hitVec, normalVec, eval.reaction, hit.materialId)
+
+						local nextVel = HitDetection.resolveVelocity(
+							{ vel.X, vel.Y, vel.Z },
+							hit.normal,
+							eval.reaction,
+							hit.materialId
+						)
+						vel = Vector3.new(nextVel[1], nextVel[2], nextVel[3])
+
+						if eval.reaction == "shatter" or eval.reaction == "break" then
+							localBroken[hit.id] = true
+							if hit.materialId == "glass" then
+								part.LocalTransparencyModifier = 1
+							end
+						else
+							-- Unbroken or resisted: bounce cleanly off the face, never pass through!
+							local outN = if normalVec.Magnitude > 1e-4
+								then normalVec.Unit
+								else -dirUnit
+							pos = hitVec + outN * (projDef.radius + 0.08)
+							if pos.Y < floorY then
+								pos = Vector3.new(pos.X, floorY, pos.Z)
+							end
+							break
+						end
+					end
+				end
+			end
+		end
+
 		ball.CFrame = CFrame.new(pos) * CFrame.Angles(-elapsed * 8, 0, 0)
 
 		-- Camera rides the projectile (presentation only)
@@ -284,44 +571,6 @@ function AimController.onShotApproved(payload: { [string]: any })
 		if cam ~= nil then
 			cam.CameraType = Enum.CameraType.Scriptable
 			cam.CFrame = CFrame.lookAt(pos + Vector3.new(0, 12, 22), pos + Vector3.new(0, 1, -12))
-		end
-
-		-- Check collisions against field panels in our lane
-		local activeField = if laneFolder ~= nil
-			then laneFolder:FindFirstChild("ActiveField")
-			else nil
-		if activeField ~= nil then
-			local speed = vel.Magnitude
-			for _, child in activeField:GetChildren() do
-				if child:IsA("BasePart") then
-					local crack = child:GetAttribute("CrackState")
-					if type(crack) ~= "number" or crack < 3 then
-						local partId = child:GetAttribute("PartId")
-						if type(partId) == "string" then
-							local lastHit = hitCooldown[partId] or -10
-							if elapsed - lastHit > 0.25 then
-								local dist = (child.Position - pos).Magnitude
-								local hitRadius = projDef.radius + (child.Size.Magnitude * 0.35)
-								if dist <= hitRadius then
-									hitCooldown[partId] = elapsed
-									local frac = math.clamp(
-										speed / math.max(1, payload.launchVelocity :: number),
-										0.25,
-										1.0
-									)
-									reportImpactRemote:FireServer({
-										shotId = shotId,
-										partId = partId,
-										impulse = maxImpulse * frac,
-									})
-									-- Momentum dampens slightly on impact while rolling through wreckage
-									vel *= 0.82
-								end
-							end
-						end
-					end
-				end
-			end
 		end
 
 		local carryDistance = math.max(0, oz - pos.Z)

@@ -1736,6 +1736,477 @@
                 ]
               }
             }
+          },
+          "ActiveField": {
+            "$className": "Folder",
+            "preshot_support_left": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  3,
+                  10,
+                  3
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -546,
+                      5,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    189,
+                    140,
+                    81
+                  ]
+                }
+              }
+            },
+            "preshot_support_right": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  3,
+                  10,
+                  3
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -534,
+                      5,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    189,
+                    140,
+                    81
+                  ]
+                }
+              }
+            },
+            "preshot_glass_front": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  10,
+                  8,
+                  2
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -540,
+                      5,
+                      -208.5
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "Glass",
+                "Transparency": 0.35,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    170,
+                    225,
+                    245
+                  ]
+                }
+              }
+            },
+            "preshot_wall_left": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  2.5,
+                  10,
+                  12
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -548.5,
+                      5,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    176,
+                    126,
+                    78
+                  ]
+                }
+              }
+            },
+            "preshot_wall_right": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  2.5,
+                  10,
+                  12
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -531.5,
+                      5,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    176,
+                    126,
+                    78
+                  ]
+                }
+              }
+            },
+            "preshot_roof": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  20,
+                  2.4,
+                  14
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -540,
+                      11.2,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    166,
+                    116,
+                    70
+                  ]
+                }
+              }
+            },
+            "preshot_stone_base": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  8,
+                  8,
+                  6
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -522,
+                      4,
+                      -227
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "Concrete",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    145,
+                    145,
+                    150
+                  ]
+                }
+              }
+            },
+            "preshot_glass_upper": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  12,
+                  8,
+                  2
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -540,
+                      16.5,
+                      -213
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "Glass",
+                "Transparency": 0.35,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    170,
+                    225,
+                    245
+                  ]
+                }
+              }
+            },
+            "preshot_crate_downrange": {
+              "$className": "Part",
+              "$properties": {
+                "Anchored": true,
+                "CanCollide": true,
+                "CanQuery": true,
+                "CanTouch": true,
+                "CollisionGroup": "Structure",
+                "Size": [
+                  5,
+                  5,
+                  5
+                ],
+                "CFrame": {
+                  "CFrame": {
+                    "position": [
+                      -544,
+                      2.5,
+                      -241
+                    ],
+                    "orientation": [
+                      [
+                        1,
+                        0,
+                        0
+                      ],
+                      [
+                        0,
+                        1,
+                        0
+                      ],
+                      [
+                        0,
+                        0,
+                        1
+                      ]
+                    ]
+                  }
+                },
+                "Material": "WoodPlanks",
+                "Transparency": 0.0,
+                "TopSurface": "Smooth",
+                "BottomSurface": "Smooth",
+                "Color": {
+                  "Color3uint8": [
+                    176,
+                    126,
+                    78
+                  ]
+                }
+              }
+            }
           }
         },
         "Lane_2": {
