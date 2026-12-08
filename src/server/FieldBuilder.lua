@@ -56,14 +56,10 @@ function FieldBuilder.ensureCollisionGroups()
 		end)
 	end
 	for groupA, row in balance.COLLISION_MATRIX do
-		if row ~= nil then
-			for groupB, collides in row do
-				if collides ~= nil then
-					pcall(function()
-						PhysicsService:CollisionGroupSetCollidable(groupA, groupB, collides)
-					end)
-				end
-			end
+		for groupB, collides in row do
+			pcall(function()
+				PhysicsService:CollisionGroupSetCollidable(groupA, groupB, collides)
+			end)
 		end
 	end
 end
