@@ -250,11 +250,7 @@ function EffectsController.spawnUpdraftWhoosh(localPos: { number })
 	)
 end
 
-function EffectsController.spawnPickupPopup(
-	localPos: { number },
-	kind: string,
-	applied: number
-)
+function EffectsController.spawnPickupPopup(localPos: { number }, kind: string, applied: number)
 	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
 	local pos = Vector3.new(w[1], w[2], w[3])
 	if kind == "fuel" then

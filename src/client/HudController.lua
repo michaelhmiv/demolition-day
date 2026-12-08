@@ -38,10 +38,7 @@ local isRunEndVisible = false
 local onMusicMuteToggle: (() -> boolean)? = nil
 local onOdometerTickCb: (() -> ())? = nil
 
-function HudController.setAudioHooks(
-	toggleMute: () -> boolean,
-	odometerTick: () -> ()
-)
+function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
 	onMusicMuteToggle = toggleMute
 	onOdometerTickCb = odometerTick
 end

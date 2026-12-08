@@ -276,11 +276,7 @@ local function addBadgeSign(parent: BasePart, text: string, bgColor: Color3, tex
 end
 
 -- Builds canyon road markings, layered matte cliff terraces & theme rim props (#75, #76, #79, #82)
-local function buildCanyonDressing(
-	segFolder: Folder,
-	courseIndex: number,
-	plan: SegmentPlan
-)
+local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan: SegmentPlan)
 	local segLen = balance.SEGMENT_LENGTH_STUDS
 	local zMid = -(plan.distanceStart + segLen * 0.5)
 	local floorWorld = LaneLayout.toWorld(courseIndex, { 0, 0.05, zMid })
@@ -991,9 +987,7 @@ function FieldBuilder.buildRocketMorphModel(
 		fin.Size = Vector3.new(0.25, 2.4, 1.6)
 		fin.Color = Color3.fromRGB(56, 189, 248)
 		fin.Material = Enum.Material.SmoothPlastic
-		fin.CFrame = originCFrame
-			* CFrame.Angles(0, angle, 0)
-			* CFrame.new(1.5, 2.4, 0)
+		fin.CFrame = originCFrame * CFrame.Angles(0, angle, 0) * CFrame.new(1.5, 2.4, 0)
 		fin.Parent = model
 	end
 

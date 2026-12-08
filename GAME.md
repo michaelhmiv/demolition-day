@@ -198,3 +198,7 @@ All 100 items from `AGY_TASK_FIXPASS1.md` have been implemented and tracked verb
 ## SelfTest Verdict — 2026-12-08 ~17:17 ET (place v7)
 
 Version-pinned Luau Execution SelfTest on published v7 (task 8e6923ea): **COMPLETE — 7 passed / 0 failed.** The full §9B suite is green in-engine, including §9B.4 full run lifecycle (Bottle Rocket run, Destruction Chain escalation, all 3 end reasons, exact §6.11 payout, 4-track spend, Fly Again fresh seed) — completing for the first time after the harness timestamp fix. v2.1 delivery is now fully verified: CI green on merged main + SelfTest 7/7 on the live Private build. Fix Pass 1 (Michael's 100-item list) is building on top.
+
+## Supervisor CI Note — 2026-12-08 ~17:38 ET (Fix Pass 1, PR #7, run 48178224892)
+
+**CI red — plain-language diagnosis:** PR #7's first CI run failed at the first gate only, the StyLua format check — line-wrap/layout diffs in 7 files (FieldBuilder, HudController, RunEndSurface, RunHudSurface, EffectsController, RunCore, tests/run_core.spec.lua). No logic verdict yet; Selene, types, Lune tests and Rojo build were skipped. **Fix applied by supervisor:** fetched pinned StyLua 2.6.0 via `gh release download` (tools-bin symlink target was absent, same as builder noted), ran it over `src`/`tests`, `stylua --check` now passes clean locally; formatting-only commit pushed to PR #7. Coverage spot-verified by supervisor before commit (rows 1/11/16/53-57/65 against code; 100 rows closed: 94 (a), 6 (b) audio deviations #85-90, 0 open).

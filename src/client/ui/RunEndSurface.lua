@@ -685,7 +685,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			)
 			pickupsRight.Text = string.format("+%s R", UiTheme.formatNumber(pickups))
 
-			local condMult = if profile ~= nil and type(profile.CondemnMultiplier) == "number"
+			local condMult = if profile ~= nil
+					and type(profile.CondemnMultiplier) == "number"
 				then profile.CondemnMultiplier
 				else 1.0
 			multRight.Text = string.format("%.2fx", condMult)

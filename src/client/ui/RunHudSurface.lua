@@ -796,10 +796,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end,
 		updateTick = function(state: { [string]: any })
 			local fuel = if type(state.fuel) == "number" then state.fuel else 0
-			local maxFuel = math.max(
-				1,
-				if type(state.maxFuel) == "number" then state.maxFuel else 100
-			)
+			local maxFuel =
+				math.max(1, if type(state.maxFuel) == "number" then state.maxFuel else 100)
 			local fRatio = math.clamp(fuel / maxFuel, 0, 1)
 			fuelFill.Size = UDim2.fromScale(fRatio, 1)
 			fuelPctLabel.Text = string.format("%d%%", math.floor(fRatio * 100 + 0.5))

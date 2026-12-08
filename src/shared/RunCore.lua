@@ -310,11 +310,7 @@ local function applySteerCurve(raw: number): number
 	return if raw < 0 then -curved else curved
 end
 
-local function distPointToSegment(
-	p0: { number },
-	p1: { number },
-	q: { number }
-): number
+local function distPointToSegment(p0: { number }, p1: { number }, q: { number }): number
 	local vx = p1[1] - p0[1]
 	local vy = p1[2] - p0[2]
 	local vz = p1[3] - p0[3]
@@ -458,8 +454,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			targetSpeed *= 1.12
 		end
 		if
-			(inUpdraft or run.updraftBoostRemaining > 0)
-			and stats.behaviors.engine_thermal_surge
+			(inUpdraft or run.updraftBoostRemaining > 0) and stats.behaviors.engine_thermal_surge
 		then
 			targetSpeed *= 1.08
 		end

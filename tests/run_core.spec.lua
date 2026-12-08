@@ -106,12 +106,19 @@ return {
 					sawPickup = true
 				end
 			end
-			assert(sawImpact and run.damageDealt > 0, "swept flight must hit teaching glass archway (#11)")
-			assert(sawPickup and run.pickupsCollected > 0, "swept magnet must collect teaching fuel cell (#16)")
+			assert(
+				sawImpact and run.damageDealt > 0,
+				"swept flight must hit teaching glass archway (#11)"
+			)
+			assert(
+				sawPickup and run.pickupsCollected > 0,
+				"swept magnet must collect teaching fuel cell (#16)"
+			)
 			assert(run.glassBroken >= 1, "glass panel must shatter on swept impact (#12)")
 
 			-- Single load-bearing pillar break collapses supported roof (#14)
-			local run2 = RunCore.createRun(11, 888, TrackSystem.getPresetBuild("max_warhead"), false, false)
+			local run2 =
+				RunCore.createRun(11, 888, TrackSystem.getPresetBuild("max_warhead"), false, false)
 			local seg1 = run2.segments[1]
 			local supportId: string? = nil
 			for _, p in seg1.parts do
@@ -122,7 +129,10 @@ return {
 			end
 			assert(supportId ~= nil, "expected load-bearing support in generated segment")
 			local out = RunCore.reportImpact(run2, 1, supportId :: string, 240, nil)
-			assert(out ~= nil and #out.newlyBrokenIds >= 2, "breaking 1 pillar must collapse supported roof (#14)")
+			assert(
+				out ~= nil and #out.newlyBrokenIds >= 2,
+				"breaking 1 pillar must collapse supported roof (#14)"
+			)
 		end,
 	},
 }
