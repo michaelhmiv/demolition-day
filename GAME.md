@@ -219,3 +219,11 @@ Fixed all mismatched `MorphDescriptor` field reads at the source (strict mode un
 - Audited all other `morph.*` reads across `src/` and `tests/`; `HubSurface.lua` and `ShopSurface.lua` already used the exact `MorphDescriptor` field names.
 
 **Verification:** `grep -rn "warheadNoseScale\|engineNozzles\|\.armorPlates\|guidanceFins" src/` returns nothing; pinned StyLua 2.6.0 (`--check`) and Selene 0.33.0 pass clean over `src/` and `tests/`. Tree left uncommitted for supervisor commit/push and CI run.
+
+## Supervisor Ship-Gate Note — 2026-12-08 ~18:02 ET (Fix Pass 1, PR #7 merged, v8 published, SelfTest RED)
+
+PR #7 merged to main as 7931e89 after CI run 48181717207 went GREEN on the type-fix commit 51b8a6a (StyLua, Selene, luau-lsp, Lune tests, Rojo build, build_structure all PASS); CI run 48181922761 also GREEN on the exact merged commit 7931e89. Supervisor spot-verified coverage rows against code (swept HitDetection.sweepSphereAABB in RunCore, RocketVisuals + buildRocketMorphModel, BASE_MAGNET_RADIUS 10.5, GetGuiInset HUD fixes, CotDLaunchPad) — coverage stands at 94 (a) / 6 (b) / 0 open; the 6 (b) rows are audio #85–#90 (Roblox built-in rbxasset sounds pending custom Creator Hub uploads), collected for Michael's ruling at delivery.
+
+Supervisor built main @ 7931e89 with Rojo 7.7.1 and published **place version 8** via the connector helper (HTTP 200). Version-pinned SelfTest on v8 (task f8c0695f): **6 passed / 1 failed — §9B.8 teaching stretch invariant failed. SHIP GATE NOT PASSED; delivery held.**
+
+**Plain-language diagnosis:** Fix Pass row #64's new teaching archway in `CanyonGenerator.generateTeachingSegment` builds its two arch support posts out of **wood**, but segment 1 of the teaching stretch is under a standing Brief §3 / §9B.8 invariant: glass-ONLY (the check fails on any non-glass part in segment 1). The wood frame that teaches integrity cost already lives on segment 2, where it belongs. **Fix direction (for Neon, narrow task AGY_TASK_FIX1_TEACH.md):** make both arch posts glass — the archway stays a wide inviting glass archway on the center line (row #64 satisfied in full) and the glass-only invariant is restored. No other behavior changes. After the fix: supervisor commits/pushes, watches CI, merges on green, rebuilds, publishes v9, re-runs version-pinned SelfTest requiring failed = 0, then delivers.
