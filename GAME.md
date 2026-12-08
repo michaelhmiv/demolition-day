@@ -1,18 +1,18 @@
 # Demolition Day — Build Status & Verification Log
 
 **Experience:** Demolition Day (Railside Studio, **Private**)
-**Status:** **PUBLISHED — round 2 (v4 live, SelfTest 7/7 passed, `ror` renders completed)** + layout polish ready for commit/CI rebuild
+**Status:** **PUBLISHED — round 2 (v5 live, SelfTest 7/7 passed on the v5-pinned task, `ror` renders completed & fixes visually verified)**
 **Universe ID:** `10781248815`
 **Root Place ID:** `93527447120514` (resolved via Open Cloud `GET /cloud/v2/universes/10781248815`)
-**Published Place Version:** **v4** (round 2 live; PR #2 merged to `main` on green CI; render-review layout polish applied locally to `default.project.json` + `.github/workflows/ror-render.yml`)
+**Published Place Version:** **v5** (round 2 physics fix published as v4 via PR #2; render-review layout polish followed as PR #3 and was re-published as v5, SelfTest re-run v5-pinned 7/7, `ror` stills re-rendered and the fixes visually verified by the supervisor)
 **Playtest Link (Private):** `https://www.roblox.com/games/93527447120514`
 **Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK.md](AGY_TASK.md) · [AGY_TASK_ROUND2.md](AGY_TASK_ROUND2.md)
 
-> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 v4 is published and ready for phone playtest (not yet phone-playtested).
+> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 v5 is published and ready for phone playtest (not yet phone-playtested).
 
 ---
 
-## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**PUBLISHED v4 — SelfTest 7/7, `ror` renders complete**)
+## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**PUBLISHED v5 — SelfTest 7/7, `ror` renders complete & verified**)
 
 ### Owner Playtest Defect (v3 on phone)
 > "The physics aren't very good — like I was shooting through glass, etc., and there was no reaction."
@@ -54,11 +54,11 @@
 | Economy balance calculator (`lune run tests/balance`) | **executed (Lune)** | PASS on v4 / PR #2 (first upgrade **28s** < 60s; Main Street unlock **224s** <= 600s) |
 | Rojo build + `deserializePlace` structure, CFrame & collision assertions (`lune run tests/build_structure`) | **statically checked** | PASS on v4 / PR #2 (**49/49 assertions**); post-render `default.project.json` AABB non-overlap & collision-group invariants verified via Python (CI rebuild pending for `build.rbxl`) |
 | `.github/workflows/ror-render.yml` YAML syntax & pinned checksums | **statically checked** | PASS (valid YAML; `ror` v0.22.0 & `rur` v0.23.0 SHA256 pinned & executed on GitHub Actions) |
-| Open Cloud publish (round 2) | **executed (Open Cloud)** | PASS — published as **place version 4** of Universe `10781248815` / Place `93527447120514` (PR #2 merged to `main` on green CI) |
-| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **executed (Open Cloud Luau Execution, v4-pinned)** | PASS — `COMPLETE` (**7 passed, 0 failed**) |
-| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **executed (GitHub Actions / Mesa Lavapipe)** | PASS — 3 stills generated in `renders/` (`hub-overview.png`, `lane-closeup.png`, `field-preshot.png`), reviewed, and layout defects fixed in `default.project.json` |
+| Open Cloud publish (round 2) | **executed (Open Cloud)** | PASS — published as **place version 4** (PR #2, physics fix) and re-published as **place version 5** (PR #3, render-review layout polish; CI-built `build.rbxl` artifact) of Universe `10781248815` / Place `93527447120514` |
+| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **executed (Open Cloud Luau Execution, v5-pinned)** | PASS — `COMPLETE` (**7 passed, 0 failed**; also passed v4-pinned before the layout polish) |
+| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **executed (GitHub Actions / Mesa Lavapipe)** | PASS — 3 stills generated in `renders/` (`hub-overview.png`, `lane-closeup.png`, `field-preshot.png`), reviewed, layout defects fixed in `default.project.json` (PR #3), re-rendered after the fix, and the corrected stills visually verified by the supervisor (marker strip clear of the structure base, shop pads clear of the pedestals, preshot glass grounded/seated) |
 | Multi-server DataStore rate-limit contention | **prepared-not-run** | Single-server task session by definition (BRIEF §6.12) |
-| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest on v4 |
+| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest on v5 |
 
 ---
 
