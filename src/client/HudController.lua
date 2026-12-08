@@ -97,7 +97,7 @@ function HudController.init()
 	local launchBtn = Instance.new("TextButton")
 	launchBtn.Name = "LaunchButton"
 	launchBtn.Size = UDim2.new(0.5, -8, 1, -8)
-	launchBtn.Position = UDim2.new(0, 4, 0, 4)
+	launchBtn.Position = UDim2.fromOffset(4, 4)
 	launchBtn.Text = "LAUNCH"
 	launchBtn.TextScaled = true
 	launchBtn.Parent = bar
@@ -119,8 +119,8 @@ function HudController.init()
 	-- Wireframe Run-End modal (Fly Again + Hub / Upgrades)
 	local endFrame = Instance.new("Frame")
 	endFrame.Name = "RunEndWireframe"
-	endFrame.Size = UDim2.new(0.5, 0, 0.4, 0)
-	endFrame.Position = UDim2.new(0.25, 0, 0.3, 0)
+	endFrame.Size = UDim2.fromScale(0.5, 0.4)
+	endFrame.Position = UDim2.fromScale(0.25, 0.3)
 	endFrame.Visible = false
 	endFrame.Parent = screen
 	runEndFrame = endFrame
@@ -128,7 +128,7 @@ function HudController.init()
 	local flyAgain = Instance.new("TextButton")
 	flyAgain.Name = "FlyAgainButton"
 	flyAgain.Size = UDim2.new(0.45, 0, 0, 48)
-	flyAgain.Position = UDim2.new(0.03, 0, 0.72, 0)
+	flyAgain.Position = UDim2.fromScale(0.03, 0.72)
 	flyAgain.Text = "FLY AGAIN"
 	flyAgain.TextScaled = true
 	flyAgain.Parent = endFrame
@@ -140,7 +140,7 @@ function HudController.init()
 	local hubBtn = Instance.new("TextButton")
 	hubBtn.Name = "HubUpgradesButton"
 	hubBtn.Size = UDim2.new(0.45, 0, 0, 48)
-	hubBtn.Position = UDim2.new(0.52, 0, 0.72, 0)
+	hubBtn.Position = UDim2.fromScale(0.52, 0.72)
 	hubBtn.Text = "HUB / UPGRADES"
 	hubBtn.TextScaled = true
 	hubBtn.Parent = endFrame

@@ -95,3 +95,8 @@
 ## Supervisor CI Note — 2026-12-08 (PR #5, run 48152923524)
 
 **CI red — plain-language diagnosis:** The first CI run on PR #5 failed at the very first gate, the StyLua format check. The new v2.1 code was functionally untouched by this failure — StyLua only objected to formatting (long lines it wants wrapped, table layouts it wants expanded). Every later step (Selene, types, Lune tests, Rojo build) was skipped, so there is no logic verdict from that run yet. **Fix applied by supervisor:** ran the pinned StyLua 2.6.0 formatter over `src` and `tests` (`stylua --check` now passes clean locally) and pushed the formatting-only commit to PR #5 for a fresh CI run.
+
+## Owner verdict — 2026-12-08 ~15:23 ET
+
+§9D.13 MOCKUPS APPROVED by Michael as presented (01_run_hud, 02_run_end, 03_four_track_shop, 04_hub_pedestals_spectate). Direction: "go ahead and implement and ill test." Build the four UI surfaces per the approved mockups, then complete Slice 7 (verification & delivery) per AGY_TASK_V21.md. Owner will phone-test the delivered build.
+**CI run 48153185518 update:** StyLua passed; Selene then failed the gate on 5 warnings (0 errors) in the wireframe `HudController.lua` — `UDim2.new` calls Selene wants written as `UDim2.fromOffset`/`UDim2.fromScale`. Supervisor applied exactly those 5 mechanical rewrites and re-pushed; no behavior change (wireframe placeholder code, still held at the §9D.13 gate).
