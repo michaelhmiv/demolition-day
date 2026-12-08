@@ -97,7 +97,7 @@ jobs:
 
           # 3. Structure field pre-shot (Lane_1/ActiveField: glass front, wood supports/walls/roof, stone base, crate)
           ror render build.rbxl \
-            --camera '{"mode":"lookAt","eye":[-514,16,-184],"target":[-536,7,-216],"fov":50}' \
+            --camera '{"mode":"lookAt","eye":[-514,16,-196],"target":[-536,7,-226],"fov":50}' \
             --size "$RENDER_SIZE" \
             --out renders/raw/field-preshot \
             | tee renders/field-preshot.log
