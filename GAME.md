@@ -1,18 +1,18 @@
 # Demolition Day — Build Status & Verification Log
 
 **Experience:** Demolition Day (Railside Studio, **Private**)
-**Status:** **READY TO PUBLISH — round 2** (code & `build.rbxl` ready; awaiting supervisor push/PR/CI/publish/SelfTest/ror-render dispatch)
+**Status:** **PUBLISHED — round 2 (v4 live, SelfTest 7/7 passed, `ror` renders completed)** + layout polish ready for commit/CI rebuild
 **Universe ID:** `10781248815`
 **Root Place ID:** `93527447120514` (resolved via Open Cloud `GET /cloud/v2/universes/10781248815`)
-**Published Place Version:** **v3** (round 1 live; round 2 built locally as `build.rbxl`, awaiting supervisor publish)
+**Published Place Version:** **v4** (round 2 live; PR #2 merged to `main` on green CI; render-review layout polish applied locally to `default.project.json` + `.github/workflows/ror-render.yml`)
 **Playtest Link (Private):** `https://www.roblox.com/games/93527447120514`
 **Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK.md](AGY_TASK.md) · [AGY_TASK_ROUND2.md](AGY_TASK_ROUND2.md)
 
-> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 has **not** been published or phone-playtested yet.
+> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 v4 is published and ready for phone playtest (not yet phone-playtested).
 
 ---
 
-## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**READY TO PUBLISH — round 2**)
+## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**PUBLISHED v4 — SelfTest 7/7, `ror` renders complete**)
 
 ### Owner Playtest Defect (v3 on phone)
 > "The physics aren't very good — like I was shooting through glass, etc., and there was no reaction."
@@ -34,25 +34,31 @@
 - **Tests & SelfTest:** Extended `tests/damage_model.spec.lua` (full per-material threshold table + glass shatter + wood crack→break + stone/steel deflect + swept tunneling & edge-hit specs), `tests/build_structure.lua` (verifies `HitDetection` module + collision matrix + every structure part's `CanCollide`, `CanQuery`, and `CollisionGroup` interaction with `Projectile`), and `src/server/DemolitionSelfTest.lua` (5th logic-level check `checkHitRegistrationAndReactions` — no fake physics stepping).
 - **Render workflow (`.github/workflows/ror-render.yml`):** Added `workflow_dispatch` GitHub Actions workflow using Mesa Lavapipe (`mesa-vulkan-drivers`), pinned & SHA256-verified `ror` v0.22.0 (`ae638ebf...`) + `rur` v0.23.0 (`bf436a19...`), rendering 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`) and uploading stills + `summary.json` + logs as the `ror-renders` artifact.
 
+### Render Review (`renders/` — `ror` v0.22.0 / Mesa Lavapipe)
+- **`renders/hub-overview.png`:** Hub framing, scale, spawn pad, kiosks, Condemn plaza/arch, boards, and background lanes all read clearly with zero parts at origin. **Defect seen:** `ProjectileShopPad` (left orange Neon, `18×1×18` at `Z=0`) and `LauncherShopPad` (right cyan Neon, `18×1×18` at `Z=0`) overlapped and clipped directly into the 4 outermost `LauncherDisplays` pedestals (`Pedestal_1`, `Pedestal_2`, `Pedestal_9`, `Pedestal_10` at `Z=10`). **Fix:** Resized both shop pads in `default.project.json` to `16×1×12` at `Z=-3` (`Z=[-9, +3]`, flush with kiosks and leaving a 4-stud walkway before the pedestals).
+- **`renders/lane-closeup.png`:** Lane width, curbs, yellow `LauncherPad`, and downrange yard markers read cleanly. **Defect seen:** The white `Neon` `Marker_50` strip (`Z=-215`) sliced directly through the base of the pre-shot `ActiveField` structure (`Z=-213`), causing bright neon bloom/z-fighting through the lower glass and wood walls. **Fix:** Switched all 60 lane distance markers (`Marker_50..Marker_450` across `Lane_1..Lane_10`) from `Neon` to `SmoothPlastic` (crisp painted yard lines with no neon bleed into procedural or pre-shot structures) and shifted `Lane_1/ActiveField` downrange to `Z=-225` so `Marker_50` sits cleanly in front of the target.
+- **`renders/field-preshot.png`:** Wood arch, translucent front/upper glass panels, concrete stone block, and rear crate read distinctly by material. **Defects seen:** Same `Marker_50` neon bar cutting through the lower glass/base; `preshot_glass_front` floated 1 stud off the floor (`Y=5`, height `8`); `preshot_wall_left`/`right` overlapped `preshot_support_left`/`right` by `0.25` studs; `preshot_glass_upper` hovered `0.1` stud above `preshot_roof`. **Fix:** Grounded `preshot_glass_front` flush (`Y=4`, width `9`), made walls flush with supports (`X=-548.75 / -531.25`), seated `preshot_glass_upper` flush on the roof (`Y=16.4`), and updated the `field-preshot` camera target in `.github/workflows/ror-render.yml` (`eye: [-514, 16, -196]`, `target: [-536, 7, -226]`).
+- **Verification note (post-render layout polish):** Zero `.lua` files were modified (only `default.project.json` and `.github/workflows/ror-render.yml`). Verified JSON/YAML validity and all AABB non-overlap + `CanCollide`/`CanQuery`/`CollisionGroup=Structure` invariants via Python. The offline shell sandbox does not have Rokit tool binaries installed in `~/.rokit/tool-storage` (outbound GitHub access disabled for `rokit install`), so `rojo build` + `lune`/`stylua`/`selene`/`luau-lsp` re-verification of this layout-only diff awaits CI on push.
+
 ---
 
-## Verification Evidence Summary (Round 2 Local + Round 1 Published)
+## Verification Evidence Summary (Round 2 Published v4 + Render Review)
 
 | Check | Evidence Level | Result |
 |---|---|---|
-| StyLua format check (`src`, `tests`, `ci`) | **statically checked** | PASS (0 diffs) |
-| Selene lint (`src`, `tests`, `ci`) | **statically checked** | PASS (0 errors, 0 warnings) |
-| Persistence checklist (`BindToClose`, no unreasoned `SetAsync`) | **statically checked** | PASS |
-| `luau-lsp analyze` (`--platform roblox`, strict) | **statically checked** | PASS (0 diagnostics) |
-| Lune unit specs (`lune run tests/run_tests`) | **executed (Lune)** | PASS (**42 passed, 0 failed**) |
-| Economy balance calculator (`lune run tests/balance`) | **executed (Lune)** | PASS (first upgrade **28s** < 60s; Main Street unlock **224s** <= 600s) |
-| Rojo build + `deserializePlace` structure, CFrame & collision assertions (`lune run tests/build_structure`) | **statically checked** | PASS (**49/49 assertions**: 20 scripts/modules, 14 remotes, 13 CFrame positions, **0 parts at origin**, **9 structure parts** verified `CanCollide=true`, `CanQuery=true`, `CollisionGroup=Structure` interacting with `Projectile`) |
-| `.github/workflows/ror-render.yml` YAML syntax & pinned checksums | **statically checked** | PASS (valid YAML; `ror` v0.22.0 & `rur` v0.23.0 SHA256 pinned from official releases; awaiting supervisor push + dispatch) |
-| Open Cloud publish (round 2 `build.rbxl`) | **prepared-not-run** | Awaits supervisor push/CI/publish (round 1 v3 previously published HTTP 200) |
-| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **prepared-not-run** | Awaits supervisor publish + Luau Execution run (round 1 v3 passed 6/6) |
-| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **prepared-not-run** | Workflow ready with 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`); awaits supervisor dispatch & drop into `renders/` |
+| StyLua format check (`src`, `tests`, `ci`) | **statically checked** | PASS on v4 / PR #2 (0 diffs; zero `.lua` files modified in render-review polish) |
+| Selene lint (`src`, `tests`, `ci`) | **statically checked** | PASS on v4 / PR #2 (0 errors, 0 warnings) |
+| Persistence checklist (`BindToClose`, no unreasoned `SetAsync`) | **statically checked** | PASS on v4 / PR #2 |
+| `luau-lsp analyze` (`--platform roblox`, strict) | **statically checked** | PASS on v4 / PR #2 (0 diagnostics) |
+| Lune unit specs (`lune run tests/run_tests`) | **executed (Lune)** | PASS on v4 / PR #2 (**42 passed, 0 failed**) |
+| Economy balance calculator (`lune run tests/balance`) | **executed (Lune)** | PASS on v4 / PR #2 (first upgrade **28s** < 60s; Main Street unlock **224s** <= 600s) |
+| Rojo build + `deserializePlace` structure, CFrame & collision assertions (`lune run tests/build_structure`) | **statically checked** | PASS on v4 / PR #2 (**49/49 assertions**); post-render `default.project.json` AABB non-overlap & collision-group invariants verified via Python (CI rebuild pending for `build.rbxl`) |
+| `.github/workflows/ror-render.yml` YAML syntax & pinned checksums | **statically checked** | PASS (valid YAML; `ror` v0.22.0 & `rur` v0.23.0 SHA256 pinned & executed on GitHub Actions) |
+| Open Cloud publish (round 2) | **executed (Open Cloud)** | PASS — published as **place version 4** of Universe `10781248815` / Place `93527447120514` (PR #2 merged to `main` on green CI) |
+| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **executed (Open Cloud Luau Execution, v4-pinned)** | PASS — `COMPLETE` (**7 passed, 0 failed**) |
+| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **executed (GitHub Actions / Mesa Lavapipe)** | PASS — 3 stills generated in `renders/` (`hub-overview.png`, `lane-closeup.png`, `field-preshot.png`), reviewed, and layout defects fixed in `default.project.json` |
 | Multi-server DataStore rate-limit contention | **prepared-not-run** | Single-server task session by definition (BRIEF §6.12) |
-| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest after round 2 publish |
+| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest on v4 |
 
 ---
 
