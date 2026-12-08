@@ -113,7 +113,8 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			chainMultiplier: number,
 			courseIndex: number,
 		}
-	} = {}
+	} =
+		{}
 	for uid, other in core.sessions do
 		if other.activeRun ~= nil and not other.activeRun.ended then
 			table.insert(activeFlyers, {

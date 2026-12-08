@@ -268,7 +268,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tabsBar.Parent = rightCol
 
 	local tabButtons: { [string]: TextButton } = {}
-	local refreshUI: (() -> ()) = function() end
+	local refreshUI: () -> () = function() end
 
 	for idx, trackId in balance.TRACK_ORDER do
 		local meta = TRACK_META[trackId]
@@ -384,9 +384,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		nose.Size = UDim2.fromOffset(noseWidth, noseHeight)
 		nose.AnchorPoint = Vector2.new(0.5, 1)
 		nose.Position = UDim2.new(0.5, 0, 0, -2)
-		nose.BackgroundColor3 = if morph.warheadGlowIntensity > 0.3
-			then C.ORANGE
-			else C.RED_TRACK
+		nose.BackgroundColor3 = if morph.warheadGlowIntensity > 0.3 then C.ORANGE else C.RED_TRACK
 		nose.ZIndex = 13
 		nose.Parent = body
 		UiTheme.addCorner(nose, math.floor(noseWidth * 0.45))

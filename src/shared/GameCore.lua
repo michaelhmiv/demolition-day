@@ -283,10 +283,8 @@ function GameCore.handleFlightIntent(
 
 	local chainWindowRemaining = 0
 	if run.chainMultiplier > 1 then
-		chainWindowRemaining = math.max(
-			0,
-			balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime)
-		)
+		chainWindowRemaining =
+			math.max(0, balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime))
 	end
 	local estimatedRubble = math.floor(
 		run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE
