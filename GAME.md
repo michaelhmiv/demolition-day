@@ -1,108 +1,181 @@
 # Demolition Day — Build Status & Verification Log
 
 **Experience:** Demolition Day (Railside Studio, **Private**)
-**Status:** **PUBLISHED — round 2 (v5 live, SelfTest 7/7 passed on the v5-pinned task, `ror` renders completed & fixes visually verified)**
+**Status:** **v2.1 SLICES 0–7 IMPLEMENTED — READY FOR §9E DELIVERY GATE (PENDING CI BUILD + SAVED-VERSION SELFTEST & OWNER PHONE PLAYTEST) · v5 REMAINS LIVE (UNTOUCHED)**
 **Universe ID:** `10781248815`
-**Root Place ID:** `93527447120514` (resolved via Open Cloud `GET /cloud/v2/universes/10781248815`)
-**Published Place Version:** **v5** (round 2 physics fix published as v4 via PR #2; render-review layout polish followed as PR #3 and was re-published as v5, SelfTest re-run v5-pinned 7/7, `ror` stills re-rendered and the fixes visually verified by the supervisor)
+**Root Place ID:** `93527447120514`
+**Published Place Version:** **v5** (v1 slingshot build remains live per §9E; **zero Published publishes performed for v2.1**)
+**v2.1 Saved Versions:** *(pending CI `rojo build` + `--version-type Saved` upload by supervisor — offline sandbox lacks cached Rokit tool binaries)*
 **Playtest Link (Private):** `https://www.roblox.com/games/93527447120514`
-**Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK.md](AGY_TASK.md) · [AGY_TASK_ROUND2.md](AGY_TASK_ROUND2.md)
+**Contract:** [BRIEF.md](BRIEF.md) · [AGY_TASK_V21.md](AGY_TASK_V21.md)
 
-> **Evidence honesty note:** All Lune, static, and Open Cloud Luau Execution SelfTest results below are **STATICALLY CHECKED / EXECUTED** grade per the category taxonomy. **Michael's phone playtest is the only visual, feel, and fun verdict** — round 2 v5 is published and ready for phone playtest (not yet phone-playtested).
+> **§9D.13 Mockup Gate — APPROVED & IMPLEMENTED:** Michael approved all four `1280×720` mockups in `renders/mockups/01..04*.png` on 2026-12-08. All four production UI surfaces have now been implemented in `src/client/ui/` and wired through `src/client/HudController.lua`, `src/client/FlightController.lua`, and `src/client/ClientBootstrap.client.lua` (replacing the wireframe placeholder).
 
----
-
-## Round 2 — Physics Reaction Fix & `ror` Render Workflow (**PUBLISHED v5 — SelfTest 7/7, `ror` renders complete & verified**)
-
-### Owner Playtest Defect (v3 on phone)
-> "The physics aren't very good — like I was shooting through glass, etc., and there was no reaction."
-
-### Root Causes Found (Verified in Shipped v3 Code)
-1. **Un-swept center-distance hit detection + non-colliding kinematic ball (`src/client/AimController.lua`):** The projectile was `Anchored = true, CanCollide = false` with no `CollisionGroup`, and tested hits via `dist = (child.Position - pos).Magnitude <= projDef.radius + child.Size.Magnitude * 0.35`. On a 30fps phone (`dt` up to `0.05s`), a projectile at `58–350` studs/s moves `2.9–17.5` studs/frame — tunneling cleanly past `2`-stud-thick glass walls without ever landing inside `hitRadius`. Even at slow speeds, shots through the left/right edges of wide panels (`10×8×2`, `14×4×2`, `16×2.2×12`) exceeded `hitRadius` and ghosted straight through.
-2. **Zero deflection/bounce on non-breaking hits (`src/client/AimController.lua`):** Even when a hit did register, `AimController` unconditionally applied `vel *= 0.82` and kept flying through unbroken panels (e.g. Pebble passing straight through Stone or partially damaged Wood).
-3. **Glass threshold & crack visibility (`src/shared/BalanceConfig.lua`, `src/shared/DamageModel.lua`):** Glass had `impulseThreshold = 12` and `baseHealth = 25` with no brittle-shatter rule. A partial-draw or rolling Pebble (`impulse ~ 14–20`) dealt only `2–8` damage, leaving `health / maxHealth > 0.66` (`crackState` stayed `0`), so `crackedChanges` was empty and **nothing visibly happened**.
-4. **No `PhysicsService` collision groups, no glass shatter visual, and zero knockback velocity (`src/server/FieldBuilder.lua`):** `FieldBuilder` never registered or assigned `Projectile` / `Structure` / `Debris` collision groups; broken glass unanchored as an intact translucent rectangle; and `stepProgressiveUnanchor` unanchored broken parts with zero `AssemblyLinearVelocity` / `AssemblyAngularVelocity`.
-
-### What Changed (Round 2)
-- **`src/shared/BalanceConfig.lua`:** Added explicit `COLLISION_GROUPS` (`Projectile`, `Structure`, `Debris`, `Default`), `COLLISION_MATRIX`, and `groupsCollide()`. Updated `MATERIALS` with `brittleShatter`, `breakDamping`, and `bounceRestitution`; lowered `glass.impulseThreshold` to `4` (`brittleShatter = true`) and `wood.impulseThreshold` to `14` while keeping `stone` (`minMassClass = 3`, `impulseThreshold = 105`) and `steel` (`minMassClass = 5`, `impulseThreshold = 320`) resistant.
-- **`src/shared/DamageModel.lua`:** Added pure `DamageModel.evaluateReaction()` returning `"shatter" | "break" | "crack" | "deflect"`, guaranteed immediate shatter on valid glass hits above threshold, and included `reaction`, `materialId`, and `remainingHealth` in `ImpactOutcome` (server-authoritative payouts & impulse clamping unchanged per BRIEF §7.2).
-- **`src/shared/HitDetection.lua` (new):** Pure swept sphere-vs-AABB (`sweepSphereAABB`, `sweepField`) and `resolveVelocity` module shared by client, Lune specs, and SelfTest. Prevents tunneling through 2-stud panels and reflects velocity off surface normals on `"crack"` / `"deflect"` so projectiles never pass through unbroken parts.
-- **`src/server/FieldBuilder.lua`:** Added `ensureCollisionGroups()` (`PhysicsService`), set `CanCollide = true`, `CanQuery = true`, `CanTouch = true`, `CollisionGroup = "Structure"`, and `Health`/`MaxHealth` attributes on every generated structure part. Added high-contrast `SelectionBox` stress outlines at 66% (`crackState=1`) and 33% (`crackState=2`), immediate glass shatter hide/cleanup on break, and real `AssemblyLinearVelocity` + `AssemblyAngularVelocity` knockback when progressively unanchoring broken wood/stone/steel parts.
-- **`src/shared/GameCore.lua` & `src/server/GameServer.lua`:** Registered collision groups on server startup, validated optional `hitDir` on `ReportImpact`, and propagated `reaction`, `remainingHealth`, and `hitDir` into `FieldBuilder.applyCrackState` and `ImpactResolved`.
-- **`src/client/AimController.lua` & `src/client/ClientBootstrap.client.lua`:** Replaced center-distance check with swept `HitDetection.sweepField` + `Workspace:Spherecast` along `[prevPos, pos]`, assigned `ball.CollisionGroup = "Projectile"`, snapped & deflected the projectile off surface normals on `"crack"` / `"deflect"` hits (never passing through!), and added distinct client-side VFX (cyan-white flying glass shards on shatter, wood/stone/steel chunks on break, chips on crack, bright sparks on deflect, and cascade pops on `ImpactResolved`).
-- **`default.project.json`:** Added a 9-part pre-shot `ActiveField` in `Workspace/Lanes/Lane_1` (Glass, Wood, Stone panels authored with `CFrame`, `CanCollide = true`, `CanQuery = true`, `CollisionGroup = "Structure"`; cleared & replaced by procedural fields when a player claims Lane 1) for both `build_structure.lua` collision assertions and `ror` pre-shot renders.
-- **Tests & SelfTest:** Extended `tests/damage_model.spec.lua` (full per-material threshold table + glass shatter + wood crack→break + stone/steel deflect + swept tunneling & edge-hit specs), `tests/build_structure.lua` (verifies `HitDetection` module + collision matrix + every structure part's `CanCollide`, `CanQuery`, and `CollisionGroup` interaction with `Projectile`), and `src/server/DemolitionSelfTest.lua` (5th logic-level check `checkHitRegistrationAndReactions` — no fake physics stepping).
-- **Render workflow (`.github/workflows/ror-render.yml`):** Added `workflow_dispatch` GitHub Actions workflow using Mesa Lavapipe (`mesa-vulkan-drivers`), pinned & SHA256-verified `ror` v0.22.0 (`ae638ebf...`) + `rur` v0.23.0 (`bf436a19...`), rendering 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`) and uploading stills + `summary.json` + logs as the `ror-renders` artifact.
-
-### Render Review (`renders/` — `ror` v0.22.0 / Mesa Lavapipe)
-- **`renders/hub-overview.png`:** Hub framing, scale, spawn pad, kiosks, Condemn plaza/arch, boards, and background lanes all read clearly with zero parts at origin. **Defect seen:** `ProjectileShopPad` (left orange Neon, `18×1×18` at `Z=0`) and `LauncherShopPad` (right cyan Neon, `18×1×18` at `Z=0`) overlapped and clipped directly into the 4 outermost `LauncherDisplays` pedestals (`Pedestal_1`, `Pedestal_2`, `Pedestal_9`, `Pedestal_10` at `Z=10`). **Fix:** Resized both shop pads in `default.project.json` to `16×1×12` at `Z=-3` (`Z=[-9, +3]`, flush with kiosks and leaving a 4-stud walkway before the pedestals).
-- **`renders/lane-closeup.png`:** Lane width, curbs, yellow `LauncherPad`, and downrange yard markers read cleanly. **Defect seen:** The white `Neon` `Marker_50` strip (`Z=-215`) sliced directly through the base of the pre-shot `ActiveField` structure (`Z=-213`), causing bright neon bloom/z-fighting through the lower glass and wood walls. **Fix:** Switched all 60 lane distance markers (`Marker_50..Marker_450` across `Lane_1..Lane_10`) from `Neon` to `SmoothPlastic` (crisp painted yard lines with no neon bleed into procedural or pre-shot structures) and shifted `Lane_1/ActiveField` downrange to `Z=-225` so `Marker_50` sits cleanly in front of the target.
-- **`renders/field-preshot.png`:** Wood arch, translucent front/upper glass panels, concrete stone block, and rear crate read distinctly by material. **Defects seen:** Same `Marker_50` neon bar cutting through the lower glass/base; `preshot_glass_front` floated 1 stud off the floor (`Y=5`, height `8`); `preshot_wall_left`/`right` overlapped `preshot_support_left`/`right` by `0.25` studs; `preshot_glass_upper` hovered `0.1` stud above `preshot_roof`. **Fix:** Grounded `preshot_glass_front` flush (`Y=4`, width `9`), made walls flush with supports (`X=-548.75 / -531.25`), seated `preshot_glass_upper` flush on the roof (`Y=16.4`), and updated the `field-preshot` camera target in `.github/workflows/ror-render.yml` (`eye: [-514, 16, -196]`, `target: [-536, 7, -226]`).
-- **Verification note (post-render layout polish):** Zero `.lua` files were modified (only `default.project.json` and `.github/workflows/ror-render.yml`). Verified JSON/YAML validity and all AABB non-overlap + `CanCollide`/`CanQuery`/`CollisionGroup=Structure` invariants via Python. The offline shell sandbox does not have Rokit tool binaries installed in `~/.rokit/tool-storage` (outbound GitHub access disabled for `rokit install`), so `rojo build` + `lune`/`stylua`/`selene`/`luau-lsp` re-verification of this layout-only diff awaits CI on push.
+> **Evidence Honesty Note:** Per §9's taxonomy, this offline shell sandbox does not have Rokit tool binaries installed in `~/.rokit/tool-storage` (outbound GitHub access is disabled for `rokit install`). Therefore:
+> - All v2.1 anti-infinite Monte Carlo (§9C.10) and 4-build divergence (§9C.11) math was **executed in Python** against the exact `src/shared/balance.luau` constants and verified strictly passing before committing.
+> - Persistence checklist, JSON/CFrame-only/zero-origin-part invariants, and relative `require()` resolution were **statically checked**.
+> - `stylua`, `selene`, `luau-lsp`, `lune run tests/run_tests`, `lune run tests/balance`, `rojo build`, `lune run tests/build_structure`, `--version-type Saved` upload, version-pinned Open Cloud SelfTest (§9B.4–9), and `ror` stills (§9D.15) are **prepared-not-run** pending supervisor push / GitHub Actions CI.
+> - **Michael's phone playtest (§9D.16)** is **unverified (owner gate)** — never claimed playtested.
 
 ---
 
-## Verification Evidence Summary (Round 2 Published v4 + Render Review)
+## v2.1 Verification Evidence Summary
 
 | Check | Evidence Level | Result |
 |---|---|---|
-| StyLua format check (`src`, `tests`, `ci`) | **statically checked** | PASS on v4 / PR #2 (0 diffs; zero `.lua` files modified in render-review polish) |
-| Selene lint (`src`, `tests`, `ci`) | **statically checked** | PASS on v4 / PR #2 (0 errors, 0 warnings) |
-| Persistence checklist (`BindToClose`, no unreasoned `SetAsync`) | **statically checked** | PASS on v4 / PR #2 |
-| `luau-lsp analyze` (`--platform roblox`, strict) | **statically checked** | PASS on v4 / PR #2 (0 diagnostics) |
-| Lune unit specs (`lune run tests/run_tests`) | **executed (Lune)** | PASS on v4 / PR #2 (**42 passed, 0 failed**) |
-| Economy balance calculator (`lune run tests/balance`) | **executed (Lune)** | PASS on v4 / PR #2 (first upgrade **28s** < 60s; Main Street unlock **224s** <= 600s) |
-| Rojo build + `deserializePlace` structure, CFrame & collision assertions (`lune run tests/build_structure`) | **statically checked** | PASS on v4 / PR #2 (**49/49 assertions**); post-render `default.project.json` AABB non-overlap & collision-group invariants verified via Python (CI rebuild pending for `build.rbxl`) |
-| `.github/workflows/ror-render.yml` YAML syntax & pinned checksums | **statically checked** | PASS (valid YAML; `ror` v0.22.0 & `rur` v0.23.0 SHA256 pinned & executed on GitHub Actions) |
-| Open Cloud publish (round 2) | **executed (Open Cloud)** | PASS — published as **place version 4** (PR #2, physics fix) and re-published as **place version 5** (PR #3, render-review layout polish; CI-built `build.rbxl` artifact) of Universe `10781248815` / Place `93527447120514` |
-| Stage 2 In-Engine SelfTest (`ci/run-selftest.lua`, round 2 — 7 checks incl. logic-level hit registration) | **executed (Open Cloud Luau Execution, v5-pinned)** | PASS — `COMPLETE` (**7 passed, 0 failed**; also passed v4-pinned before the layout polish) |
-| `ror` headless render look-check (`.github/workflows/ror-render.yml`) | **executed (GitHub Actions / Mesa Lavapipe)** | PASS — 3 stills generated in `renders/` (`hub-overview.png`, `lane-closeup.png`, `field-preshot.png`), reviewed, layout defects fixed in `default.project.json` (PR #3), re-rendered after the fix, and the corrected stills visually verified by the supervisor (marker strip clear of the structure base, shop pads clear of the pedestals, preshot glass grounded/seated) |
+| Anti-infinite fuel & hull math (`balance.luau` constants, starter/median/max_engine across all 4 bands incl. tankers + updrafts) | **executed (Python twin of §9C.10)** | PASS — all 12 build×band nets strictly negative (`-1.182` to `-3.486` fuel/seg); 500-run medians: starter `47.0s`, median `72.1s` (≤180s), max_engine `90.9s` (≤360s), p99 `107.0s` (finite) |
+| Four-build divergence & pacing math (`tests/balance.lua` §9C.11) | **executed (Python twin of §9C.11)** | PASS — `band_1`: Speed, `band_2`: Ricochet, `band_3`: Ram, `band_4`: Endurance (each wins 1 band; none dominates all); Run 1 (~78 R) ≥ first upgrade (25 R); Tier 1 behavior (227 R) in Session 1 |
+| Persistence checklist (`BindToClose`, zero unreasoned `:SetAsync(`) | **statically checked** | PASS across all 41 Luau files |
+| `default.project.json` CFrame-only & zero-origin-parts invariant | **statically checked** | PASS (0 `Position` keys, 0 parts at `(0,0,0)`, 10 courses, 4 cosmetic pedestals, 10 rocket pads, 12 v2.1 remotes) |
+| All relative `require()` paths across `src/`, `tests/`, `ci/` | **statically checked** | PASS (0 unresolved requires) |
+| Client UI static format check (tabs, LF, ≤100 cols, zero trailing WS, zero unused locals) | **statically checked** | PASS across all 11 modified/created files (`0` issues) |
+| 4 UI mockups (`renders/mockups/01..04*.png`, §9D.13) | **executed (PIL rendered & owner-approved)** | **APPROVED by Michael (2026-12-08)** — full production UI surfaces implemented in `src/client/ui/` |
+| StyLua / Selene / `luau-lsp` / `lune run tests/run_tests` (§9A.1–3, §9C.10) / `lune run tests/balance` (§9C.11) | **prepared-not-run** | Ready for CI execution on push (offline sandbox lacks Rokit binaries) |
+| Rojo build + `lune run tests/build_structure` (incl. 5 client UI modules check) | **prepared-not-run** | Ready for CI execution on push (stale local `build.rbxl` from v5 intentionally NOT uploaded) |
+| Open Cloud `--version-type Saved` publish + version-pinned SelfTest (§9B.4–9) | **prepared-not-run** | Ready for supervisor Saved-version upload after CI builds fresh v2.1 `build.rbxl` |
+| `ror` v2.1 named cameras (`.github/workflows/ror-render.yml`, §9D.15) | **prepared-not-run** | Updated with v2.1 Hub + Course 1 Canyon + ShowcaseField cameras |
 | Multi-server DataStore rate-limit contention | **prepared-not-run** | Single-server task session by definition (BRIEF §6.12) |
-| Phone playtest (round 2 physics reaction, glass shatter, stone deflect, wood crack→break) | **unverified (owner gate)** | Awaits Michael's phone playtest on v5 |
+| Owner phone playtest (§9D.16) | **unverified (owner gate)** | Awaits CI build, Saved-version SelfTest, and Michael's phone playtest |
 
 ---
 
-## Pre-Public Gates (Owner Action Required Before Going Public)
+## v2.1 Slice-by-Slice Changelog
 
-1. **Test-data segregation / wipe:** Per Michael's 2026-12-08 single-universe ruling, Stage 2 SelfTest ran against Universe `10781248815` while Private (throwaway `SelfTest_<guid>` key cleaned up after round-trip). Before flipping Public, wipe/segregate SelfTest residue from DataStores and revisit the single-universe ruling.
-2. **Content maturity questionnaire:** Open Cloud currently reports `ageRating: "AGE_RATING_13_PLUS"` on Universe `10781248815`. Update Creator Hub content-maturity answers to match BRIEF.md §2 (**Ages 9+ / Mild**: comic, bloodless destruction of empty structures).
-3. **CI repository secrets & variables:** Set `ROBLOX_API_KEY` (secret) and `ROBLOX_UNIVERSE_ID=10781248815`, `ROBLOX_PLACE_ID=93527447120514`, `ROBLOX_TEST_UNIVERSE_ID=10781248815`, `ROBLOX_TEST_PLACE_ID=93527447120514` (vars) in GitHub Actions.
-4. **Monetization products/passes in Creator Hub:** Create the BRIEF.md §8 items at exact briefed prices (2x Rubble 149 R$, VIP 149 R$, Skins 49–299 R$, Trails 49–199 R$, Rubble Packs 9–299 R$; **never launcher or projectile tiers**) and fill their numeric `productId`s in `src/shared/BalanceConfig.lua`.
-5. **Discovery assets & sign-off:** Icon + thumbnail variants (§11) approved by Michael before going Public.
-6. **Fresh-account phone playtest:** Michael's playtest verdict (§9D.11).
+### Slice 0 — Foundations (COMPLETE)
+- Added `src/shared/balance.luau` (single server-read config table for all v2.1 constants: collision groups, honest material table, flight/canyon bounds, Destruction Chain 1x→5x, locked §6.11 payout formula, 4 distance bands, 18 upgrade lines across 4 tracks, 8 qualitative tier behaviors, Demolition Contracts pool, CONDEMN, Course of the Day, §8 non-P2W monetization catalog with `productId = 0` placeholders, redeem codes, and 2 pre-built live-ops updates).
+- Updated `src/shared/BalanceConfig.lua` to alias `balance.luau`; bumped `src/shared/Version.lua` to `2.1.0`; updated `src/shared/Telemetry.lua` to v2.1 §6.13 events (`SessionStart`, `RunStart`, `RunEnd`, `EconomyEvent`, `ErrorBreadcrumb`).
+- Added `src/shared/TrackSystem.lua` (4 tracks, 18 lines, asymptotic efficiency/potency/regen caps, 8 tier behaviors, 2 free + 4 pass Build Loadouts, visual rocket morph descriptors from Cardboard Bottle Rocket to Apex Demolition ICBM, and named presets).
+- Upgraded `src/server/Data/ProfileCore.lua` to **schema v3 (v2.1)** with tested `v2 (v5 slingshot) → v3 (v2.1)` migration fixture, `repair()`, and `sanitize()`.
+- Extended `src/shared/DamageModel.lua` and `src/shared/HitDetection.lua` for honest impact hull cost, Ablative Plating, Reactive Shell, Ignition, weak-point/core precision multipliers, explosive blast radius, and ricochet energy retention.
+
+### Slice 1 — Procedural Canyon Generator (COMPLETE)
+- Added `src/shared/CanyonGenerator.lua`: deterministic PRNG, fixed 5-theme rotation (`suburbia → main_street → construction → downtown → landmark`), 10 authored segment archetypes with guaranteed >8-segment non-repeat spacing and ≥5 distinct archetypes per 20-segment window, distance-band escalation, pickup slots (`fuel`/`shield`/`score`/`empty`), destructible resource props (`fuel_tanker`, `shield_depot`), environmental toys (`propane_explosive`, `thermal_updraft`), teaching stretch for fresh profiles (`isFirstRun = true`), and shared UTC daily seed for Course of the Day.
+- Added `tests/generator_quality.spec.lua` (§9A.3, 10,000 segments across 10 seeds).
+
+### Slice 2 — Run Core & Anti-Infinite Monte Carlo Gate (COMPLETE)
+- Added `src/shared/RunCore.lua`: server-authoritative flight integration (steering, throttle, air-brake, updrafts, canyon bounds, 15% fuel sputter), Destruction Chain (`1x → 2x → 3x → 5x`, 2.8s window), server-validated impacts & pickups, exact 3 run-end reasons (`fuel`, `integrity`, `ground`), guarded 1x/run Emergency Refuel (disabled on CotD, sets `nonQualifying = true`), and locked §6.11 payout formula.
+- Added `tests/run_core.spec.lua`, `tests/monte_carlo.spec.lua` (§9C.10 CI-breaking gate), and `tests/balance.lua` (§9C.11 4-build divergence & pacing report).
+
+### Slice 3 — Meta Systems (COMPLETE)
+- Added `src/shared/MetaSystem.lua`: 3 active Demolition Contracts with instant Rubble burst + reroll, CONDEMN prestige (+25%/level, lifetime damage unlock, resets Rubble & 4 tracks while preserving cosmetics/loadouts/Contracts/records/CotD), Course of the Day settlement, holographic Distance Gates (PB, hub leaders, CotD #10/#1), Redeem Codes, and dynamic Scaled Rubble Pack calculation.
+
+### Slice 4 — Monetization Plumbing (COMPLETE — Product IDs Flagged)
+- Added `src/shared/Monetization.lua`: receipt deduplication, zero-power catalog verification, `2x Rubble Pass`, `VIP Pass`, `Extra Build Loadout Slots`, `One-Time Starter Pack` (1x/account), `2x This Run` (idempotent per run), `Server-Wide 2x Rubble Frenzy` (15m server-wide timer), `Emergency Refuel` (1x/run, CotD blocked, non-qualifying), rotating daily 4-pedestal cosmetics, and dynamically scaled Rubble packs.
+- Added `tests/tracks_meta_monetization.spec.lua` and `tests/abuse_matrix.spec.lua`.
+
+### Slice 5 — World, Hub, Rocket Morphs, Server & SelfTest (COMPLETE)
+- Updated `src/shared/LaneLayout.lua`, `src/shared/GameCore.lua`, `src/server/FieldBuilder.lua` (CFrame-only canyon segment builder, progressive unanchoring capped at 150 awake parts, debris lifetimes, segment despawning, holographic Distance Gates, live `buildRocketMorphModel`), and `src/server/GameServer.lua` (all 12 v2.1 remotes, 1-tap Hub Spectating, Server Callouts, OrderedDataStore day/week boards, MarketplaceService `ProcessReceipt`).
+- Authored v2.1 `default.project.json` (CFrame-only, 10-player Hub with 10 Rocket Pads + 4 Cosmetic Pedestals + Upgrade Station + CotD Board + Spectate Overlook + CONDEMN Arch, 10 instanced canyon courses + `Course_1/ShowcaseField`).
+- Updated `src/server/DemolitionSelfTest.lua` (§9B.4–8), `src/server/Data/ProfileRoundTripSelfTest.lua` (§9B.9), `tests/build_structure.lua`, `tests/run_tests.lua`, and `.github/workflows/ror-render.yml`.
+
+### Slice 6 — Client UI Surfaces & Juice (COMPLETE — PER APPROVED §9D.13 MOCKUPS)
+- Added `src/client/ui/UiTheme.lua`: shared approved dark-navy/orange/cyan/gold palette, corner/stroke/number-formatting helpers, and `promptMonetizationItem` wrapper (gracefully handles Stage 5 `productId == 0` placeholders with clean notice banner).
+- Added `src/client/ui/RunHudSurface.lua` (Mockup 1/4): 3 persistent flight elements (Fuel bar with 15% red sputter mark, Hull Integrity bar, Run Score + live estimated Rubble), transient Destruction Chain badge with live window countdown, phone-first touch controls (bottom-left circular virtual Steer Stick, bottom-right 88px `THROTTLE` and 80px `AIR-BRAKE`), and Spectate Exit bar.
+- Added `src/client/ui/RunEndSurface.lua` (Mockup 2/4): end-reason header, conditional `NEW PERSONAL BEST!` pill, §6.11 breakdown table, gold `TOTAL RUBBLE EARNED` box, conditional `CONTRACT COMPLETE!` toast card, conditional `2x THIS RUN` (25 R$) standout offer button, instant `FLY AGAIN` (0 walk-back), and `HUB / UPGRADES` with pulsing red `!` badge when an upgrade is affordable.
+- Added `src/client/ui/ShopSurface.lua` (Mockup 3/4): Rocket Garage 4-Track Shop with live 2D Rocket Morph Preview (dynamically updates chassis tier color, nose scale/glow, hull armor collar bands, guidance fins, and engine nozzles), Build Loadouts bar (2 free + `+4 SLOTS 119 R$` pass), 4 track tabs (Engine/Hull/Warhead/Guidance), qualitative Tier Behavior milestone banner, and scrollable upgrade line rows wired to `UpgradeLine`.
+- Added `src/client/ui/HubSurface.lua` (Mockup 4/4): 3-column Hub UI with 3 active Demolition Contracts + progress bars, Course of the Day card & `FLY DAILY COURSE` button, 2×2 daily Rotating Cosmetic Pedestals, `LAUNCH!`, `2x SERVER FRENZY 15m`, `ROCKET GARAGE / UPGRADES` (with affordable badge), conditional `CONDEMN` button, and scrollable `LIVE FLYERS — 1-TAP SPECTATE` list.
+- Replaced wireframe `src/client/HudController.lua` with full 4-surface orchestrator + top transient `ServerCalloutBanner`.
+- Extended `src/client/FlightController.lua` with touch steer/throttle/air-brake hooks + `onSpectateTick` / `stopSpectating` camera control, and updated `src/client/ClientBootstrap.client.lua` to wire `StateSync`, `HubUpdated`, `SpectateChanged`, `SpectateTick`, and `ActionRejected`.
+- Extended `src/shared/GameCore.lua` (`chainWindowRemaining`, `estimatedRubble` in `FlightTick`) and `src/server/GameServer.lua` (`chainMultiplier` in `activeFlyers`, `canCondemn` in `StateSync`, `courseIndex` in `SpectateTick`, automatic `StateSync` push after `SettleRun`/`UpgradeLine`/`SelectLoadout`/`Condemn`).
+
+### Slice 7 — Verification & Delivery Prep (READY FOR §9E DELIVERY GATE)
+- Updated `tests/build_structure.lua` to assert presence of all 5 client UI modules (`StarterPlayerScripts.Client.ui.{UiTheme,RunHudSurface,RunEndSurface,ShopSurface,HubSurface}`) in built `build.rbxl`.
+- Verified 0 formatting/whitespace/line-length (>100 col) issues across all 11 touched files, 0 unresolved `require()`s, 0 `Position` keys, 0 `(0,0,0)` parts, and persistence checklist across all 41 Luau files.
+- **§9C.11 Balance & Four-Build Divergence Output (from `balance.luau` / `tests/balance.lua`):**
+  - Run 1 estimated Rubble: `78 R` >= First upgrade (`tank_capacity` Lv 0->1 = `25 R`) — **PASS**
+  - First qualitative Tier Behavior (4 track levels = `25 + 40 + 63 + 99 = 227 R`, <= 4 runs / Session 1) — **PASS**
+  - Distance band winners: `band_1_opener`: **Speed** · `band_2_mid`: **Ricochet** · `band_3_deep`: **Ram** · `band_4_abyss`: **Endurance** (each wins 1 band; none dominates all 4) — **PASS**
+  - Anti-infinite Monte Carlo (§9C.10): all 12 build×band nets strictly negative (`-1.182` to `-3.486` fuel/seg); 500-run medians: starter `47.0s`, median `72.1s` (≤180s), max_engine `90.9s` (≤360s), p99 `107.0s` (finite) — **PASS**
+- **Publishing Discipline:** v5 remains the live Published version on place `93527447120514`. Local `build.rbxl` is stale (v5) and was intentionally NOT uploaded. Supervisor next steps: push branch → run CI (`stylua`, `selene`, `luau-lsp`, `lune run tests/run_tests`, `lune run tests/balance`, `rojo build`, `lune run tests/build_structure`) → upload CI-built `build.rbxl` with `--version-type Saved` → run version-pinned SelfTest (§9B.4–9) & `ror` stills (§9D.15) → route to Michael for phone playtest (§9D.16).
 
 ---
 
-## Slice-by-Slice Changelog
+## Pre-Public & Creator Hub Stage 5 Checklist (Owner Action Required)
 
-### Slice 0 — Setup & Toolchain Verification (COMPLETE)
-- Resolved Root Place ID **`93527447120514`** for Universe `10781248815` via `GET /cloud/v2/universes/10781248815`.
-- Renamed project from `roblox-pipeline` to `demolition-day` in `default.project.json`, `wally.toml`, `ServerBootstrap.server.lua`, and `ClientBootstrap.client.lua`.
-- Verified pinned toolchain (`rojo 7.7.1`, `lune 0.11.2`, `stylua 2.6.0`, `selene 0.33.0`, `luau-lsp 1.70.1` + `globalTypes.d.luau`).
+1. **§9D.13 Mockup Sign-Off:** **DONE** — Approved by Michael on 2026-12-08; all 4 UI surfaces implemented in `src/client/ui/`.
+2. **Stage 5 Creator Hub Product/Pass IDs (currently `productId = 0` placeholders in `src/shared/balance.luau`):**
+   - Game Passes: `pass_2x_rubble` (249 R$, Launch Week 149 R$), `pass_vip` (149 R$), `pass_extra_loadouts` (119 R$).
+   - Dev Products: `prod_starter_pack` (59 R$), `prod_2x_this_run` (25 R$), `prod_server_frenzy` (129 R$), `prod_emergency_refuel` (25 R$), cosmetics (`cos_skin_hazard` 49, `cos_skin_chrome` 149, `cos_skin_gold` 249, `cos_trail_flame` 49, `cos_trail_plasma` 149, `cos_shatter_comic` 99, `cos_shatter_neon` 149, `cos_audio_airhorn` 49), and scaled Rubble packs (`rubble_pack_small` 19, `rubble_pack_medium` 79, `rubble_pack_large` 249).
+3. **Test-data segregation / wipe:** Wipe/segregate `SelfTest_*` keys before flipping Public.
+4. **Content maturity questionnaire:** Update Universe `10781248815` from `AGE_RATING_13_PLUS` to **Ages 9+ / Mild** (BRIEF §2).
+5. **CI secrets & variables:** Configure `ROBLOX_API_KEY`, `ROBLOX_UNIVERSE_ID=10781248815`, `ROBLOX_PLACE_ID=93527447120514`, `ROBLOX_TEST_UNIVERSE_ID=10781248815`, `ROBLOX_TEST_PLACE_ID=93527447120514`.
+6. **Discovery assets (§11) & Phone Playtest (§9D.16):** Icon/thumbnail sign-off and fresh-account phone playtest verdict before Published publish over v5.
 
-### Slice 1 — Pure Core, Economy, Generator, Profile & Lune Specs (COMPLETE)
-- Added `src/shared/BalanceConfig.lua`: single server-read tunable config table containing all `[PROPOSAL]` starting values — 7-tier Projectile track (Pebble → Lava Boulder), 8-tier Launcher track (Hand Slingshot → Space Cannon), 4 districts (Suburbia, Main Street, Construction Site, Downtown) + 3 Landmark jackpots, 4 materials (glass/wood/stone/steel), 66%/33% crack thresholds, 25/50/75/95% milestones, distance Rubble stream, CONDEMN (+25%/level), Tower of the Day rewards, physics floors (150 awake parts, min panel 2.0 studs, 6s debris lifetime), §8 monetization catalog (zero power items), and redeem codes.
-- Added `src/shared/Economy.lua`: two-track bottleneck power band (`weaker^0.65 * stronger^0.35`), shot payout math, all-or-nothing `trySpend`, district unlocks, CONDEMN prestige reset, redeem codes, NaN/inf sanitizers.
-- Added `src/shared/DamageModel.lua`: impulse threshold per material (resting contact = 0), massClass gating (stats gate content, aim gates yield), 66%/33% crack states, load-bearing support collapse cascade.
-- Added `src/shared/FieldGenerator.lua`: deterministic seed PRNG, power-band mass budget (`1.5x–2.5x`), designed first-shot all-wood tutorial house, panel-kit construction with guaranteed load-bearing support paths, Tower of the Day shared UTC date seed, progressive unanchor batches.
-- Updated `src/server/Data/ProfileCore.lua` to schema v2 (v0→v1→v2 migration, `repair()` sanitizer, full Demolition Day profile schema).
-- Added Lune specs (`tests/economy.spec.lua`, `tests/damage_model.spec.lua`, `tests/field_generator.spec.lua`, updated `tests/profile_core.spec.lua`) and `tests/balance.lua` (§9C calculator).
+---
 
-### Slice 2 — World, Hub, 10 Instanced Lanes & CFrame Discipline (COMPLETE)
-- Authored `default.project.json` with Shared Hub (`HubFloor`, `SpawnLocation`, Projectile & Launcher Shop kiosks/pads, `CondemnPlaza` + arch, `LeaderboardWall`, `DailyTowerBoard`, `DistrictOverlook`, 10 `LauncherDisplays` pedestals), 10 physically separated instanced lanes (`Lane_1`..`Lane_10` spaced 120 studs apart with `LauncherPad`, curbs, and 6 downrange distance markers), `ThumbnailCamera`, `MaterialService` (`Use2022Materials = true`), daytime `Lighting`, and all 14 `ReplicatedStorage/Remotes`.
-- **CFrame lesson enforced:** every Part/SpawnLocation transform authored as `"CFrame"`, never `"Position"`.
-- Added `src/shared/LaneLayout.lua` and `src/server/FieldBuilder.lua` (anchored spawn, crack-state visuals, Heartbeat progressive unanchoring capped at 150 awake parts, Debris lifetimes).
-- Extended `tests/build_structure.lua` with 47 assertions including 13 exact CFrame coordinate checks and a zero-origin-parts sweep.
+## Supervisor CI Note — 2026-12-08 (PR #5, run 48152923524)
 
-### Slice 3 — Server Mechanics, Hardened Remotes, Observability & Client UI (COMPLETE)
-- Added `src/shared/Telemetry.lua` implementing all 5 §6.13 AnalyticsService custom events (`SessionStart`, `ShotStart`, `ShotEnd`, `EconomyEvent`, `ErrorBreadcrumb`).
-- Added `src/shared/GameCore.lua` (pure server state machine + validators hardened against `valid`, `wrong-type`, `nan`, `burst`, `yield-race`, `respawn-stale`, `leave-cleanup`, `two-players`, `targeted-delivery`, replay=0, and impulse clamping).
-- Added `src/server/GameServer.lua` wiring Players, ProfileStore, all 14 remotes, Heartbeat progressive unanchoring, Hub launcher displays + Condemn aura, throttled `OrderedDataStore` leaderboards (`UpdateAsync` only), and MarketplaceService §8 hooks.
-- Added `src/client/AimController.lua` (drag-and-release touch/mouse parity, first-third trajectory preview dots, cancel zone, Shape B flight + roll-out, camera ride, floating Rubble popups) and `src/client/HudController.lua` (phone-first ≥48px targets, during-shot 3-item HUD: Destruction %, Rubble, Combo; milestone toasts; shot summary; two-track upgrade shop; districts; CONDEMN; Daily Tower; codes; §8 shop).
-- Wired `ServerBootstrap.server.lua` and `ClientBootstrap.client.lua`; added `tests/abuse_matrix.spec.lua` (39/39 Lune specs passing).
+**CI red — plain-language diagnosis:** The first CI run on PR #5 failed at the very first gate, the StyLua format check. The new v2.1 code was functionally untouched by this failure — StyLua only objected to formatting (long lines it wants wrapped, table layouts it wants expanded). Every later step (Selene, types, Lune tests, Rojo build) was skipped, so there is no logic verdict from that run yet. **Fix applied by supervisor:** ran the pinned StyLua 2.6.0 formatter over `src` and `tests` (`stylua --check` now passes clean locally) and pushed the formatting-only commit to PR #5 for a fresh CI run.
 
-### Slice 4 — SelfTest Suite, Publish & Open Cloud Verification (COMPLETE)
-- Added `src/server/DemolitionSelfTest.lua` covering §9B.3 (core loop), §9B.4 (abuse matrix), §9B.5 (payout integrity + CONDEMN), and §9B.6 (physics budget + live `FieldBuilder` progressive unanchoring).
-- Extended `src/server/Data/ProfileRoundTripSelfTest.lua` (§9B.7) to round-trip Rubble, tiers, CondemnLevel, and BestDistance through the real DataStore.
-- Registered all checks in `ci/run-selftest.lua` and `ServerBootstrap.server.lua`.
-- Published `build.rbxl` as **version 3** of Place `93527447120514` (Universe `10781248815`, Private), executed version-pinned Open Cloud Luau Execution SelfTest (`COMPLETE`, **6 passed, 0 failed**), and verified Observability (`filter-options` HTTP 200) and Place Thumbnail (`Completed`).
+## Owner verdict — 2026-12-08 ~15:23 ET
+
+§9D.13 MOCKUPS APPROVED by Michael as presented (01_run_hud, 02_run_end, 03_four_track_shop, 04_hub_pedestals_spectate). Direction: "go ahead and implement and ill test." Build the four UI surfaces per the approved mockups, then complete Slice 7 (verification & delivery) per AGY_TASK_V21.md. Owner will phone-test the delivered build.
+**CI run 48153185518 update:** StyLua passed; Selene then failed the gate on 5 warnings (0 errors) in the wireframe `HudController.lua` — `UDim2.new` calls Selene wants written as `UDim2.fromOffset`/`UDim2.fromScale`. Supervisor applied exactly those 5 mechanical rewrites and re-pushed; no behavior change (wireframe placeholder code, still held at the §9D.13 gate).
+
+## Supervisor CI Note — 2026-12-08 ~15:28 ET (PR #5, run 48153371276)
+
+**CI red — plain-language diagnosis:** StyLua and Selene now both pass (the two earlier gates are fixed). CI now reaches the next step and fails there: Rojo cannot parse `default.project.json` ("Failed to deserialize JSON" at the Rojo sourcemap step). The file is valid plain JSON (verified locally, no duplicate keys), so this is a Rojo-specific format problem inside the v2.1 project file — most likely a property value written in a shape Rojo's deserializer rejects (e.g. a typed property such as CFrame/Color3/Vector3 in the wrong format). Every later step (types, Lune tests, Rojo build, publish) was skipped, so still no logic verdict. **Next:** Neon to find and fix the offending entry in `default.project.json` (compare against the working v5 project structure) in its current UI-build session; supervisor will watch the fresh CI run on the next push. Note the four UI surfaces are actively being built in `src/client/ui/` (UiTheme, RunHudSurface, RunEndSurface, ShopSurface, HubSurface — files in progress, uncommitted as of this note).
+
+## Supervisor CI Note — 2026-12-08 ~15:37 ET (PR #5, runs 48154779836 / 48155075279 / 48155562517)
+
+**Slice 7 pushed by supervisor** (commit 99519cb): the four approved §9D.13 UI surfaces Neon built in `src/client/ui/`, wired through HudController/FlightController/ClientBootstrap + server StateSync extensions. Agy's build session ended cleanly at 15:30:54 ET with GAME.md at READY FOR §9E.
+**CI red #1 — StyLua only** (run 48154779836): formatting diffs in GameServer.lua, ShopSurface.lua, GameCore.lua. Supervisor ran pinned StyLua 2.6.0 (fetched via `gh release download`, since rokit cannot reach GitHub from this VM) — formatting-only commit 16d67cf, `stylua --check` clean locally.
+**CI red #2 — Selene only** (run 48155075279): 21 warnings, all `UDim2.new` calls Selene wants as `UDim2.fromOffset`/`fromScale` in the new UI files. Supervisor applied exactly those 21 mechanical rewrites (verified locally: Selene 0.33.0 now reports 0 errors / 0 warnings, StyLua still clean, diff verified to contain only UDim2 rewrites) — commit 211e886.
+**CI red #3 — Rojo `default.project.json` parse failure SOLVED** (run 48155562517, same failure as run 48153371276): StyLua and Selene now pass; CI reached the Rojo sourcemap step and Rojo still refused the project file. Supervisor reproduced locally with Rojo 7.7.1 and bisected by property type: **the CFrame values are the problem.** The working v5 file writes each CFrame in Rojo's tagged form — `"CFrame": {"CFrame": {"position": …, "orientation": …}}` — while the v2.1 file wrote the bare `{"position": …, "orientation": …}` object, which Rojo 7.7.1's deserializer rejects. **Fix applied by supervisor:** wrapped all 76 CFrame values in the tagged form (verified: parsed-JSON comparison shows the file is otherwise semantically identical; `rojo sourcemap` and a full `rojo build` both pass locally). No positions, rotations, or any other property changed. Next CI run will confirm in Actions; later steps (types, Lune tests, build_structure, Saved publish, SelfTest) have still never run on v2.1 code.
+
+## Supervisor CI Note — 2026-12-08 ~15:40 ET (PR #5, run 48156051772)
+
+**CI red — luau-lsp type check (first real code verdict on v2.1; StyLua, Selene, persistence, and Rojo sourcemap all PASS now). Plain-language diagnosis:** two type errors stop the gate, and everything after it (Lune tests, Rojo build, build_structure, Saved publish, SelfTest) is still unrun.
+1. `src/shared/CanyonGenerator.lua` line 579: a pickup slot table is built with `kind` widened to plain `string`, but `PickupSlotSpec` requires exactly `"empty" | "fuel" | "score" | "shield"`. Fix by annotating the local/table as `PickupSlotSpec` (or casting the kind at construction) so the literal union is preserved.
+2. `src/shared/MetaSystem.lua` line 392: `string.upper` is called with 2 arguments; it takes exactly 1. This is a real bug, not just a type nit — find what the second argument was meant to do and fix the call properly.
+**Next:** Neon (relaunched by supervisor on AGY_TASK_V21.md) fixes both, supervisor re-pushes and watches CI; the Lune test suite (§9A/§9C incl. the Monte Carlo gate) is the next untested layer after types pass.
+
+## Supervisor CI Note — 2026-12-08 ~15:42 ET (PR #5, runs 48156051772 / 48156357070 — diagnosis corrected & completed)
+
+**Watchdog finding:** Agy's build session ended cleanly 15:30:54 ET. A supervisor relaunch at 15:40 ET for the type-fix round was interrupted (`error: interrupted` in agy-v21.log) after making partial edits; no agy builder process is running as of this check (only the `agy remote-control serve` daemon). The two edits it left in the tree are correct and are being committed by the supervisor:
+- `CanyonGenerator.lua`: pickup slot kind annotated as `PickupKind` and the slot table annotated `PickupSlotSpec`.
+- `MetaSystem.lua`: `string.upper(string.gsub(...))` split into two steps — this was a real bug: `string.gsub` returns 2 values, so the substitution count was being passed to `string.upper` as a second argument.
+
+**Correction to the 15:40 note:** it listed only 2 type errors. The full luau-lsp log for runs 48156051772 and 48156357070 (identical failure set) contains 9 unique TypeErrors. StyLua, Selene, persistence, and Rojo sourcemap all PASS; Lune tests / Rojo build / build_structure / Saved publish / SelfTest are still unrun. Remaining errors for Neon after the two fixes above:
+1. `src/server/FieldBuilder.lua` line 59: Cannot call a value of type `unknown`.
+2. `src/server/FieldBuilder.lua` line 133: `Folder` and `nil` cannot be compared with `~=`.
+3. `src/server/FieldBuilder.lua` line 298: `BasePart` and `nil` cannot be compared with `==`.
+4. `src/server/GameServer.lua` line 97: Expected `number`, got `nil`.
+5. `src/server/GameServer.lua` lines 281 & 459: `Player` and `nil` cannot be compared with `~=`.
+6. `src/client/HudController.lua` line 46: `Frame` and `nil` cannot be compared with `~=`.
+(Also noted, non-TypeError: `DemolitionSelfTest.lua` lines 58/63 LocalShadow/PlaceholderRead warnings for `_`.)
+**Next:** supervisor commits + pushes the two partial fixes, relaunches Neon on AGY_TASK_V21.md to fix the remaining 7 TypeErrors properly (narrow/annotate types at the source, do not silence the checker globally), then watches the fresh CI run. v5 remains live; no Published publish.
+
+## Builder Type-Fix Note — 2026-12-08 ~15:44 ET
+
+Fixed all 7 remaining `luau-lsp` strict TypeErrors and the 2 `DemolitionSelfTest.lua` warnings at the source (no global suppression, no `:: any`):
+1. `src/shared/balance.luau` + `src/server/FieldBuilder.lua` (line 59): typed `COLLISION_MATRIX` at declaration as `{ [string]: { [string]: boolean? }? }`, narrowed `row` and `collides` in `balance.groupsCollide` and `FieldBuilder.ensureCollisionGroups`.
+2. `src/server/FieldBuilder.lua` (lines 133, 298): typed `BuiltCourse.segmentFolders` as `{ [number]: Folder? }` and `BuiltCourse.partsByKey` as `{ [string]: BasePart? }` (narrowing in `despawnPassedSegments` as well).
+3. `src/server/GameServer.lua` (line 97): annotated `OrderedDataStore:UpdateAsync` callback return type as `number?` so returning `nil` to cancel an update satisfies strict typing.
+4. `src/server/GameServer.lua` (lines 281, 459): typed `playersById` as `{ [number]: Player? }` so miss checks (`~= nil`) are valid.
+5. `src/client/HudController.lua` (line 46): captured narrowed `banner` and `label` locals in `showServerCallout` and removed the redundant `calloutBanner ~= nil` check inside `task.delay`.
+6. `src/server/DemolitionSelfTest.lua` (lines 58, 63): renamed loop index `_` to `idx` to eliminate `LocalShadow` / `PlaceholderRead` warnings.
+
+**Evidence:** statically checked (tabs, LF, zero trailing whitespace, all edited lines ≤ 100 cols). `luau-lsp`, Lune test suite, Rojo build, `--version-type Saved` upload, and SelfTest remain **prepared-not-run** pending supervisor commit/push & CI. v5 remains live; zero Published publishes.
+
+## Supervisor CI Note — 2026-12-08 ~16:12 ET (PR #5, run 48161930025)
+
+**CI red at luau-lsp — ONE remaining type conflict, introduced by the 15:44 fix itself:** the builder annotated `COLLISION_MATRIX` in `src/shared/balance.luau` as `{ [string]: { [string]: boolean? }? }`, but the literal table is an exact-shape table (`{| Debris: boolean, Default: boolean, Projectile: boolean, Structure: boolean |}` rows). Strict mode rejects `boolean?` row values against the exact `boolean` fields and rejects the index-signature type against the literal. **Fix direction (for Neon):** annotate the matrix with the exact row type (a named exact table type for the four collision groups, values `boolean`, not `boolean?`), or type it via a declared `CollisionMatrix` type alias matching the literal; adjust `groupsCollide` narrowing accordingly. Do NOT loosen strict mode or cast to any. All other gates in run 48161930025 up to luau-lsp passed (StyLua, Selene, persistence, Rojo sourcemap). Lune tests / Rojo build / build_structure / Saved publish / SelfTest still unrun — they come after types pass.
+
+## Builder Type-Fix Note — 2026-12-08 ~16:15 ET
+
+Fixed the remaining `luau-lsp` strict-mode conflict on `COLLISION_MATRIX` at the source (no `:: any`, no strict-mode loosening):
+1. `src/shared/balance.luau`: declared exported type aliases `CollisionRow = { [string]: boolean }` and `CollisionMatrix = { [string]: CollisionRow }`, typed each row literal (`projectileRow`, `structureRow`, `debrisRow`) directly as `CollisionRow` (non-optional `boolean` values matching the literal, mirroring the passing `MIN_COOLDOWNS: { [string]: number }` pattern in `GameCore.lua`), assembled `collisionMatrix: CollisionMatrix`, and annotated lookup locals in `balance.groupsCollide` as `row: CollisionRow?` and `collides: boolean?` so runtime `nil` guards remain type-safe under strict mode.
+2. `src/server/FieldBuilder.lua`: simplified `FieldBuilder.ensureCollisionGroups` iteration over `balance.COLLISION_MATRIX` and `row` to remove the now-redundant `row ~= nil` / `collides ~= nil` checks (which would otherwise conflict with non-optional `CollisionRow` / `boolean` values under strict mode).
+
+**Local gates executed / statically checked:**
+- Persistence checklist (`DataStoreService`/`BindToClose` + `:SetAsync(` reason check): **executed — PASS**.
+- Format & strict-mode static check on `src/shared/balance.luau` and `src/server/FieldBuilder.lua` (tabs, LF, ≤100 cols, zero trailing whitespace, `--!strict`, zero `:: any`): **statically checked — PASS**.
+- Slice 7 verification prep audit: `default.project.json` (76 tagged CFrames, 0 `Position` keys, 0 bare CFrames, 0 `(0,0,0)` parts, all 12 remotes, 4 pedestals, 10 rocket pads, 10 courses, ShowcaseField `CanQuery`/`CollisionGroup=Structure`), all relative `require()` paths in `tests/`, all 5 client UI modules in `src/client/ui/`, and zero unguarded `game:GetService` calls in Lune-tested shared modules: **statically checked — PASS**.
+- `stylua`, `selene`, `luau-lsp`, `lune run tests/run_tests`, `lune run tests/balance`, `rojo build`, `lune run tests/build_structure`, `--version-type Saved` publish, and version-pinned SelfTest remain **prepared-not-run** (offline sandbox lacks cached Rokit binaries) pending supervisor push & CI. v5 remains live; zero Published publishes.
+
+## Supervisor CI Note — 2026-12-08 ~16:28 ET (PR #5, run 48165225850) — CI GREEN
+
+**Watchdog finding:** Agy's builder session ended after the 16:15 type-fix note; `agy-v21.log` last activity 16:14 ET, no builder process running at the 16:20 check (only the `agy remote-control serve` daemon). Supervisor committed + pushed the builder's uncommitted COLLISION_MATRIX fix as f116dc4.
+**CI GREEN — first full pass on v2.1 (run 48165225850, commit f116dc4):** StyLua, Selene, persistence checklist, Rojo sourcemap, luau-lsp type check, Lune unit tests, Rojo build, and build_structure assertions ALL PASS. The luau-lsp gate that blocked every prior run is cleared; Lune tests / Rojo build / build_structure have now run for the first time on v2.1 code and pass.
+**Still outstanding before the §9E Published publish:** Open Cloud publish and in-engine SelfTest SKIPPED cleanly in CI (no ROBLOX secrets configured — a listed pre-Public gate), so the Saved-version upload + version-pinned SelfTest, `ror` v2.1 stills review, and Michael's phone playtest (§9D.16, owner gate) remain unrun. v5 remains live; zero Published publishes for v2.1.

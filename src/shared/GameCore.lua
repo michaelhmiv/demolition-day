@@ -1,849 +1,681 @@
 --!strict
 --[[
-	GameCore — pure, server-authoritative state machine & remote validator layer.
+	GameCore — pure server-authoritative session manager & hardened remote
+	validator for Demolition Day v2.1 (BRIEF §5 L1, §7.1, §9B.5, §9B.6).
 
-	Every client->server remote is backed by a pure validator/handler here taking
-	(userId, args, now) so BOTH live Roblox servers and headless Lune/SelfTest
-	suites can drive the exact same code and assert the full Stage 2 abuse matrix:
-	- valid
-	- wrong-type
-	- nan
-	- burst (per-remote rate limiter)
-	- yield-race (per-player in-flight mutex)
-	- respawn-stale (shotNonce / epoch mismatch)
-	- leave-cleanup
-	- two-players (shared hub/daily leaderboard isolation)
-	- targeted-delivery (shot-end facts addressed to owner userId only)
+	Zero Roblox service dependencies so the full Networking Stage 2 checklist
+	(valid, wrong-type, nan, burst, yield-race, respawn-stale, leave-cleanup,
+	two-players, targeted-delivery) runs identically in Lune specs and
+	Open Cloud Luau Execution SelfTest.
 ]]
 
-local BalanceConfig = require("./BalanceConfig")
-local DamageModel = require("./DamageModel")
-local Economy = require("./Economy")
-local FieldGenerator = require("./FieldGenerator")
+local balance = require("./balance")
+local CanyonGenerator = require("./CanyonGenerator")
+local MetaSystem = require("./MetaSystem")
+local Monetization = require("./Monetization")
+local RunCore = require("./RunCore")
+local TrackSystem = require("./TrackSystem")
 
-type PlayerEconomyState = Economy.PlayerEconomyState
-type FieldPlan = FieldGenerator.FieldPlan
-type FieldRuntimeState = DamageModel.FieldRuntimeState
+type RunState = RunCore.RunState
+type RunSummary = RunCore.RunSummary
 
 local GameCore = {}
 
-export type ActionResult = {
-	ok: boolean,
-	reason: string,
-	payload: { [string]: any }?,
-	targetUserId: number?,
-}
-
 export type PlayerSession = {
 	userId: number,
-	displayName: string,
-	laneIndex: number,
-	profile: PlayerEconomyState,
-	activePlan: FieldPlan,
-	activeRuntime: FieldRuntimeState,
-	shotNonce: number,
-	activeShotId: number,
-	shotInFlight: boolean,
-	shotResolved: boolean,
-	isDailyTower: boolean,
-	dailyTowerDate: string,
-	maxAllowedImpulse: number,
-	launchVelocity: number,
-	inFlightLock: boolean,
-	rateBucket: { [string]: { count: number, windowStart: number } },
-	nextSeedCounter: number,
+	name: string,
+	profile: { [string]: any },
+	courseIndex: number,
+	activeRun: RunState?,
+	lastRunSummary: RunSummary?,
+	lastRunId: number,
+	runNonce: number,
+	inFlightOp: boolean,
+	lastActionAt: { [string]: number },
+	spectatingUserId: number?,
+	alive: boolean,
 }
 
-export type LeaderboardEntry = {
-	userId: number,
-	displayName: string,
-	value: number,
+export type ServerCallout = {
+	kind: "core_shatter" | "server_record" | "frenzy_activated",
+	message: string,
+	actorUserId: number,
 }
 
-export type CoreWorld = {
+export type CoreState = {
 	sessions: { [number]: PlayerSession },
-	laneOwners: { [number]: number }, -- laneIndex -> userId
-	bestDistanceBoard: { [number]: LeaderboardEntry },
-	bestDestructionBoard: { [number]: LeaderboardEntry },
-	dailyTowerBoard: { [number]: LeaderboardEntry },
-	dailyTowerDate: string,
+	courseOwners: { [number]: number }, -- courseIndex -> userId
+	frenzy: Monetization.ServerFrenzyState,
+	serverBestDistance: number,
+	nextSeedCounter: number,
+	pendingCallouts: { ServerCallout },
 }
 
-local BURST_WINDOW_SECONDS = 1.0
-local BURST_MAX_CALLS = 6
-local IMPACT_BURST_MAX_CALLS = 60
+local MIN_COOLDOWNS: { [string]: number } = {
+	StartRun = 0.25,
+	FlyAgain = 0.25,
+	FlightIntent = 0.015,
+	ReportImpact = 0.015,
+	CollectPickup = 0.02,
+	UpgradeLine = 0.08,
+	SelectLoadout = 0.1,
+	SaveLoadout = 0.15,
+	Condemn = 0.5,
+	RedeemCode = 0.4,
+	EquipCosmetic = 0.1,
+	SpectateTarget = 0.2,
+	SettleRun = 0.15,
+}
 
-local function isFinite(v: any): boolean
+function GameCore.create(): CoreState
+	return {
+		sessions = {},
+		courseOwners = {},
+		frenzy = Monetization.createFrenzyState(),
+		serverBestDistance = 0,
+		nextSeedCounter = 1000,
+		pendingCallouts = {},
+	}
+end
+
+local function isFiniteNumber(v: any): boolean
 	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
-function GameCore.createWorld(): CoreWorld
-	return {
-		sessions = {},
-		laneOwners = {},
-		bestDistanceBoard = {},
-		bestDestructionBoard = {},
-		dailyTowerBoard = {},
-		dailyTowerDate = "2026-12-08",
-	}
-end
-
-local function allocateLane(world: CoreWorld, userId: number): number?
-	for lane = 1, BalanceConfig.MAX_LANES do
-		if world.laneOwners[lane] == nil then
-			world.laneOwners[lane] = userId
-			return lane
-		end
-	end
-	return nil
-end
-
-local function checkRateLimit(
-	session: PlayerSession,
-	actionKey: string,
-	now: number,
-	maxCalls: number
-): boolean
-	local bucket = session.rateBucket[actionKey]
-	if bucket == nil or (now - bucket.windowStart) >= BURST_WINDOW_SECONDS then
-		session.rateBucket[actionKey] = { count = 1, windowStart = now }
-		return true
-	end
-	if bucket.count >= maxCalls then
+local function checkBurst(session: PlayerSession, action: string, now: number): boolean
+	local cd = MIN_COOLDOWNS[action] or 0.05
+	local last = session.lastActionAt[action] or -999
+	if (now - last) < cd then
 		return false
 	end
-	bucket.count += 1
+	session.lastActionAt[action] = now
 	return true
 end
 
-local function generateNextFieldForSession(
-	session: PlayerSession,
-	isFirstShot: boolean,
-	overrideSeed: number?,
-	forceLandmark: boolean?
-): FieldPlan
-	session.nextSeedCounter += 1
-	local seed = if overrideSeed ~= nil
-		then overrideSeed
-		else (session.userId * 9973 + session.nextSeedCounter * 7919) % 2147483647
-	if seed <= 0 then
-		seed = 12345 + session.nextSeedCounter
+local function claimFreeCourse(core: CoreState, userId: number): number
+	for i = 1, balance.PHYSICS.MAX_CANYON_SLOTS do
+		if core.courseOwners[i] == nil or core.courseOwners[i] == userId then
+			core.courseOwners[i] = userId
+			return i
+		end
 	end
-
-	local plan = FieldGenerator.generate(
-		seed,
-		session.profile.SelectedDistrict,
-		session.profile.ProjectileTier,
-		session.profile.LauncherTier,
-		isFirstShot,
-		forceLandmark
-	)
-	session.activePlan = plan
-	session.activeRuntime =
-		DamageModel.createRuntimeState(plan.seed, plan.districtId, plan.isLandmark, plan.parts)
-	session.shotNonce += 1
-	session.shotInFlight = false
-	session.shotResolved = false
-	return plan
+	return 1
 end
 
 function GameCore.addPlayer(
-	world: CoreWorld,
+	core: CoreState,
 	userId: number,
-	displayName: string,
-	profile: PlayerEconomyState
-): (PlayerSession?, string)
-	if world.sessions[userId] ~= nil then
-		return world.sessions[userId], "already_present"
-	end
-	local lane = allocateLane(world, userId)
-	if lane == nil then
-		return nil, "no_lane_available"
-	end
-
-	local isFirstShot = profile.LifetimeShots == 0
-	local initialPlan = FieldGenerator.generate(
-		(userId * 9973 + 101) % 2147483647,
-		profile.SelectedDistrict,
-		profile.ProjectileTier,
-		profile.LauncherTier,
-		isFirstShot,
-		false
-	)
-	local initialRuntime = DamageModel.createRuntimeState(
-		initialPlan.seed,
-		initialPlan.districtId,
-		initialPlan.isLandmark,
-		initialPlan.parts
-	)
-
+	name: string,
+	profile: { [string]: any }
+): PlayerSession
+	MetaSystem.ensureActiveContracts(profile, userId)
+	local courseIndex = claimFreeCourse(core, userId)
 	local session: PlayerSession = {
 		userId = userId,
-		displayName = displayName,
-		laneIndex = lane,
+		name = name,
 		profile = profile,
-		activePlan = initialPlan,
-		activeRuntime = initialRuntime,
-		shotNonce = 1,
-		activeShotId = 0,
-		shotInFlight = false,
-		shotResolved = false,
-		isDailyTower = false,
-		dailyTowerDate = "",
-		maxAllowedImpulse = 0,
-		launchVelocity = 0,
-		inFlightLock = false,
-		rateBucket = {},
-		nextSeedCounter = 1,
+		courseIndex = courseIndex,
+		activeRun = nil,
+		lastRunSummary = nil,
+		lastRunId = 0,
+		runNonce = 0,
+		inFlightOp = false,
+		lastActionAt = {},
+		spectatingUserId = nil,
+		alive = true,
 	}
-	world.sessions[userId] = session
-	return session, "ok"
+	core.sessions[userId] = session
+	local pb = (profile.BestDistance :: number?) or 0
+	if pb > core.serverBestDistance then
+		core.serverBestDistance = pb
+	end
+	return session
 end
 
--- Leave-cleanup: frees lane, clears active shot, removes session cleanly.
-function GameCore.removePlayer(world: CoreWorld, userId: number): boolean
-	local session = world.sessions[userId]
+function GameCore.removePlayer(core: CoreState, userId: number)
+	local session = core.sessions[userId]
 	if session == nil then
-		return false
+		return
 	end
-	if world.laneOwners[session.laneIndex] == userId then
-		world.laneOwners[session.laneIndex] = nil
+	session.alive = false
+	session.activeRun = nil
+	if core.courseOwners[session.courseIndex] == userId then
+		core.courseOwners[session.courseIndex] = nil
 	end
-	session.inFlightLock = false
-	session.shotInFlight = false
-	world.sessions[userId] = nil
-	return true
+	-- Clear any other players who were spectating this leaving player
+	for _, other in core.sessions do
+		if other.spectatingUserId == userId then
+			other.spectatingUserId = nil
+		end
+	end
+	core.sessions[userId] = nil
 end
 
--- Simulates a character respawn / field stale bump (invalidates old shotNonce).
-function GameCore.bumpRespawnNonce(world: CoreWorld, userId: number)
-	local session = world.sessions[userId]
-	if session ~= nil then
-		session.shotNonce += 1
-		session.shotInFlight = false
+function GameCore.getHubLeaders(
+	core: CoreState,
+	excludeUserId: number
+): { { userId: number, name: string, bestDistance: number } }
+	local list: { { userId: number, name: string, bestDistance: number } } = {}
+	for uid, sess in core.sessions do
+		if uid ~= excludeUserId then
+			local pb = (sess.profile.BestDistance :: number?) or 0
+			if pb >= 100 then
+				table.insert(list, {
+					userId = uid,
+					name = sess.name,
+					bestDistance = pb,
+				})
+			end
+		end
 	end
+	table.sort(list, function(a, b)
+		return a.bestDistance > b.bestDistance
+	end)
+	return list
 end
 
--- Helper for tests/server to hold/release the yield-race mutex.
-function GameCore.setInFlightLock(world: CoreWorld, userId: number, locked: boolean)
-	local session = world.sessions[userId]
-	if session ~= nil then
-		session.inFlightLock = locked
-	end
-end
-
-function GameCore.handleLaunchShot(
-	world: CoreWorld,
+-- Starts a new normal or Course of the Day run (also backs instant Fly Again).
+function GameCore.handleStartRun(
+	core: CoreState,
 	userId: number,
-	args: any,
-	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, { [string]: any }?)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
 	end
-	if not checkRateLimit(session, "LaunchShot", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	if session.inFlightOp then
+		return false, "yield_race", nil
 	end
-	if type(args) ~= "table" then
-		return { ok = false, reason = "wrong_type" }
-	end
-
-	local yawDeg = args.yawDeg
-	local pitchDeg = args.pitchDeg
-	local drawRatio = args.drawRatio
-	local shotNonce = args.shotNonce
-
-	if
-		not isFinite(yawDeg)
-		or not isFinite(pitchDeg)
-		or not isFinite(drawRatio)
-		or not isFinite(shotNonce)
-	then
-		return { ok = false, reason = "invalid_number" }
-	end
-	if shotNonce ~= session.shotNonce then
-		return { ok = false, reason = "stale_nonce" }
-	end
-	if session.shotInFlight then
-		return { ok = false, reason = "shot_already_in_flight" }
+	if not checkBurst(session, "StartRun", now) then
+		return false, "rate_limited", nil
 	end
 
-	session.inFlightLock = true
-	local clampedYaw = math.clamp(yawDeg, -45, 45)
-	local clampedPitch = math.clamp(pitchDeg, 5, 75)
-	local clampedDraw = math.clamp(drawRatio, 0.1, 1.0)
+	local isCotD = payload.isCotD == true
+	-- Course of the Day strictly enforces maxed loaner build (BRIEF §4A.15, §9B.6)
+	if isCotD and payload.useCustomBuild == true then
+		return false, "cotd_requires_loaner_build", nil
+	end
 
-	session.activeShotId += 1
-	session.shotInFlight = true
-	session.shotResolved = false
-	session.maxAllowedImpulse = Economy.computeLaunchImpulse(
-		session.profile.ProjectileTier,
-		session.profile.LauncherTier,
-		clampedDraw
+	session.inFlightOp = true
+	session.spectatingUserId = nil
+	session.runNonce += 1
+	core.nextSeedCounter += 1
+
+	local seed = if isCotD
+		then CanyonGenerator.dailySeedForDate(utcDate)
+		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
+	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
+
+	local run =
+		RunCore.createRun(session.runNonce, seed, session.profile.TrackLevels, isFirstRun, isCotD)
+	session.activeRun = run
+	session.inFlightOp = false
+
+	local gates = MetaSystem.buildDistanceGates(
+		session.profile,
+		GameCore.getHubLeaders(core, userId),
+		isCotD,
+		if isCotD then 2200 else nil,
+		if isCotD then 4800 else nil
 	)
-	session.launchVelocity =
-		Economy.computeLaunchVelocity(session.profile.LauncherTier, clampedDraw)
-	session.inFlightLock = false
 
-	return {
-		ok = true,
-		reason = "ok",
-		targetUserId = userId,
-		payload = {
-			shotId = session.activeShotId,
-			shotNonce = session.shotNonce,
-			yawDeg = clampedYaw,
-			pitchDeg = clampedPitch,
-			drawRatio = clampedDraw,
-			launchVelocity = session.launchVelocity,
-			maxAllowedImpulse = session.maxAllowedImpulse,
-			projectileTier = session.profile.ProjectileTier,
-			launcherTier = session.profile.LauncherTier,
-			laneIndex = session.laneIndex,
-			seed = session.activePlan.seed,
-		},
-	}
+	return true,
+		"ok",
+		{
+			runId = run.runId,
+			seed = run.seed,
+			courseIndex = session.courseIndex,
+			isFirstRun = run.isFirstRun,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			maxFuel = run.maxFuel,
+			maxIntegrity = run.maxIntegrity,
+			gates = gates,
+		}
 end
 
+-- Server-authoritative flight intent step.
+function GameCore.handleFlightIntent(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	dt: number,
+	now: number
+): (boolean, string, { [string]: any }?)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not isFiniteNumber(payload.runId) or payload.runId ~= session.runNonce then
+		return false, "stale_run_nonce", nil
+	end
+	if
+		not isFiniteNumber(payload.steerX)
+		or not isFiniteNumber(payload.steerY)
+		or not isFiniteNumber(payload.throttle)
+	then
+		return false, "nan_or_invalid_intent", nil
+	end
+	if not checkBurst(session, "FlightIntent", now) then
+		return false, "rate_limited", nil
+	end
+
+	local run = session.activeRun
+	if run == nil or run.ended then
+		return false, "no_active_run", nil
+	end
+
+	RunCore.step(run, dt, {
+		steerX = payload.steerX,
+		steerY = payload.steerY,
+		throttle = payload.throttle,
+		airBrake = payload.airBrake == true,
+	})
+
+	local chainWindowRemaining = 0
+	if run.chainMultiplier > 1 then
+		chainWindowRemaining =
+			math.max(0, balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime))
+	end
+	local estimatedRubble = math.floor(
+		run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE
+			+ run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER
+			+ run.bankedScorePickups
+			+ 0.5
+	)
+
+	return true,
+		"ok",
+		{
+			pos = run.pos,
+			vel = run.vel,
+			speed = run.speed,
+			distance = run.distance,
+			fuel = run.fuel,
+			maxFuel = run.maxFuel,
+			integrity = run.integrity,
+			maxIntegrity = run.maxIntegrity,
+			sputterActive = run.sputterActive,
+			chainMultiplier = run.chainMultiplier,
+			chainHits = run.chainHits,
+			chainWindowRemaining = chainWindowRemaining,
+			damageDealt = run.damageDealt,
+			estimatedRubble = estimatedRubble,
+			ended = run.ended,
+			endReason = run.endReason,
+			awaitingContinue = run.awaitingContinue,
+		}
+end
+
+-- Server-authoritative impact validation.
 function GameCore.handleReportImpact(
-	world: CoreWorld,
+	core: CoreState,
 	userId: number,
-	args: any,
+	payload: any,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if not checkRateLimit(session, "ReportImpact", now, IMPACT_BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
 	end
-	if type(args) ~= "table" then
-		return { ok = false, reason = "wrong_type" }
+	if not isFiniteNumber(payload.runId) or payload.runId ~= session.runNonce then
+		return false, "stale_run_nonce", nil
 	end
-	if not session.shotInFlight or session.shotResolved then
-		return { ok = false, reason = "no_active_shot" }
+	if not isFiniteNumber(payload.segmentIndex) or type(payload.partId) ~= "string" then
+		return false, "wrong_type", nil
 	end
-
-	local shotId = args.shotId
-	local partId = args.partId
-	local rawImpulse = args.impulse
-	if not isFinite(shotId) or type(partId) ~= "string" or not isFinite(rawImpulse) then
-		return { ok = false, reason = "invalid_args" }
+	if payload.impulse ~= nil and not isFiniteNumber(payload.impulse) then
+		return false, "nan_impulse", nil
 	end
-	if shotId ~= session.activeShotId then
-		return { ok = false, reason = "stale_shot_id" }
-	end
-	if rawImpulse <= 0 then
-		return { ok = false, reason = "non_positive_impulse" }
+	if not checkBurst(session, "ReportImpact", now) then
+		return false, "rate_limited", nil
 	end
 
-	-- Sanitize optional impact direction for server knockback visuals
-	local safeHitDir = { 0, 0.28, -1 }
-	if
-		type(args.hitDir) == "table"
-		and isFinite(args.hitDir[1])
-		and isFinite(args.hitDir[2])
-		and isFinite(args.hitDir[3])
-	then
-		local hx, hy, hz = args.hitDir[1], args.hitDir[2], args.hitDir[3]
-		local mag = math.sqrt(hx * hx + hy * hy + hz * hz)
-		if mag > 1e-4 then
-			safeHitDir = { hx / mag, hy / mag, hz / mag }
-		end
+	local run = session.activeRun
+	if run == nil or run.ended then
+		return false, "no_active_run", nil
 	end
 
-	-- Server validates against its own field model & maxAllowedImpulse (BRIEF §7.2)
-	local outcome = DamageModel.applyImpact(
-		session.activeRuntime,
-		partId,
-		rawImpulse,
-		session.profile.ProjectileTier,
-		session.maxAllowedImpulse
+	local outcome = RunCore.reportImpact(
+		run,
+		math.floor(payload.segmentIndex),
+		payload.partId,
+		payload.impulse,
+		if type(payload.normal) == "table" then payload.normal else nil
 	)
-
-	local mult = Economy.computeEarningsMultiplier(
-		session.profile.ProjectileTier,
-		session.profile.CondemnLevel,
-		session.profile.Owns2xRubble,
-		session.activePlan.isLandmark
-	)
-	local popupRubble = math.floor(outcome.baseRubbleEarned * mult + 0.5)
-
-	return {
-		ok = true,
-		reason = "ok",
-		targetUserId = userId,
-		payload = {
-			partId = partId,
-			reaction = outcome.reaction,
-			materialId = outcome.materialId,
-			remainingHealth = outcome.remainingHealth,
-			hitDir = safeHitDir,
-			appliedDamage = outcome.appliedDamage,
-			newlyBrokenIds = outcome.newlyBrokenIds,
-			crackedChanges = outcome.crackedChanges,
-			popupRubble = popupRubble,
-			destructionPercent = outcome.destructionPercent,
-		},
-	}
-end
-
-function GameCore.handleEndShot(
-	world: CoreWorld,
-	userId: number,
-	args: any,
-	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
-	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
-	end
-	if not checkRateLimit(session, "EndShot", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
-	end
-	if type(args) ~= "table" then
-		return { ok = false, reason = "wrong_type" }
-	end
-	if not session.shotInFlight or session.shotResolved then
-		return { ok = false, reason = "shot_already_resolved" }
+	if outcome == nil then
+		return false, "invalid_target", nil
 	end
 
-	local shotId = args.shotId
-	local carryDistance = args.carryDistance
-	local reason = args.reason
-	if not isFinite(shotId) or not isFinite(carryDistance) or type(reason) ~= "string" then
-		return { ok = false, reason = "invalid_args" }
-	end
-	if shotId ~= session.activeShotId then
-		return { ok = false, reason = "stale_shot_id" }
-	end
-
-	session.inFlightLock = true
-	session.shotInFlight = false
-	session.shotResolved = true
-
-	-- Clamp carry distance to physically plausible max range for launcher velocity
-	local maxPlausibleDist = math.min(BalanceConfig.DISTANCE_MAX_CAP, session.launchVelocity * 3.5)
-	local clampedDist = math.clamp(carryDistance, 0, maxPlausibleDist)
-
-	local runtime = session.activeRuntime
-	local destructionPercent = DamageModel.getDestructionPercent(runtime)
-	local payout = Economy.computeShotPayout(
-		runtime.brokenBaseRubble,
-		runtime.totalBaseRubble,
-		destructionPercent,
-		clampedDist,
-		session.profile.ProjectileTier,
-		session.profile.CondemnLevel,
-		session.profile.Owns2xRubble,
-		session.activePlan.isLandmark
-	)
-
-	Economy.creditRubble(session.profile, payout.totalRubble)
-	session.profile.LifetimeShots += 1
-	session.profile.LifetimePartsBroken += runtime.brokenCount
-
-	if clampedDist > session.profile.BestDistance then
-		session.profile.BestDistance = math.floor(clampedDist * 10 + 0.5) / 10
-	end
-	if payout.totalRubble > session.profile.BestShotDestruction then
-		session.profile.BestShotDestruction = payout.totalRubble
-	end
-	if destructionPercent > session.profile.BestFieldPercent then
-		session.profile.BestFieldPercent = destructionPercent
+	-- Server Callout for major Downtown/Landmark Core breaks (BRIEF §6.9)
+	if outcome.destroyedCore and outcome.effectiveScoreDamage >= 500 then
+		table.insert(core.pendingCallouts, {
+			kind = "core_shatter",
+			message = string.format(
+				"%s shattered a Core for %d damage!",
+				session.name,
+				math.floor(outcome.effectiveScoreDamage)
+			),
+			actorUserId = userId,
+		})
 	end
 
-	-- Update shared leaderboards
-	local prevDist = world.bestDistanceBoard[userId]
-	if prevDist == nil or session.profile.BestDistance > prevDist.value then
-		world.bestDistanceBoard[userId] = {
-			userId = userId,
-			displayName = session.displayName,
-			value = session.profile.BestDistance,
+	return true,
+		"ok",
+		{
+			outcome = outcome,
+			chainMultiplier = run.chainMultiplier,
+			fuel = run.fuel,
+			integrity = run.integrity,
+			damageDealt = run.damageDealt,
+			ended = run.ended,
+			endReason = run.endReason,
 		}
+end
+
+function GameCore.handleCollectPickup(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	local prevDest = world.bestDestructionBoard[userId]
-	if prevDest == nil or session.profile.BestShotDestruction > prevDest.value then
-		world.bestDestructionBoard[userId] = {
-			userId = userId,
-			displayName = session.displayName,
-			value = session.profile.BestShotDestruction,
+	if type(payload) ~= "table" or type(payload.pickupId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not isFiniteNumber(payload.runId) or payload.runId ~= session.runNonce then
+		return false, "stale_run_nonce", nil
+	end
+	if not checkBurst(session, "CollectPickup", now) then
+		return false, "rate_limited", nil
+	end
+	local run = session.activeRun
+	if run == nil or run.ended then
+		return false, "no_active_run", nil
+	end
+	local segHint = if isFiniteNumber(payload.segmentIndex)
+		then math.floor(payload.segmentIndex)
+		else nil
+	local ok, kind, applied = RunCore.collectPickup(run, payload.pickupId, segHint)
+	return ok, kind, { kind = kind, applied = applied, fuel = run.fuel, integrity = run.integrity }
+end
+
+-- Settles an ended run, updates profile/Contracts/PBs, and returns run-end summary.
+function GameCore.handleSettleRun(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or not isFiniteNumber(payload.runId) then
+		return false, "wrong_type", nil
+	end
+	if payload.runId ~= session.runNonce then
+		return false, "stale_run_nonce", nil
+	end
+	if not checkBurst(session, "SettleRun", now) then
+		return false, "rate_limited", nil
+	end
+	local run = session.activeRun
+	if run == nil or not run.ended or run.settled then
+		return false, "not_settleable", nil
+	end
+
+	local condemnMult = (session.profile.CondemnMultiplier :: number?) or 1.0
+	local has2x = Monetization.hasActive2xRubble(session.profile, now)
+	local hasFrenzy = Monetization.isFrenzyActive(core.frenzy, now)
+	local summary = RunCore.settleRun(run, condemnMult, has2x, hasFrenzy)
+	if summary == nil then
+		return false, "already_settled", nil
+	end
+
+	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	session.lastRunSummary = summary
+	session.lastRunId = summary.runId
+
+	if not summary.nonQualifying and summary.distance > core.serverBestDistance then
+		core.serverBestDistance = summary.distance
+		table.insert(core.pendingCallouts, {
+			kind = "server_record",
+			message = string.format(
+				"NEW SERVER RECORD! %s flew %dm!",
+				session.name,
+				math.floor(summary.distance)
+			),
+			actorUserId = userId,
+		})
+	end
+
+	return true,
+		"ok",
+		{
+			summary = summary,
+			isNewPB = metaResult.isNewPB,
+			offer2xThisRun = metaResult.offer2xThisRun,
+			contractCompletions = metaResult.contractCompletions,
+			cotdThresholdReward = metaResult.cotdThresholdReward,
+			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
+			rubbleBalance = session.profile.Rubble,
 		}
+end
+
+function GameCore.handleUpgradeLine(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.lineId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if session.inFlightOp then
+		return false, "yield_race", nil
+	end
+	if not checkBurst(session, "UpgradeLine", now) then
+		return false, "rate_limited", nil
 	end
 
-	-- Daily Tower reward check (BRIEF §12.3)
-	local dailyBonusRubble = 0
-	if session.isDailyTower then
-		local dDate = session.dailyTowerDate
-		if dDate ~= world.dailyTowerDate then
-			world.dailyTowerDate = dDate
-			world.dailyTowerBoard = {}
-		end
-		if session.profile.DailyTowerDate ~= dDate then
-			session.profile.DailyTowerDate = dDate
-			session.profile.DailyTowerBest = 0
-		end
-		if destructionPercent > session.profile.DailyTowerBest then
-			session.profile.DailyTowerBest = destructionPercent
-		end
-		world.dailyTowerBoard[userId] = {
-			userId = userId,
-			displayName = session.displayName,
-			value = session.profile.DailyTowerBest,
+	session.inFlightOp = true
+	local ok, reason, cost = TrackSystem.tryUpgradeLine(session.profile, payload.lineId)
+	session.inFlightOp = false
+	if not ok then
+		return false, reason, { cost = cost }
+	end
+	return true,
+		"ok",
+		{
+			lineId = payload.lineId,
+			newLevel = session.profile.TrackLevels[payload.lineId],
+			cost = cost,
+			rubble = session.profile.Rubble,
+			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
 		}
-		if
-			destructionPercent >= BalanceConfig.DAILY_TOWER_THRESHOLD_PERCENT
-			and session.profile.DailyTowerRewardedDate ~= dDate
-		then
-			session.profile.DailyTowerRewardedDate = dDate
-			dailyBonusRubble = math.floor(
-				BalanceConfig.DAILY_TOWER_REWARD_RUBBLE * session.profile.CondemnMultiplier + 0.5
-			)
-			Economy.creditRubble(session.profile, dailyBonusRubble)
-		end
-		session.isDailyTower = false
-	end
-
-	-- Pre-generate the next field immediately while player spends (BRIEF §6.1)
-	local nextPlan = generateNextFieldForSession(session, false, nil, nil)
-	session.inFlightLock = false
-
-	return {
-		ok = true,
-		reason = "ok",
-		targetUserId = userId,
-		payload = {
-			shotId = shotId,
-			endReason = reason,
-			destructionPercent = destructionPercent,
-			brokenCount = runtime.brokenCount,
-			carryDistance = clampedDist,
-			payout = payout,
-			dailyBonusRubble = dailyBonusRubble,
-			newRubbleBalance = session.profile.Rubble,
-			nextPlan = nextPlan,
-			nextShotNonce = session.shotNonce,
-		},
-	}
 end
 
-function GameCore.handleBuyProjectileUpgrade(
-	world: CoreWorld,
+function GameCore.handleSelectLoadout(
+	core: CoreState,
 	userId: number,
+	payload: any,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
+	if type(payload) ~= "table" or not isFiniteNumber(payload.slotIndex) then
+		return false, "wrong_type", nil
 	end
-	if not checkRateLimit(session, "BuyProjectileUpgrade", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	if not checkBurst(session, "SelectLoadout", now) then
+		return false, "rate_limited", nil
 	end
-
-	session.inFlightLock = true
-	local spend = Economy.buyProjectileUpgrade(session.profile)
-	local regeneratedPlan: FieldPlan? = nil
-	if spend.ok and not session.shotInFlight then
-		regeneratedPlan = generateNextFieldForSession(session, false, nil, nil)
+	local maxSlots = TrackSystem.getMaxLoadoutSlots(session.profile.OwnsExtraLoadouts == true)
+	local slot = math.floor(payload.slotIndex)
+	if slot < 1 or slot > maxSlots then
+		return false, "invalid_slot", nil
 	end
-	session.inFlightLock = false
-
-	return {
-		ok = spend.ok,
-		reason = spend.reason,
-		targetUserId = userId,
-		payload = {
-			cost = spend.cost,
-			projectileTier = session.profile.ProjectileTier,
-			rubble = session.profile.Rubble,
-			regeneratedPlan = regeneratedPlan,
-			shotNonce = session.shotNonce,
-		},
-	}
+	if type(session.profile.BuildLoadouts) ~= "table" then
+		session.profile.BuildLoadouts = {}
+	end
+	while #session.profile.BuildLoadouts < slot do
+		table.insert(session.profile.BuildLoadouts, {
+			name = "Loadout " .. tostring(#session.profile.BuildLoadouts + 1),
+			levels = TrackSystem.defaultLevels(),
+		})
+	end
+	session.profile.ActiveLoadoutIndex = slot
+	return true, "ok", { activeSlot = slot }
 end
 
-function GameCore.handleBuyLauncherUpgrade(
-	world: CoreWorld,
+function GameCore.handleCondemn(
+	core: CoreState,
 	userId: number,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
+	if not checkBurst(session, "Condemn", now) then
+		return false, "rate_limited", nil
 	end
-	if not checkRateLimit(session, "BuyLauncherUpgrade", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
-	end
-
-	session.inFlightLock = true
-	local spend = Economy.buyLauncherUpgrade(session.profile)
-	local regeneratedPlan: FieldPlan? = nil
-	if spend.ok and not session.shotInFlight then
-		regeneratedPlan = generateNextFieldForSession(session, false, nil, nil)
-	end
-	session.inFlightLock = false
-
-	return {
-		ok = spend.ok,
-		reason = spend.reason,
-		targetUserId = userId,
-		payload = {
-			cost = spend.cost,
-			launcherTier = session.profile.LauncherTier,
-			rubble = session.profile.Rubble,
-			regeneratedPlan = regeneratedPlan,
-			shotNonce = session.shotNonce,
-		},
-	}
-end
-
-function GameCore.handleUnlockDistrict(
-	world: CoreWorld,
-	userId: number,
-	args: any,
-	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
-	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
-	end
-	if not checkRateLimit(session, "UnlockDistrict", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
-	end
-	if type(args) ~= "table" or type(args.districtId) ~= "string" then
-		return { ok = false, reason = "wrong_type" }
-	end
-
-	session.inFlightLock = true
-	local spend = Economy.unlockDistrict(session.profile, args.districtId)
-	local regeneratedPlan: FieldPlan? = nil
-	if spend.ok and not session.shotInFlight then
-		regeneratedPlan = generateNextFieldForSession(session, false, nil, nil)
-	end
-	session.inFlightLock = false
-
-	return {
-		ok = spend.ok,
-		reason = spend.reason,
-		targetUserId = userId,
-		payload = {
-			districtId = args.districtId,
-			cost = spend.cost,
-			rubble = session.profile.Rubble,
-			regeneratedPlan = regeneratedPlan,
-			shotNonce = session.shotNonce,
-		},
-	}
-end
-
-function GameCore.handleSelectDistrict(
-	world: CoreWorld,
-	userId: number,
-	args: any,
-	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
-	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
-	end
-	if not checkRateLimit(session, "SelectDistrict", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
-	end
-	if type(args) ~= "table" or type(args.districtId) ~= "string" then
-		return { ok = false, reason = "wrong_type" }
-	end
-	if session.profile.UnlockedDistricts[args.districtId] ~= true then
-		return { ok = false, reason = "district_locked" }
-	end
-
-	session.inFlightLock = true
-	session.profile.SelectedDistrict = args.districtId
-	local regeneratedPlan: FieldPlan? = nil
-	if not session.shotInFlight then
-		regeneratedPlan = generateNextFieldForSession(session, false, nil, nil)
-	end
-	session.inFlightLock = false
-
-	return {
-		ok = true,
-		reason = "ok",
-		targetUserId = userId,
-		payload = {
-			districtId = args.districtId,
-			regeneratedPlan = regeneratedPlan,
-			shotNonce = session.shotNonce,
-		},
-	}
-end
-
-function GameCore.handleCondemnCity(
-	world: CoreWorld,
-	userId: number,
-	args: any,
-	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
-	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
-	end
-	if not checkRateLimit(session, "CondemnCity", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
-	end
-	if type(args) ~= "table" or args.confirm ~= true then
-		return { ok = false, reason = "confirmation_required" }
-	end
-
-	session.inFlightLock = true
-	local ok, reason = Economy.performCondemn(session.profile)
-	local regeneratedPlan: FieldPlan? = nil
-	if ok then
-		regeneratedPlan = generateNextFieldForSession(session, false, nil, nil)
-	end
-	session.inFlightLock = false
-
-	return {
-		ok = ok,
-		reason = reason,
-		targetUserId = userId,
-		payload = {
-			condemnLevel = session.profile.CondemnLevel,
+	local ok, reason, newLevel = MetaSystem.tryCondemn(session.profile)
+	return ok,
+		reason,
+		{
+			condemnLevel = newLevel,
 			condemnMultiplier = session.profile.CondemnMultiplier,
-			regeneratedPlan = regeneratedPlan,
-			shotNonce = session.shotNonce,
-		},
-	}
+		}
 end
 
 function GameCore.handleRedeemCode(
-	world: CoreWorld,
+	core: CoreState,
 	userId: number,
-	args: any,
+	payload: any,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
+	if type(payload) ~= "table" or type(payload.code) ~= "string" then
+		return false, "wrong_type", nil
 	end
-	if not checkRateLimit(session, "RedeemCode", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
 	end
-	if type(args) ~= "table" or type(args.code) ~= "string" then
-		return { ok = false, reason = "wrong_type" }
-	end
-
-	session.inFlightLock = true
-	local ok, reason, granted = Economy.redeemCode(session.profile, args.code)
-	session.inFlightLock = false
-
-	return {
-		ok = ok,
-		reason = reason,
-		targetUserId = userId,
-		payload = {
-			grantedRubble = granted,
-			rubble = session.profile.Rubble,
-		},
-	}
+	local ok, reason, rubble = MetaSystem.tryRedeemCode(session.profile, payload.code)
+	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
 end
 
-function GameCore.handleEquipCosmetic(
-	world: CoreWorld,
+function GameCore.handleSpectateTarget(
+	core: CoreState,
 	userId: number,
-	args: any,
+	payload: any,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	if not checkRateLimit(session, "EquipCosmetic", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
 	end
-	if type(args) ~= "table" or type(args.kind) ~= "string" or type(args.id) ~= "string" then
-		return { ok = false, reason = "wrong_type" }
+	if not checkBurst(session, "SpectateTarget", now) then
+		return false, "rate_limited", nil
 	end
-
-	if args.kind == "skin" then
-		if args.id ~= "" and session.profile.OwnedSkins[args.id] ~= true then
-			return { ok = false, reason = "not_owned" }
-		end
-		session.profile.EquippedSkin = args.id
-		return { ok = true, reason = "ok", targetUserId = userId }
-	elseif args.kind == "trail" then
-		if args.id ~= "" and session.profile.OwnedTrails[args.id] ~= true then
-			return { ok = false, reason = "not_owned" }
-		end
-		session.profile.EquippedTrail = args.id
-		return { ok = true, reason = "ok", targetUserId = userId }
+	if payload.targetUserId == nil then
+		session.spectatingUserId = nil
+		return true, "ok", { targetUserId = nil }
 	end
-
-	return { ok = false, reason = "unknown_kind" }
+	if not isFiniteNumber(payload.targetUserId) then
+		return false, "wrong_type", nil
+	end
+	local targetId = math.floor(payload.targetUserId)
+	local targetSession = core.sessions[targetId]
+	if targetSession == nil or targetSession.activeRun == nil or targetSession.activeRun.ended then
+		return false, "target_not_flying", nil
+	end
+	session.spectatingUserId = targetId
+	return true,
+		"ok",
+		{
+			targetUserId = targetId,
+			targetCourseIndex = targetSession.courseIndex,
+			targetName = targetSession.name,
+		}
 end
 
-function GameCore.handleStartDailyTower(
-	world: CoreWorld,
+function GameCore.handleProcessReceipt(
+	core: CoreState,
 	userId: number,
-	utcDate: string,
+	receiptId: string,
+	itemId: string,
 	now: number
-): ActionResult
-	local session = world.sessions[userId]
-	if session == nil then
-		return { ok = false, reason = "no_session" }
+): Monetization.ReceiptOutcome
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return {
+			granted = false,
+			reason = "no_session",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
 	end
-	if session.inFlightLock then
-		return { ok = false, reason = "in_flight_lock" }
+	local allProfiles: { { [string]: any } } = {}
+	for _, s in core.sessions do
+		table.insert(allProfiles, s.profile)
 	end
-	if not checkRateLimit(session, "StartDailyTower", now, BURST_MAX_CALLS) then
-		return { ok = false, reason = "rate_limited" }
+	local outcome = Monetization.processReceipt({
+		receiptId = receiptId,
+		itemId = itemId,
+		now = now,
+		profile = session.profile,
+		activeRun = session.activeRun,
+		lastRunPayout = if session.lastRunSummary ~= nil
+			then session.lastRunSummary.finalRubble
+			else 0,
+		lastRunId = session.lastRunId,
+		frenzyState = core.frenzy,
+		allActiveProfiles = allProfiles,
+		buyerUserId = userId,
+		buyerName = session.name,
+	})
+	if outcome.triggeredFrenzy then
+		table.insert(core.pendingCallouts, {
+			kind = "frenzy_activated",
+			message = string.format(
+				"%s activated SERVER-WIDE 2x RUBBLE FRENZY (15 min)!",
+				session.name
+			),
+			actorUserId = userId,
+		})
 	end
-	if session.shotInFlight then
-		return { ok = false, reason = "shot_in_flight" }
-	end
-
-	session.inFlightLock = true
-	local seed = FieldGenerator.computeDailyTowerSeed(utcDate)
-	local plan = generateNextFieldForSession(session, false, seed, true)
-	session.isDailyTower = true
-	session.dailyTowerDate = utcDate
-	session.inFlightLock = false
-
-	return {
-		ok = true,
-		reason = "ok",
-		targetUserId = userId,
-		payload = {
-			seed = seed,
-			utcDate = utcDate,
-			plan = plan,
-			shotNonce = session.shotNonce,
-		},
-	}
+	return outcome
 end
 
 return GameCore

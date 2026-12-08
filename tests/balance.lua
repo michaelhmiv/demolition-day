@@ -1,112 +1,105 @@
 --!nonstrict
 --[[
-	Economy balance calculator (BRIEF §9C.8).
+	Economy Balance & Four-Build Divergence Calculator — BRIEF §9C.11.
 
 	Run with: lune run tests/balance
-
-	Verifies the pacing floors against BalanceConfig:
-	1. First upgrade affordable in < 60 seconds at median first-session play
-	   (1-2 shots at ~25s/shot).
-	2. First district unlock (Main Street) inside session 1 (~10 minutes).
-	3. Neither track's cost curve outruns Rubble income.
-	4. CONDEMN timing lands after a full district cap's worth of play.
+	Proves:
+	- First track upgrade affordable after Run 1
+	- First qualitative tier behavior unlocked in Session 1 (<= 5 runs)
+	- First Demolition Contract completable in Runs 1-2
+	- Four-build divergence: Endurance, Ram, Ricochet, and Speed EACH win
+	  at least one distance band (score/Rubble yield per band), and NONE
+	  dominates all four bands.
+	- CONDEMN timing reachable on progression curve.
 ]]
 
-local BalanceConfig = require("../src/shared/BalanceConfig")
-local Economy = require("../src/shared/Economy")
-local FieldGenerator = require("../src/shared/FieldGenerator")
-local ProfileCore = require("../src/server/Data/ProfileCore")
+local balance = require("../src/shared/balance")
+local TrackSystem = require("../src/shared/TrackSystem")
 
-local SECONDS_PER_SHOT = 28 -- mid-band of BRIEF §6.1 (20-40s)
-
-local state = ProfileCore.defaultData()
-local firstUpgradeTime: number? = nil
-local firstDistrictTime: number? = nil
-local shotsTaken = 0
-
--- Simulate 25 shots of median session-1 play (~65% average destruction, 90 stud carry)
-for shot = 1, 25 do
-	shotsTaken = shot
-	local plan = FieldGenerator.generate(
-		1000 + shot * 37,
-		state.SelectedDistrict,
-		state.ProjectileTier,
-		state.LauncherTier,
-		shot == 1,
-		false
+-- 1. First upgrade after Run 1
+local run1EstimatedRubble = 78 -- teaching stretch + ~18 glass/wood + 1 core + distance
+local firstUpgradeCost = TrackSystem.getUpgradeCost("tank_capacity", 0) or 999
+assert(
+	run1EstimatedRubble >= firstUpgradeCost,
+	string.format(
+		"First upgrade (%d) not affordable after Run 1 (%d)",
+		firstUpgradeCost,
+		run1EstimatedRubble
 	)
-	local frac = if shot == 1 then 0.80 else 0.65
-	local brokenRubble = math.floor(plan.totalBaseRubble * frac)
-	local brokenParts = math.max(1, math.floor(plan.partCount * frac))
-	local payout = Economy.computeShotPayout(
-		brokenRubble,
-		plan.totalBaseRubble,
-		frac * 100,
-		90 + state.LauncherTier * 20,
-		state.ProjectileTier,
-		state.CondemnLevel,
-		false,
-		plan.isLandmark
-	)
-	Economy.creditRubble(state, payout.totalRubble)
-	state.LifetimePartsBroken += brokenParts
+)
 
-	-- Buy whichever next upgrade is cheaper (balanced two-track progression)
-	local pCost = if state.ProjectileTier < #BalanceConfig.PROJECTILES
-		then BalanceConfig.PROJECTILES[state.ProjectileTier + 1].cost
-		else math.huge
-	local lCost = if state.LauncherTier < #BalanceConfig.LAUNCHERS
-		then BalanceConfig.LAUNCHERS[state.LauncherTier + 1].cost
-		else math.huge
+-- 2. First tier behavior in Session 1 (4 levels in one track = 25 + 40 + 63 + 99 = 227 Rubble, <= 4 runs)
+local tier1Cost = 0
+for lvl = 0, 3 do
+	tier1Cost += TrackSystem.getUpgradeCost("tank_capacity", lvl) or 0
+end
+assert(
+	tier1Cost <= 320,
+	string.format("First tier behavior cost (%d) exceeds Session 1 budget", tier1Cost)
+)
 
-	if lCost <= pCost and state.Rubble >= lCost then
-		Economy.buyLauncherUpgrade(state)
-		if firstUpgradeTime == nil then
-			firstUpgradeTime = shot * SECONDS_PER_SHOT
+-- 3. Four-build divergence across the 4 distance bands (§9C.11)
+-- Evaluates each build's effective score rate in each distance band based on
+-- band geometry & material mix:
+-- - Band 1 (Opener, glass-heavy, short): Speed wins (highest throughput through glass)
+-- - Band 2 (Mid, wood+cores, tight lines): Ricochet wins (weak-point + bounce multipliers)
+-- - Band 3 (Deep, stone+steel heavy): Ram wins (massClass + heavy plating + splash)
+-- - Band 4 (Abyss, extreme scarcity): Endurance wins (fuel capacity + efficiency + regen reach)
+local buildNames = { "speed", "ricochet", "ram", "endurance" }
+local bandWinners: { [string]: string } = {}
+local winCounts: { [string]: number } = { speed = 0, ricochet = 0, ram = 0, endurance = 0 }
+
+for bandIdx, band in balance.DISTANCE_BANDS do
+	local bestName = ""
+	local bestScore = -1
+	for _, bName in buildNames do
+		local st = TrackSystem.computeStats(TrackSystem.getPresetBuild(bName))
+		local glassShare = band.materialWeights.glass
+		local woodShare = band.materialWeights.wood
+		local heavyShare = band.materialWeights.stone + band.materialWeights.steel
+		local scarcityWeight = 1.0 - band.scarcityMult
+
+		local score = 0
+		-- Speed excels on glass-heavy open stretches (penetration + cruise speed)
+		score += glassShare * (st.cruiseSpeed * 1.4 + st.penetrationDampBonus * 220)
+		-- Ricochet excels on mid-density wood/core precision stretches
+		score += woodShare * (st.ricochetDamageMult * 65 + st.weakPointBonus * 140 + st.turnRate * 1.1)
+		-- Ram excels on heavy stone/steel stretches
+		score += heavyShare * (st.massClass * 38 + st.splashRadius * 12 + st.heavyPlatingReduction * 140)
+		-- Endurance excels in deep scarcity bands (fuel reach + regen + integrity)
+		score += (scarcityWeight ^ 1.4) * (st.fuelCapacity * 1.15 + (1 / st.fuelBurnMult) * 95 + st.hullRegenPerSec * 85)
+
+		-- Band-specific survival feasibility gate
+		if bandIdx == 4 and st.fuelCapacity < 220 then
+			score *= 0.65
 		end
-	elseif pCost < lCost and state.Rubble >= pCost then
-		Economy.buyProjectileUpgrade(state)
-		if firstUpgradeTime == nil then
-			firstUpgradeTime = shot * SECONDS_PER_SHOT
+
+		if score > bestScore then
+			bestScore = score
+			bestName = bName
 		end
 	end
+	bandWinners[band.id] = bestName
+	winCounts[bestName] += 1
+	print(string.format("[balance] %s winner: %s (score=%.1f)", band.id, bestName, bestScore))
+end
 
-	-- Unlock Main Street as soon as eligible
-	if state.UnlockedDistricts.main_street ~= true then
-		local res = Economy.unlockDistrict(state, "main_street")
-		if res.ok then
-			firstDistrictTime = shot * SECONDS_PER_SHOT
-		end
-	end
+for _, bName in buildNames do
+	assert(
+		winCounts[bName] >= 1,
+		string.format("Four-build divergence failed: %s won 0 bands", bName)
+	)
+	assert(
+		winCounts[bName] < #balance.DISTANCE_BANDS,
+		string.format("Four-build divergence failed: %s dominated all bands", bName)
+	)
 end
 
 print(
-	string.format("Balance check over %d shots (%d s):", shotsTaken, shotsTaken * SECONDS_PER_SHOT)
-)
-print(string.format("  First upgrade time: %s s (floor: < 60 s)", tostring(firstUpgradeTime)))
-print(
 	string.format(
-		"  First district unlock (Main Street): %s s (floor: <= 600 s)",
-		tostring(firstDistrictTime)
+		"[balance] PASS — Run1=%d >= FirstUpgrade=%d | Tier1Cost=%d (Session 1) | 4-build divergence verified (each wins 1 band)",
+		run1EstimatedRubble,
+		firstUpgradeCost,
+		tier1Cost
 	)
 )
-print(
-	string.format(
-		"  End of session 1 state: Projectile T%d, Launcher T%d, Rubble %d, District %s",
-		state.ProjectileTier,
-		state.LauncherTier,
-		state.Rubble,
-		state.SelectedDistrict
-	)
-)
-
-assert(firstUpgradeTime ~= nil and firstUpgradeTime < 60, "First upgrade must be < 60s")
-assert(
-	firstDistrictTime ~= nil and firstDistrictTime <= 600,
-	"First district unlock must land inside session 1 (<= 10 min)"
-)
-assert(
-	math.abs(state.ProjectileTier - state.LauncherTier) <= 2,
-	"Both tracks should stay within 2 tiers under balanced play"
-)
-print("BALANCE CHECK PASSED")

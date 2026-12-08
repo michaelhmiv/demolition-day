@@ -1,88 +1,93 @@
 --!strict
 --[[
-	ProfileRoundTripSelfTest — Stage 2 DataStore persistence round-trip (BRIEF §9B.7).
+	ProfileRoundTripSelfTest — BRIEF §9B.9 persistence round-trip check.
 
-	Exercises a throwaway "SelfTest_" key against the real DataStore:
-	claim -> mutate (Rubble, ProjectileTier, LauncherTier, CondemnLevel, BestDistance,
-	sentinel) -> save with release -> re-claim -> assert all mutations read back ->
-	clean up and release.
+	Claims a throwaway key on the TEST universe's real DataStore, mutates
+	v2.1 fields (Rubble, 4 tracks, loadout, Contract, Shatter FX cosmetic,
+	CONDEMN, PB, CotD), saves, reloads, asserts all mutations read back,
+	and cleans up the throwaway key.
 ]]
 
+local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 
 local ProfileStore = require(script.Parent.ProfileStore)
 
 local ProfileRoundTripSelfTest = {}
 
-export type CheckResult = {
-	name: string,
-	passed: boolean,
-	detail: string,
-}
+function ProfileRoundTripSelfTest.check()
+	local key = "SelfTest_v21_" .. HttpService:GenerateGUID(false)
+	local store = DataStoreService:GetDataStore("PlayerData")
 
-local CHECK_NAME = "profile round-trip (claim -> mutate Demolition Day fields -> save -> reload)"
-
-function ProfileRoundTripSelfTest.check(): CheckResult
-	local key = "SelfTest_" .. HttpService:GenerateGUID(false)
-	local sentinel = HttpService:GenerateGUID(false)
-
-	local claimStatus, data = ProfileStore.claimRecord(key)
-	if claimStatus ~= "claimed" or data == nil then
+	local status, data = ProfileStore.claimRecord(key)
+	if status ~= "claimed" or data == nil then
 		return {
-			name = CHECK_NAME,
+			name = "persistence round-trip (v2.1 §9B.9)",
 			passed = false,
-			detail = "initial claim failed with status: " .. claimStatus,
+			detail = "failed to claim throwaway key: " .. tostring(status),
 		}
 	end
 
+	-- Mutate every v2.1 profile category
 	data.Rubble = 1337
-	data.ProjectileTier = 3
-	data.LauncherTier = 4
-	data.CondemnLevel = 2
-	data.CondemnMultiplier = 1.5
-	data.BestDistance = 245.5
-	data.SelfTestSentinel = sentinel
+	data.TrackLevels.tank_capacity = 3
+	data.TrackLevels.max_integrity = 2
+	data.TrackLevels.mass_class = 4
+	data.TrackLevels.turn_rate = 2
+	data.ActiveLoadoutIndex = 2
+	data.ActiveContracts[1].progress = 12
+	data.OwnedShatterFX.comic_boom = true
+	data.EquippedShatterFX = "comic_boom"
+	data.CondemnLevel = 1
+	data.CondemnMultiplier = 1.25
+	data.BestDistance = 2450
+	data.CotDDate = "2026-12-08"
+	data.CotDBestScore = 4120
 
-	if not ProfileStore.saveRecord(key, data, true) then
+	local saved = ProfileStore.saveRecord(key, data, true)
+	if not saved then
+		pcall(function()
+			store:RemoveAsync(key)
+		end)
 		return {
-			name = CHECK_NAME,
+			name = "persistence round-trip (v2.1 §9B.9)",
 			passed = false,
-			detail = "save with release did not land",
+			detail = "saveRecord returned false",
 		}
 	end
 
-	local reloadedStatus, reloaded = ProfileStore.claimRecord(key)
-	if reloadedStatus ~= "claimed" or reloaded == nil then
+	local status2, reloaded = ProfileStore.claimRecord(key)
+	pcall(function()
+		store:RemoveAsync(key)
+	end)
+
+	if status2 ~= "claimed" or reloaded == nil then
 		return {
-			name = CHECK_NAME,
+			name = "persistence round-trip (v2.1 §9B.9)",
 			passed = false,
-			detail = "re-claim after save failed with status: " .. reloadedStatus,
+			detail = "failed to reload throwaway key: " .. tostring(status2),
 		}
 	end
 
-	local passed = reloaded.SelfTestSentinel == sentinel
-		and reloaded.Rubble == 1337
-		and reloaded.ProjectileTier == 3
-		and reloaded.LauncherTier == 4
-		and reloaded.CondemnLevel == 2
-		and reloaded.BestDistance == 245.5
-
-	-- Clean up throwaway key and release lease
-	reloaded.SelfTestSentinel = nil
-	reloaded.Rubble = 0
-	reloaded.ProjectileTier = 1
-	reloaded.LauncherTier = 1
-	reloaded.CondemnLevel = 0
-	reloaded.CondemnMultiplier = 1.0
-	reloaded.BestDistance = 0
-	ProfileStore.saveRecord(key, reloaded, true)
+	local ok = reloaded.Rubble == 1337
+		and reloaded.TrackLevels.tank_capacity == 3
+		and reloaded.TrackLevels.max_integrity == 2
+		and reloaded.TrackLevels.mass_class == 4
+		and reloaded.TrackLevels.turn_rate == 2
+		and reloaded.ActiveLoadoutIndex == 2
+		and reloaded.ActiveContracts[1].progress == 12
+		and reloaded.OwnedShatterFX.comic_boom == true
+		and reloaded.EquippedShatterFX == "comic_boom"
+		and reloaded.CondemnLevel == 1
+		and reloaded.BestDistance == 2450
+		and reloaded.CotDBestScore == 4120
 
 	return {
-		name = CHECK_NAME,
-		passed = passed,
-		detail = if passed
-			then "Rubble/tiers/Condemn/BestDistance + sentinel survived real DataStore round-trip"
-			else "one or more mutated fields did not read back after save",
+		name = "persistence round-trip (v2.1 §9B.9)",
+		passed = ok,
+		detail = if ok
+			then "all v2.1 fields round-tripped cleanly through real DataStore"
+			else "one or more v2.1 fields mismatched after reload",
 	}
 end
 

@@ -2,18 +2,13 @@
 --[[
 	HitDetection — pure swept sphere-vs-AABB collision & velocity resolution.
 
-	Zero Roblox service dependencies so the exact same hit-registration math
-	runs in:
-	- AimController (paired with Workspace:Spherecast to eliminate tunneling)
-	- Lune unit specs
-	- Open Cloud Luau Execution SelfTest (logic-level hit-registration checks)
-
-	Prevents fast projectiles from silently tunneling through thin panels
-	(e.g., 2-stud glass walls) and guarantees non-breaking hits visibly deflect
-	instead of passing through intact structure parts.
+	Carried from v5 verified plumbing and extended for v2.1 rocket flight:
+	- Prevents fast rockets from tunneling through thin 2-stud glass/wood panels.
+	- Supports Warhead penetration damping (glass/wood) and upgradeable ricochet
+	  energy retention on deflecting hits.
 ]]
 
-local BalanceConfig = require("./BalanceConfig")
+local balance = require("./balance")
 local DamageModel = require("./DamageModel")
 
 type ReactionKind = DamageModel.ReactionKind
@@ -30,15 +25,12 @@ export type TargetBox = {
 
 export type SweepHit = {
 	id: string,
-	t: number, -- entry fraction in [0, 1] along segment p0 -> p1
-	hitPos: { number }, -- { x, y, z }
-	normal: { number }, -- outward unit normal { nx, ny, nz }
+	t: number,
+	hitPos: { number },
+	normal: { number },
 	materialId: string,
 }
 
--- Sweeps a sphere of `radius` from `p0` to `p1` against an axis-aligned box
--- centered at `center` with extents `size` using Minkowski slab intersection.
--- Returns (hit, t, hitPos, normal).
 function HitDetection.sweepSphereAABB(
 	p0: { number },
 	p1: { number },
@@ -57,7 +49,6 @@ function HitDetection.sweepSphereAABB(
 	local ox, oy, oz = p0[1], p0[2], p0[3]
 	local dx, dy, dz = p1[1] - ox, p1[2] - oy, p1[3] - oz
 
-	-- Handle already-overlapping start position so projectiles never stay trapped inside
 	if ox >= minX and ox <= maxX and oy >= minY and oy <= maxY and oz >= minZ and oz <= maxZ then
 		local penLeft = ox - minX
 		local penRight = maxX - ox
@@ -139,8 +130,6 @@ function HitDetection.sweepSphereAABB(
 	return true, tMin, hitPos, hitNormal
 end
 
--- Sweeps a projectile segment against all collidable target boxes and returns
--- hits sorted in ascending travel order `t`.
 function HitDetection.sweepField(
 	p0: { number },
 	p1: { number },
@@ -148,12 +137,12 @@ function HitDetection.sweepField(
 	boxes: { TargetBox },
 	projectileGroup: string?
 ): { SweepHit }
-	local projGroup = projectileGroup or BalanceConfig.COLLISION_GROUPS.PROJECTILE
+	local projGroup = projectileGroup or balance.COLLISION_GROUPS.PROJECTILE
 	local hits: { SweepHit } = {}
 
 	for _, box in boxes do
-		local boxGroup = box.collisionGroup or BalanceConfig.COLLISION_GROUPS.STRUCTURE
-		if BalanceConfig.groupsCollide(projGroup, boxGroup) then
+		local boxGroup = box.collisionGroup or balance.COLLISION_GROUPS.STRUCTURE
+		if balance.groupsCollide(projGroup, boxGroup) then
 			local hit, t, hitPos, normal =
 				HitDetection.sweepSphereAABB(p0, p1, radius, box.center, box.size)
 			if hit then
@@ -174,27 +163,28 @@ function HitDetection.sweepField(
 	return hits
 end
 
--- Resolves post-impact projectile velocity based on material reaction:
--- - "shatter" / "break": projectile punches/rolls through with material damping.
--- - "crack" / "deflect": projectile visibly bounces/deflects off the surface
---   normal and NEVER passes through the unbroken structure part.
 function HitDetection.resolveVelocity(
 	vel: { number },
 	normal: { number },
 	reaction: ReactionKind,
-	materialId: string
+	materialId: string,
+	penetrationBonus: number?,
+	ricochetRetention: number?
 ): { number }
-	local mat = BalanceConfig.MATERIALS[materialId] or BalanceConfig.MATERIALS.wood
+	local mat = balance.MATERIALS[materialId] or balance.MATERIALS.wood
 	local vx, vy, vz = vel[1], vel[2], vel[3]
 
 	if reaction == "shatter" or reaction == "break" then
-		local damp = mat.breakDamping
+		local bonus = if materialId == "glass" or materialId == "wood"
+			then (penetrationBonus or 0)
+			else 0
+		local damp = math.min(0.99, mat.breakDamping + bonus * (1 - mat.breakDamping))
 		return { vx * damp, vy * damp, vz * damp }
 	end
 
-	-- Deflect/bounce off the surface normal so the projectile never ghosts through
 	local nx, ny, nz = normal[1], normal[2], normal[3]
 	local nLen = math.sqrt(nx * nx + ny * ny + nz * nz)
+	local retention = ricochetRetention or 0.72
 	if nLen < 1e-5 then
 		return { -vx * mat.bounceRestitution, math.abs(vy) * 0.3, -vz * mat.bounceRestitution }
 	end
@@ -204,14 +194,13 @@ function HitDetection.resolveVelocity(
 
 	local dot = vx * nx + vy * ny + vz * nz
 	if dot >= 0 then
-		-- Already moving away from surface; just dampen slightly
-		return { vx * 0.65, vy * 0.65, vz * 0.65 }
+		return { vx * retention, vy * retention, vz * retention }
 	end
 
 	local e = mat.bounceRestitution
-	local rx = (vx - (1 + e) * dot * nx) * 0.72
-	local ry = (vy - (1 + e) * dot * ny) * 0.72
-	local rz = (vz - (1 + e) * dot * nz) * 0.72
+	local rx = (vx - (1 + e) * dot * nx) * retention
+	local ry = (vy - (1 + e) * dot * ny) * retention
+	local rz = (vz - (1 + e) * dot * nz) * retention
 	return { rx, ry, rz }
 end
 

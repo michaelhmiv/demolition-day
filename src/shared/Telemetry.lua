@@ -4,14 +4,14 @@
 
 	Emits the five standard AnalyticsService custom events so live sessions
 	are filterable in the Session Browser:
-	1. SessionStart
-	2. ShotStart
-	3. ShotEnd
-	4. EconomyEvent
-	5. ErrorBreadcrumb
+	1. SessionStart (CONDEMN level, four-track summary, active Contracts)
+	2. RunStart (seed, build summary, loadout index, normal vs CotD + loaner flag)
+	3. RunEnd (reason: fuel/integrity/ground, distance, max chain, damage dealt,
+	   Rubble paid, pickups & tanker drops, Emergency Refuel flag, CotD flag)
+	4. EconomyEvent (track spends, tier unlocks, Contracts, CONDEMN, Spectate, §8)
+	5. ErrorBreadcrumb (profile load/save, segment generation, receipt processing)
 
-	All calls are pcall-wrapped so headless Luau Execution tasks without a
-	live Player or AnalyticsService session never error.
+	All calls are pcall-wrapped so headless Luau Execution tasks never error.
 ]]
 
 local AnalyticsService = game:GetService("AnalyticsService")
@@ -20,8 +20,8 @@ local Telemetry = {}
 
 Telemetry.EVENTS = {
 	SESSION_START = "SessionStart",
-	SHOT_START = "ShotStart",
-	SHOT_END = "ShotEnd",
+	RUN_START = "RunStart",
+	RUN_END = "RunEnd",
 	ECONOMY_EVENT = "EconomyEvent",
 	ERROR_BREADCRUMB = "ErrorBreadcrumb",
 }
@@ -42,44 +42,55 @@ end
 
 function Telemetry.logSessionStart(
 	player: Player?,
-	districtId: string,
-	projectileTier: number,
-	launcherTier: number
+	condemnLevel: number,
+	trackSummary: string,
+	activeContractsCount: number
 )
-	safeLog(player, Telemetry.EVENTS.SESSION_START, 1, {
-		district = districtId,
-		projectileTier = tostring(projectileTier),
-		launcherTier = tostring(launcherTier),
+	safeLog(player, Telemetry.EVENTS.SESSION_START, condemnLevel, {
+		condemnLevel = tostring(condemnLevel),
+		trackSummary = trackSummary,
+		activeContracts = tostring(activeContractsCount),
 	})
 end
 
-function Telemetry.logShotStart(
+function Telemetry.logRunStart(
 	player: Player?,
 	seed: number,
-	districtId: string,
-	powerBand: number,
-	projectileTier: number,
-	launcherTier: number
+	buildSummary: string,
+	loadoutIndex: number,
+	isCotD: boolean,
+	isLoaner: boolean
 )
-	safeLog(player, Telemetry.EVENTS.SHOT_START, math.floor(powerBand), {
+	safeLog(player, Telemetry.EVENTS.RUN_START, loadoutIndex, {
 		seed = tostring(seed),
-		district = districtId,
-		projectileTier = tostring(projectileTier),
-		launcherTier = tostring(launcherTier),
+		buildSummary = buildSummary,
+		loadoutIndex = tostring(loadoutIndex),
+		isCotD = tostring(isCotD),
+		isLoaner = tostring(isLoaner),
 	})
 end
 
-function Telemetry.logShotEnd(
+function Telemetry.logRunEnd(
 	player: Player?,
 	reason: string,
-	destructionPercent: number,
+	distance: number,
+	maxChain: number,
+	damageDealt: number,
 	rubblePaid: number,
-	carryDistance: number
+	pickupsCollected: number,
+	tankerDropsCollected: number,
+	usedEmergencyRefuel: boolean,
+	isCotD: boolean
 )
-	safeLog(player, Telemetry.EVENTS.SHOT_END, math.floor(rubblePaid), {
+	safeLog(player, Telemetry.EVENTS.RUN_END, math.floor(rubblePaid), {
 		reason = reason,
-		destructionPercent = string.format("%.1f", destructionPercent),
-		carryDistance = string.format("%.1f", carryDistance),
+		distance = string.format("%.1f", distance),
+		maxChain = tostring(maxChain),
+		damageDealt = string.format("%.0f", damageDealt),
+		pickupsCollected = tostring(pickupsCollected),
+		tankerDropsCollected = tostring(tankerDropsCollected),
+		usedEmergencyRefuel = tostring(usedEmergencyRefuel),
+		isCotD = tostring(isCotD),
 	})
 end
 

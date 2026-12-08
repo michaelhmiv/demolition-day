@@ -1,17 +1,21 @@
 --!nonstrict
 --[[
-	Lune test runner — Demolition Day.
+	Lune test runner — Demolition Day v2.1.
 
 	Run with: lune run tests/run_tests
+	Includes generator quality specs (§9A.3, >= 10,000 segments) and the
+	Anti-Infinite Monte Carlo CI gate (§9C.10).
 ]]
 
 local specs = {
 	require("./smoke.spec"),
 	require("./profile_core.spec"),
-	require("./economy.spec"),
 	require("./damage_model.spec"),
-	require("./field_generator.spec"),
+	require("./tracks_meta_monetization.spec"),
+	require("./generator_quality.spec"),
+	require("./run_core.spec"),
 	require("./abuse_matrix.spec"),
+	require("./monte_carlo.spec"),
 }
 
 local passed = 0

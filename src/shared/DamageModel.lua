@@ -1,57 +1,67 @@
 --!strict
 --[[
-	DamageModel — pure server-authoritative destruction & collapse model.
+	DamageModel — pure server-authoritative destruction, honest physics &
+	collapse model for Demolition Day v2.1 (BRIEF §6.5, §7.2, §7.4).
 
-	Implements BRIEF §6.5, §6.6, §7.2, §7.5:
-	- Resting contact (impulse <= material threshold) deals ZERO damage.
-	- Stats gate content: a projectile whose massClass < material.minMassClass
-	  cannot damage that material, regardless of aim or velocity.
-	- Crack states transition cleanly at 66% (crackState=1) and 33% (crackState=2),
-	  and 0% (broken, crackState=3).
-	- Load-bearing support removal cascades collapse damage to supported parts
-	  above it, rewarding aim on weak points (Angry Birds lesson).
+	Reuses v5's verified core and extends it for v2.1 rocket flight:
+	- Resting contact (impulse <= material threshold) deals ZERO damage and
+	  costs ZERO hull integrity.
+	- Material table: glass (near-free), wood (medium), stone (high payout,
+	  heavy hull cost), steel (deep-course build check).
+	- Honest physics: faster hits deal more damage BOTH ways; Hull track
+	  stats reduce player hull cost without distorting impact physics.
+	- Crack states at 66% (crackState=1) and 33% (crackState=2), 0% (broken=3).
+	- Weak points & cores apply precision multipliers; load-bearing support
+	  removal cascades collapse to supported parts above it.
 ]]
 
-local BalanceConfig = require("./BalanceConfig")
+local balance = require("./balance")
+local TrackSystem = require("./TrackSystem")
+
+type RocketStats = TrackSystem.RocketStats
 
 local DamageModel = {}
 
+export type PartRole =
+	"support"
+	| "wall"
+	| "roof"
+	| "core"
+	| "prop"
+	| "tanker"
+	| "depot"
+	| "explosive"
+
 export type FieldPartSpec = {
 	id: string,
-	kind: string, -- "support" | "wall" | "roof" | "prop"
+	kind: PartRole,
 	materialId: string,
 	maxHealth: number,
-	baseRubble: number,
+	baseDamageValue: number,
 	isLoadBearing: boolean,
-	supportedBy: { string }, -- part IDs supporting this part
-	position: { number }, -- { x, y, z } relative to field origin
+	isWeakPoint: boolean,
+	isCore: boolean,
+	supportedBy: { string },
+	position: { number }, -- { x, y, z } relative to segment/course origin
 	size: { number }, -- { sx, sy, sz }
 	debrisLifetime: number,
 	unanchorBatch: number,
+	coreValueMult: number?,
 }
 
 export type PartRuntimeState = {
 	spec: FieldPartSpec,
 	health: number,
-	crackState: number, -- 0 = intact, 1 = light crack (<=66%), 2 = heavy crack (<=33%), 3 = broken
+	crackState: number, -- 0 = intact, 1 = light (<=66%), 2 = heavy (<=33%), 3 = broken
 	broken: boolean,
 }
 
-export type FieldRuntimeState = {
-	seed: number,
-	districtId: string,
-	isLandmark: boolean,
-	totalBaseRubble: number,
-	totalMaxHealth: number,
+export type SegmentRuntimeState = {
+	segmentIndex: number,
+	themeId: string,
 	parts: { [string]: PartRuntimeState },
 	partOrder: { string },
 	brokenCount: number,
-	brokenBaseRubble: number,
-}
-
-export type ImpactEvent = {
-	partId: string,
-	impulse: number,
 }
 
 export type ReactionKind = "shatter" | "break" | "crack" | "deflect"
@@ -59,19 +69,26 @@ export type ReactionKind = "shatter" | "break" | "crack" | "deflect"
 export type ReactionEvaluation = {
 	reaction: ReactionKind,
 	damage: number,
+	hullCost: number,
 	remainingHealth: number,
 	newCrackState: number,
+	usedAblative: boolean,
 }
 
 export type ImpactOutcome = {
 	appliedDamage: number,
+	effectiveScoreDamage: number, -- includes precision/core + chain multipliers
+	hullCost: number,
 	reaction: ReactionKind,
 	materialId: string,
 	remainingHealth: number,
 	newlyBrokenIds: { string },
 	crackedChanges: { { partId: string, crackState: number } },
-	baseRubbleEarned: number,
-	destructionPercent: number,
+	destroyedTanker: boolean,
+	destroyedDepot: boolean,
+	detonatedExplosive: boolean,
+	destroyedCore: boolean,
+	usedAblative: boolean,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -79,25 +96,21 @@ function DamageModel.computeCrackState(health: number, maxHealth: number): numbe
 		return 3
 	end
 	local ratio = health / maxHealth
-	if ratio <= BalanceConfig.CRACK_THRESHOLD_HEAVY then
+	if ratio <= balance.CRACK_THRESHOLD_HEAVY then
 		return 2
-	elseif ratio <= BalanceConfig.CRACK_THRESHOLD_LIGHT then
+	elseif ratio <= balance.CRACK_THRESHOLD_LIGHT then
 		return 1
 	end
 	return 0
 end
 
-function DamageModel.createRuntimeState(
-	seed: number,
-	districtId: string,
-	isLandmark: boolean,
+function DamageModel.createSegmentRuntime(
+	segmentIndex: number,
+	themeId: string,
 	specs: { FieldPartSpec }
-): FieldRuntimeState
+): SegmentRuntimeState
 	local parts: { [string]: PartRuntimeState } = {}
 	local partOrder: { string } = {}
-	local totalBaseRubble = 0
-	local totalMaxHealth = 0
-
 	for _, spec in specs do
 		parts[spec.id] = {
 			spec = spec,
@@ -106,98 +119,160 @@ function DamageModel.createRuntimeState(
 			broken = false,
 		}
 		table.insert(partOrder, spec.id)
-		totalBaseRubble += spec.baseRubble
-		totalMaxHealth += spec.maxHealth
 	end
-
 	return {
-		seed = seed,
-		districtId = districtId,
-		isLandmark = isLandmark,
-		totalBaseRubble = totalBaseRubble,
-		totalMaxHealth = totalMaxHealth,
+		segmentIndex = segmentIndex,
+		themeId = themeId,
 		parts = parts,
 		partOrder = partOrder,
 		brokenCount = 0,
-		brokenBaseRubble = 0,
 	}
 end
 
--- Computes direct damage from a single collision impulse.
--- Returns 0 if impulse is below material threshold (resting contact) OR
--- if projectile massClass is below material.minMassClass (stats gate content).
+-- Honest physics direct damage: impulse above material threshold scaled by massClass.
+-- Resting contact (impulse <= threshold) deals 0.
 function DamageModel.computeDirectDamage(
 	materialId: string,
 	impulse: number,
-	projectileTier: number
+	massClass: number
 ): number
 	if type(impulse) ~= "number" or impulse ~= impulse or impulse == math.huge or impulse <= 0 then
 		return 0
 	end
-	local mat = BalanceConfig.MATERIALS[materialId]
+	local mat = balance.MATERIALS[materialId]
 	if mat == nil then
 		return 0
 	end
-	local proj = BalanceConfig.getProjectile(projectileTier)
-	-- Stats gate content (BRIEF §6.5, §7.5)
-	if proj.massClass < mat.minMassClass then
+	if massClass < mat.minMassClass then
 		return 0
 	end
-	-- Resting contact pays nothing (BRIEF §6.6)
 	if impulse <= mat.impulseThreshold then
 		return 0
 	end
 	local excess = impulse - mat.impulseThreshold
-	local classBonus = 1 + (proj.massClass - mat.minMassClass) * 0.25
+	local classBonus = 1 + math.max(0, massClass - mat.minMassClass) * 0.22
 	local rawDamage = excess * classBonus
-	-- Brittle materials (glass) shatter cleanly on any valid hit above threshold
 	if mat.brittleShatter then
-		return math.max(rawDamage, mat.baseHealth * 2)
+		return math.max(rawDamage, mat.baseHealth * 1.5)
 	end
 	return rawDamage
 end
 
--- Pure reaction evaluator shared by server damage application and client hit feedback.
--- Returns "shatter" (glass immediate break), "break" (health -> 0), "crack" (damaged
--- but still standing), or "deflect" (zero damage: tier too low or impulse <= threshold).
+-- Honest physics hull cost: priced by impulse and struck material, reduced by Hull
+-- track stats (armor changes player cost, never impact physics).
+function DamageModel.computeHullCost(
+	materialId: string,
+	impulse: number,
+	stats: RocketStats,
+	isExplosive: boolean,
+	ablativeAvailable: boolean
+): (number, boolean)
+	if type(impulse) ~= "number" or impulse ~= impulse or impulse == math.huge or impulse <= 0 then
+		return 0, false
+	end
+	local mat = balance.MATERIALS[materialId]
+	if mat == nil then
+		return 0, false
+	end
+	if impulse <= mat.impulseThreshold then
+		return 0, false
+	end
+
+	-- Hull tier behavior: Ablative Plating makes the first stone impact each run free
+	if materialId == "stone" and ablativeAvailable and stats.behaviors.hull_ablative then
+		return 0, true
+	end
+
+	local rawCost = impulse * mat.hullCostPerImpulse
+	if isExplosive then
+		rawCost *= balance.PAYOUT.EXPLOSIVE_HULL_COST_MULT
+	end
+	if materialId == "stone" or materialId == "steel" then
+		rawCost *= (1 - stats.heavyPlatingReduction)
+	end
+	local afterArmor = math.max(0.4, rawCost - stats.flatArmor)
+	if materialId == "glass" then
+		afterArmor = math.min(afterArmor, 1.2)
+	end
+	return afterArmor, false
+end
+
 function DamageModel.evaluateReaction(
 	materialId: string,
 	currentHealth: number,
 	maxHealth: number,
 	impulse: number,
-	projectileTier: number
+	stats: RocketStats,
+	isExplosive: boolean?,
+	ablativeAvailable: boolean?
 ): ReactionEvaluation
-	local mat = BalanceConfig.MATERIALS[materialId]
-	local dmg = DamageModel.computeDirectDamage(materialId, impulse, projectileTier)
+	local mat = balance.MATERIALS[materialId]
+	local dmg = DamageModel.computeDirectDamage(materialId, impulse, stats.massClass)
 	if mat == nil or dmg <= 0 then
+		-- Even deflecting off stone/steel above threshold can chip hull slightly if impulse is high
+		local deflectHullCost = 0
+		local usedAblative = false
+		if mat ~= nil and impulse > mat.impulseThreshold then
+			deflectHullCost, usedAblative = DamageModel.computeHullCost(
+				materialId,
+				impulse * 0.55,
+				stats,
+				isExplosive == true,
+				ablativeAvailable == true
+			)
+		end
 		return {
 			reaction = "deflect",
 			damage = 0,
+			hullCost = deflectHullCost,
 			remainingHealth = currentHealth,
 			newCrackState = DamageModel.computeCrackState(currentHealth, maxHealth),
+			usedAblative = usedAblative,
 		}
 	end
-	-- Brittle materials (glass) always shatter completely on a valid hit
+
+	local hullCost, usedAblative = DamageModel.computeHullCost(
+		materialId,
+		impulse,
+		stats,
+		isExplosive == true,
+		ablativeAvailable == true
+	)
+
 	if mat.brittleShatter then
 		return {
 			reaction = "shatter",
 			damage = math.max(dmg, currentHealth),
+			hullCost = hullCost,
 			remainingHealth = 0,
 			newCrackState = 3,
+			usedAblative = usedAblative,
 		}
 	end
+
 	local remaining = math.max(0, currentHealth - dmg)
 	local crack = DamageModel.computeCrackState(remaining, maxHealth)
 	local reaction: ReactionKind = if remaining <= 0 then "break" else "crack"
+	-- Reactive Shell refunds 15% of hull cost when breaking stone or steel
+	if
+		reaction == "break"
+		and stats.behaviors.hull_reactive_shell
+		and (materialId == "stone" or materialId == "steel")
+	then
+		hullCost *= 0.85
+	end
+
 	return {
 		reaction = reaction,
 		damage = dmg,
+		hullCost = hullCost,
 		remainingHealth = remaining,
 		newCrackState = crack,
+		usedAblative = usedAblative,
 	}
 end
 
-local function isSupportBroken(runtime: FieldRuntimeState, partState: PartRuntimeState): boolean
+local function isSupportBroken(runtime: SegmentRuntimeState, partState: PartRuntimeState): boolean
 	local deps = partState.spec.supportedBy
 	if #deps == 0 then
 		return false
@@ -211,43 +286,48 @@ local function isSupportBroken(runtime: FieldRuntimeState, partState: PartRuntim
 	return true
 end
 
-function DamageModel.getDestructionPercent(runtime: FieldRuntimeState): number
-	local total = #runtime.partOrder
-	if total == 0 then
-		return 0
-	end
-	return math.floor((runtime.brokenCount / total) * 1000 + 0.5) / 10
+local function dist3(a: { number }, b: { number }): number
+	local dx = a[1] - b[1]
+	local dy = a[2] - b[2]
+	local dz = a[3] - b[3]
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
--- Applies a single impact (clamped to server max impulse) and resolves
--- cascading structural collapse when load-bearing supports fail.
+-- Applies a server-validated impact to a part inside a segment runtime,
+-- resolving weak-point/core multipliers, Destruction Chain multiplier,
+-- load-bearing collapse cascades, and propane explosive blast radius.
 function DamageModel.applyImpact(
-	runtime: FieldRuntimeState,
+	runtime: SegmentRuntimeState,
 	partId: string,
 	rawImpulse: number,
-	projectileTier: number,
-	maxAllowedImpulse: number
+	stats: RocketStats,
+	maxAllowedImpulse: number,
+	chainMultiplier: number,
+	ablativeAvailable: boolean,
+	isRicochetHit: boolean?
 ): ImpactOutcome
 	local newlyBrokenIds: { string } = {}
 	local crackedChanges: { { partId: string, crackState: number } } = {}
-	local baseRubbleEarned = 0
-	local appliedDamage = 0
 
 	local target = runtime.parts[partId]
 	if target == nil or target.broken then
 		return {
 			appliedDamage = 0,
+			effectiveScoreDamage = 0,
+			hullCost = 0,
 			reaction = "deflect",
 			materialId = if target ~= nil then target.spec.materialId else "",
 			remainingHealth = 0,
 			newlyBrokenIds = newlyBrokenIds,
 			crackedChanges = crackedChanges,
-			baseRubbleEarned = 0,
-			destructionPercent = DamageModel.getDestructionPercent(runtime),
+			destroyedTanker = false,
+			destroyedDepot = false,
+			detonatedExplosive = false,
+			destroyedCore = false,
+			usedAblative = false,
 		}
 	end
 
-	-- Clamp client-reported impulse to server-computed maximum (BRIEF §7.2)
 	local safeImpulse = if type(rawImpulse) == "number"
 			and rawImpulse == rawImpulse
 			and rawImpulse ~= math.huge
@@ -255,119 +335,160 @@ function DamageModel.applyImpact(
 		then math.min(rawImpulse, maxAllowedImpulse)
 		else 0
 
+	local isExplosive = target.spec.kind == "explosive"
 	local eval = DamageModel.evaluateReaction(
 		target.spec.materialId,
 		target.health,
 		target.spec.maxHealth,
 		safeImpulse,
-		projectileTier
+		stats,
+		isExplosive,
+		ablativeAvailable
 	)
+
 	if eval.damage <= 0 then
 		return {
 			appliedDamage = 0,
+			effectiveScoreDamage = 0,
+			hullCost = eval.hullCost,
 			reaction = "deflect",
 			materialId = target.spec.materialId,
 			remainingHealth = target.health,
 			newlyBrokenIds = newlyBrokenIds,
 			crackedChanges = crackedChanges,
-			baseRubbleEarned = 0,
-			destructionPercent = DamageModel.getDestructionPercent(runtime),
+			destroyedTanker = false,
+			destroyedDepot = false,
+			detonatedExplosive = false,
+			destroyedCore = false,
+			usedAblative = eval.usedAblative,
 		}
 	end
 
-	appliedDamage = eval.damage
-	target.health = eval.remainingHealth
-	local newCrack = eval.newCrackState
+	-- Precision & ricochet multipliers
+	local precisionMult = 1.0
+	if target.spec.isCore then
+		precisionMult = balance.PAYOUT.CORE_PRECISION_MULTIPLIER
+				* (target.spec.coreValueMult or 1.0)
+			+ stats.weakPointBonus
+	elseif target.spec.isWeakPoint then
+		precisionMult = balance.PAYOUT.WEAK_POINT_MULTIPLIER + stats.weakPointBonus * 0.6
+	end
+	if isRicochetHit then
+		precisionMult *= stats.ricochetDamageMult
+	end
+
+	local appliedDamage = eval.damage
+	-- Ignition tier behavior: high-speed wood strikes add bonus burn damage
+	if
+		target.spec.materialId == "wood"
+		and stats.behaviors.warhead_ignition
+		and safeImpulse >= 40
+	then
+		appliedDamage *= 1.35
+	end
+
+	local remainingHealth = math.max(0, target.health - appliedDamage)
+	target.health = remainingHealth
+	local newCrack = DamageModel.computeCrackState(remainingHealth, target.spec.maxHealth)
 	if newCrack ~= target.crackState then
 		target.crackState = newCrack
 		table.insert(crackedChanges, { partId = partId, crackState = newCrack })
 	end
 
-	if target.health <= 0 then
-		target.broken = true
-		runtime.brokenCount += 1
-		runtime.brokenBaseRubble += target.spec.baseRubble
-		baseRubbleEarned += target.spec.baseRubble
-		table.insert(newlyBrokenIds, partId)
+	local mat = balance.MATERIALS[target.spec.materialId] or balance.MATERIALS.wood
+	local scoreDamage = appliedDamage * mat.rubblePerDamage * precisionMult
+	local destroyedTanker = false
+	local destroyedDepot = false
+	local detonatedExplosive = false
+	local destroyedCore = false
 
-		-- Cascade structural collapse: any part whose supports are all broken collapses!
+	local function breakPart(pState: PartRuntimeState, pId: string, bonusMult: number)
+		if pState.broken then
+			return
+		end
+		pState.health = 0
+		pState.crackState = 3
+		pState.broken = true
+		runtime.brokenCount += 1
+		table.insert(newlyBrokenIds, pId)
+		table.insert(crackedChanges, { partId = pId, crackState = 3 })
+		local pMat = balance.MATERIALS[pState.spec.materialId] or balance.MATERIALS.wood
+		scoreDamage += pState.spec.baseDamageValue * pMat.rubblePerDamage * bonusMult
+		if pState.spec.kind == "tanker" then
+			destroyedTanker = true
+		elseif pState.spec.kind == "depot" then
+			destroyedDepot = true
+		elseif pState.spec.kind == "explosive" then
+			detonatedExplosive = true
+		elseif pState.spec.isCore then
+			destroyedCore = true
+		end
+	end
+
+	if remainingHealth <= 0 then
+		breakPart(target, partId, precisionMult)
+
+		-- Explosive prop blast wipes nearby structures at low hull cost (BRIEF §6.4b)
+		if isExplosive then
+			local blastRadius = balance.PAYOUT.EXPLOSIVE_BLAST_RADIUS + stats.splashRadius * 0.5
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if other ~= nil and not other.broken then
+					if dist3(other.spec.position, target.spec.position) <= blastRadius then
+						breakPart(other, otherId, 1.15)
+					end
+				end
+			end
+		elseif stats.splashRadius > 0 then
+			-- Warhead splash radius damages nearby parts
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if other ~= nil and not other.broken then
+					if dist3(other.spec.position, target.spec.position) <= stats.splashRadius then
+						local splashDmg = appliedDamage * 0.45
+						other.health = math.max(0, other.health - splashDmg)
+						local c = DamageModel.computeCrackState(other.health, other.spec.maxHealth)
+						if c ~= other.crackState then
+							other.crackState = c
+							table.insert(crackedChanges, { partId = otherId, crackState = c })
+						end
+						if other.health <= 0 then
+							breakPart(other, otherId, 1.0)
+						end
+					end
+				end
+			end
+		end
+
+		-- Load-bearing support collapse cascade
 		local changed = true
 		while changed do
 			changed = false
-			for _, id in runtime.partOrder do
-				local other = runtime.parts[id]
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
 				if other ~= nil and not other.broken and isSupportBroken(runtime, other) then
-					other.health = 0
-					other.crackState = 3
-					other.broken = true
-					runtime.brokenCount += 1
-					runtime.brokenBaseRubble += other.spec.baseRubble
-					baseRubbleEarned += other.spec.baseRubble
-					table.insert(newlyBrokenIds, id)
-					table.insert(crackedChanges, { partId = id, crackState = 3 })
+					breakPart(other, otherId, 1.2)
 					changed = true
 				end
 			end
 		end
 	end
 
+	local safeChain = math.max(1, chainMultiplier)
 	return {
 		appliedDamage = appliedDamage,
+		effectiveScoreDamage = scoreDamage * safeChain,
+		hullCost = eval.hullCost,
 		reaction = eval.reaction,
 		materialId = target.spec.materialId,
 		remainingHealth = target.health,
 		newlyBrokenIds = newlyBrokenIds,
 		crackedChanges = crackedChanges,
-		baseRubbleEarned = baseRubbleEarned,
-		destructionPercent = DamageModel.getDestructionPercent(runtime),
-	}
-end
-
--- Applies a batch of simulated or reported impacts in order.
-function DamageModel.applyImpactBatch(
-	runtime: FieldRuntimeState,
-	impacts: { ImpactEvent },
-	projectileTier: number,
-	maxAllowedImpulse: number
-): ImpactOutcome
-	local totalDamage = 0
-	local allBroken: { string } = {}
-	local allCracks: { { partId: string, crackState: number } } = {}
-	local totalRubble = 0
-	local lastReaction: ReactionKind = "deflect"
-	local lastMaterialId = ""
-	local lastRemainingHealth = 0
-
-	for _, ev in impacts do
-		local outcome = DamageModel.applyImpact(
-			runtime,
-			ev.partId,
-			ev.impulse,
-			projectileTier,
-			maxAllowedImpulse
-		)
-		totalDamage += outcome.appliedDamage
-		totalRubble += outcome.baseRubbleEarned
-		lastReaction = outcome.reaction
-		lastMaterialId = outcome.materialId
-		lastRemainingHealth = outcome.remainingHealth
-		for _, id in outcome.newlyBrokenIds do
-			table.insert(allBroken, id)
-		end
-		for _, c in outcome.crackedChanges do
-			table.insert(allCracks, c)
-		end
-	end
-
-	return {
-		appliedDamage = totalDamage,
-		reaction = lastReaction,
-		materialId = lastMaterialId,
-		remainingHealth = lastRemainingHealth,
-		newlyBrokenIds = allBroken,
-		crackedChanges = allCracks,
-		baseRubbleEarned = totalRubble,
-		destructionPercent = DamageModel.getDestructionPercent(runtime),
+		destroyedTanker = destroyedTanker,
+		destroyedDepot = destroyedDepot,
+		detonatedExplosive = detonatedExplosive,
+		destroyedCore = destroyedCore,
+		usedAblative = eval.usedAblative,
 	}
 end
 

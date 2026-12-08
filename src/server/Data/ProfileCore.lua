@@ -1,20 +1,23 @@
 --!strict
 --[[
-	ProfileCore — pure persistence logic for Demolition Day.
+	ProfileCore — pure persistence logic for Demolition Day v2.1 (schema v3).
 
-	Schema v2 holds all Demolition Day player profile fields (BRIEF §6.12):
+	Schema v3 holds all BRIEF v2.1 §6.12 profile fields:
 	- Rubble balance
-	- ProjectileTier + OwnedSkins / EquippedSkin / OwnedTrails / EquippedTrail
-	- LauncherTier
-	- UnlockedDistricts + SelectedDistrict
+	- TrackLevels (4 tracks, ~18 lines)
+	- BuildLoadouts (2 free + extra via pass) + ActiveLoadoutIndex
+	- ActiveContracts (always 3 active Demolition Contracts)
+	- OwnedCosmetics (skins, trails, shatter_fx, audio_fx) & EquippedCosmetics
+	- StarterPackClaimed + Temp2xBoostExpiresAt
 	- CondemnLevel + CondemnMultiplier
-	- Personal bests (BestDistance, BestShotDestruction, BestFieldPercent)
-	- Tower of the Day participation/best (DailyTowerDate, DailyTowerBest, DailyTowerRewardedDate)
-	- Lifetime stats (LifetimeShots, LifetimePartsBroken, LifetimeRubbleEarned)
-	- Monetization flags (Owns2xRubble, OwnsVIP) + RedeemedCodes
+	- Personal Bests (BestScore, BestDistance, BestSingleStructurePayout)
+	- Course of the Day records (CotDDate, CotDBestScore, CotDBestDistance, CotDRewardedDate, CotDFlairOwned)
+	- Lifetime stats (LifetimeRuns, LifetimeDamageDealt, LifetimePartsBroken, LifetimeRubbleEarned, RecentRunPayouts)
+	- HasCompletedFirstRun (gates teaching stretch: fresh profile ONLY)
+	- Monetization flags (Owns2xRubble, OwnsVIP, OwnsExtraLoadouts) + ProcessedReceipts + RedeemedCodes
 
-	Loaded values are repaired, never errored (BRIEF §6.11); NaN/infinity
-	can never reach a balance or a save.
+	Includes tested v0 -> v1 -> v2 (v5 slingshot) -> v3 (v2.1 rocket run) migration.
+	Loaded values are repaired, never errored; NaN/infinity can never reach a save.
 ]]
 
 local ProfileCore = {}
@@ -32,39 +35,125 @@ export type Record = {
 	data: ProfileData,
 }
 
-ProfileCore.CURRENT_SCHEMA = 2
+ProfileCore.CURRENT_SCHEMA = 3
 ProfileCore.LEASE_SECONDS = 600
+
+local TRACK_LINE_IDS = {
+	"tank_capacity",
+	"fuel_efficiency",
+	"throttle_power",
+	"cell_potency",
+	"max_integrity",
+	"flat_armor",
+	"heavy_plating",
+	"shield_potency",
+	"hull_regen",
+	"mass_class",
+	"splash_radius",
+	"weak_point_mult",
+	"ricochet_mastery",
+	"penetration",
+	"turn_rate",
+	"throttle_response",
+	"magnet_radius",
+	"air_brake",
+}
+
+local function defaultTrackLevels(): { [string]: number }
+	local t: { [string]: number } = {}
+	for _, id in TRACK_LINE_IDS do
+		t[id] = 0
+	end
+	return t
+end
+
+local function defaultContracts(): { { [string]: any } }
+	return {
+		{
+			id = "shatter_glass_25",
+			metric = "glass_broken",
+			target = 25,
+			progress = 0,
+			rewardRubble = 55,
+			title = "Shatter 25 Glass Panels",
+		},
+		{
+			id = "chain_3x",
+			metric = "max_chain_mult",
+			target = 3,
+			progress = 0,
+			rewardRubble = 70,
+			title = "Reach a 3x Destruction Chain",
+		},
+		{
+			id = "use_updraft_2",
+			metric = "updrafts_used",
+			target = 2,
+			progress = 0,
+			rewardRubble = 60,
+			title = "Ride 2 Thermal Updrafts",
+		},
+	}
+end
 
 function ProfileCore.defaultData(): ProfileData
 	return {
 		Rubble = 0,
-		ProjectileTier = 1,
-		LauncherTier = 1,
-		UnlockedDistricts = { suburbia = true },
-		SelectedDistrict = "suburbia",
+		TrackLevels = defaultTrackLevels(),
+		BuildLoadouts = {
+			{ name = "Loadout 1", levels = defaultTrackLevels() },
+			{ name = "Loadout 2", levels = defaultTrackLevels() },
+		},
+		ActiveLoadoutIndex = 1,
+		ActiveContracts = defaultContracts(),
+		ContractsCompleted = 0,
 		CondemnLevel = 0,
 		CondemnMultiplier = 1.0,
 		OwnedSkins = {},
 		EquippedSkin = "",
 		OwnedTrails = {},
 		EquippedTrail = "",
+		OwnedShatterFX = {},
+		EquippedShatterFX = "",
+		OwnedAudioFX = {},
+		EquippedAudioFX = "",
+		BestScore = 0,
 		BestDistance = 0,
-		BestShotDestruction = 0,
-		BestFieldPercent = 0,
-		DailyTowerDate = "",
-		DailyTowerBest = 0,
-		DailyTowerRewardedDate = "",
-		LifetimeShots = 0,
+		BestSingleStructurePayout = 0,
+		CotDDate = "",
+		CotDBestScore = 0,
+		CotDBestDistance = 0,
+		CotDRewardedDate = "",
+		CotDFlairOwned = false,
+		HasCompletedFirstRun = false,
+		LifetimeRuns = 0,
+		LifetimeDamageDealt = 0,
 		LifetimePartsBroken = 0,
 		LifetimeRubbleEarned = 0,
+		RecentRunPayouts = {},
+		StarterPackClaimed = false,
+		Temp2xBoostExpiresAt = 0,
 		Owns2xRubble = false,
 		OwnsVIP = false,
+		OwnsExtraLoadouts = false,
+		ProcessedReceipts = {},
 		RedeemedCodes = {},
 	}
 end
 
 local function isFinite(v: any): boolean
 	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function deepCopyTable(tbl: any): any
+	if type(tbl) ~= "table" then
+		return tbl
+	end
+	local out: { [any]: any } = {}
+	for k, v in tbl do
+		out[k] = deepCopyTable(v)
+	end
+	return out
 end
 
 -- Repairs any missing or malformed profile fields in-place without erroring.
@@ -74,7 +163,7 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 		local cur = data[key]
 		if cur == nil or type(cur) ~= type(defaultVal) then
 			if type(defaultVal) == "table" then
-				data[key] = table.clone(defaultVal)
+				data[key] = deepCopyTable(defaultVal)
 			else
 				data[key] = defaultVal
 			end
@@ -85,28 +174,60 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 
 	-- Clamp numeric invariants
 	data.Rubble = math.max(0, math.floor(data.Rubble))
-	data.ProjectileTier = math.clamp(math.floor(data.ProjectileTier), 1, 7)
-	data.LauncherTier = math.clamp(math.floor(data.LauncherTier), 1, 8)
 	data.CondemnLevel = math.max(0, math.floor(data.CondemnLevel))
 	data.CondemnMultiplier = 1 + data.CondemnLevel * 0.25
+	data.BestScore = math.max(0, math.floor(data.BestScore))
 	data.BestDistance = math.max(0, data.BestDistance)
-	data.BestShotDestruction = math.max(0, math.floor(data.BestShotDestruction))
-	data.BestFieldPercent = math.clamp(data.BestFieldPercent, 0, 100)
-	data.DailyTowerBest = math.clamp(data.DailyTowerBest, 0, 100)
-	data.LifetimeShots = math.max(0, math.floor(data.LifetimeShots))
+	data.BestSingleStructurePayout = math.max(0, math.floor(data.BestSingleStructurePayout))
+	data.CotDBestScore = math.max(0, math.floor(data.CotDBestScore))
+	data.CotDBestDistance = math.max(0, data.CotDBestDistance)
+	data.LifetimeRuns = math.max(0, math.floor(data.LifetimeRuns))
+	data.LifetimeDamageDealt = math.max(0, math.floor(data.LifetimeDamageDealt))
 	data.LifetimePartsBroken = math.max(0, math.floor(data.LifetimePartsBroken))
 	data.LifetimeRubbleEarned = math.max(0, math.floor(data.LifetimeRubbleEarned))
+	data.ContractsCompleted = math.max(0, math.floor(data.ContractsCompleted))
+	data.Temp2xBoostExpiresAt = math.max(0, math.floor(data.Temp2xBoostExpiresAt))
 
-	if type(data.UnlockedDistricts) ~= "table" then
-		data.UnlockedDistricts = { suburbia = true }
+	-- Repair TrackLevels
+	local repairedTracks = defaultTrackLevels()
+	if type(data.TrackLevels) == "table" then
+		for _, id in TRACK_LINE_IDS do
+			local v = data.TrackLevels[id]
+			if isFinite(v) then
+				repairedTracks[id] = math.clamp(math.floor(v), 0, 10)
+			end
+		end
 	end
-	data.UnlockedDistricts.suburbia = true
-	if
-		type(data.SelectedDistrict) ~= "string"
-		or data.UnlockedDistricts[data.SelectedDistrict] ~= true
-	then
-		data.SelectedDistrict = "suburbia"
+	data.TrackLevels = repairedTracks
+
+	-- Repair BuildLoadouts (at least 2 free slots)
+	if type(data.BuildLoadouts) ~= "table" or #data.BuildLoadouts < 2 then
+		data.BuildLoadouts = {
+			{ name = "Loadout 1", levels = deepCopyTable(repairedTracks) },
+			{ name = "Loadout 2", levels = defaultTrackLevels() },
+		}
 	end
+	local maxSlots = if data.OwnsExtraLoadouts then 6 else 2
+	data.ActiveLoadoutIndex = math.clamp(math.floor(data.ActiveLoadoutIndex), 1, maxSlots)
+
+	-- Repair ActiveContracts (always 3 active)
+	if type(data.ActiveContracts) ~= "table" or #data.ActiveContracts < 3 then
+		data.ActiveContracts = defaultContracts()
+	end
+
+	-- Repair RecentRunPayouts (keep last 10 finite non-negative numbers)
+	local cleanRecent: { number } = {}
+	if type(data.RecentRunPayouts) == "table" then
+		for _, v in data.RecentRunPayouts do
+			if isFinite(v) and v >= 0 then
+				table.insert(cleanRecent, math.floor(v))
+			end
+		end
+	end
+	while #cleanRecent > 10 do
+		table.remove(cleanRecent, 1)
+	end
+	data.RecentRunPayouts = cleanRecent
 
 	return data
 end
@@ -136,11 +257,48 @@ local migrations: { [number]: (ProfileData) -> ProfileData } = {
 		end
 		return data
 	end,
-	-- v1 -> v2: template skeleton -> Demolition Day profile
+	-- v1 -> v2: template skeleton -> Demolition Day v1 (v5 slingshot)
 	[1] = function(data: ProfileData): ProfileData
 		if data.Rubble == nil and isFinite(data.Coins) then
 			data.Rubble = math.max(0, math.floor(data.Coins))
 		end
+		return data
+	end,
+	-- v2 -> v3: Demolition Day v5 (slingshot) -> v2.1 (endless rocket run)
+	[2] = function(data: ProfileData): ProfileData
+		-- Preserve Rubble, CondemnLevel, OwnedSkins, OwnedTrails, Owns2xRubble, OwnsVIP,
+		-- RedeemedCodes, BestDistance, LifetimePartsBroken, LifetimeRubbleEarned.
+		-- Convert v5 ProjectileTier / LauncherTier investment into a small Rubble refund
+		-- so returning v5 testers start cleanly on the v2.1 4-track system.
+		local projTier = if isFinite(data.ProjectileTier)
+			then math.max(1, data.ProjectileTier)
+			else 1
+		local launchTier = if isFinite(data.LauncherTier) then math.max(1, data.LauncherTier) else 1
+		local refund = ((projTier - 1) + (launchTier - 1)) * 75
+		if refund > 0 then
+			local curRubble = if isFinite(data.Rubble) then data.Rubble else 0
+			data.Rubble = curRubble + refund
+		end
+		if
+			isFinite(data.BestShotDestruction) and (data.BestScore == nil or data.BestScore == 0)
+		then
+			data.BestScore = math.max(0, math.floor(data.BestShotDestruction))
+		end
+		if isFinite(data.LifetimeShots) and data.LifetimeShots > 0 then
+			data.LifetimeRuns = math.floor(data.LifetimeShots)
+			data.HasCompletedFirstRun = true
+		end
+		-- Remove obsolete v5-only slingshot keys cleanly
+		data.ProjectileTier = nil
+		data.LauncherTier = nil
+		data.UnlockedDistricts = nil
+		data.SelectedDistrict = nil
+		data.BestShotDestruction = nil
+		data.BestFieldPercent = nil
+		data.DailyTowerDate = nil
+		data.DailyTowerBest = nil
+		data.DailyTowerRewardedDate = nil
+		data.LifetimeShots = nil
 		return ProfileCore.repair(data)
 	end,
 }
