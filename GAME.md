@@ -129,3 +129,19 @@
 1. `src/shared/CanyonGenerator.lua` line 579: a pickup slot table is built with `kind` widened to plain `string`, but `PickupSlotSpec` requires exactly `"empty" | "fuel" | "score" | "shield"`. Fix by annotating the local/table as `PickupSlotSpec` (or casting the kind at construction) so the literal union is preserved.
 2. `src/shared/MetaSystem.lua` line 392: `string.upper` is called with 2 arguments; it takes exactly 1. This is a real bug, not just a type nit — find what the second argument was meant to do and fix the call properly.
 **Next:** Neon (relaunched by supervisor on AGY_TASK_V21.md) fixes both, supervisor re-pushes and watches CI; the Lune test suite (§9A/§9C incl. the Monte Carlo gate) is the next untested layer after types pass.
+
+## Supervisor CI Note — 2026-12-08 ~15:42 ET (PR #5, runs 48156051772 / 48156357070 — diagnosis corrected & completed)
+
+**Watchdog finding:** Agy's build session ended cleanly 15:30:54 ET. A supervisor relaunch at 15:40 ET for the type-fix round was interrupted (`error: interrupted` in agy-v21.log) after making partial edits; no agy builder process is running as of this check (only the `agy remote-control serve` daemon). The two edits it left in the tree are correct and are being committed by the supervisor:
+- `CanyonGenerator.lua`: pickup slot kind annotated as `PickupKind` and the slot table annotated `PickupSlotSpec`.
+- `MetaSystem.lua`: `string.upper(string.gsub(...))` split into two steps — this was a real bug: `string.gsub` returns 2 values, so the substitution count was being passed to `string.upper` as a second argument.
+
+**Correction to the 15:40 note:** it listed only 2 type errors. The full luau-lsp log for runs 48156051772 and 48156357070 (identical failure set) contains 9 unique TypeErrors. StyLua, Selene, persistence, and Rojo sourcemap all PASS; Lune tests / Rojo build / build_structure / Saved publish / SelfTest are still unrun. Remaining errors for Neon after the two fixes above:
+1. `src/server/FieldBuilder.lua` line 59: Cannot call a value of type `unknown`.
+2. `src/server/FieldBuilder.lua` line 133: `Folder` and `nil` cannot be compared with `~=`.
+3. `src/server/FieldBuilder.lua` line 298: `BasePart` and `nil` cannot be compared with `==`.
+4. `src/server/GameServer.lua` line 97: Expected `number`, got `nil`.
+5. `src/server/GameServer.lua` lines 281 & 459: `Player` and `nil` cannot be compared with `~=`.
+6. `src/client/HudController.lua` line 46: `Frame` and `nil` cannot be compared with `~=`.
+(Also noted, non-TypeError: `DemolitionSelfTest.lua` lines 58/63 LocalShadow/PlaceholderRead warnings for `_`.)
+**Next:** supervisor commits + pushes the two partial fixes, relaunches Neon on AGY_TASK_V21.md to fix the remaining 7 TypeErrors properly (narrow/annotate types at the source, do not silence the checker globally), then watches the fresh CI run. v5 remains live; no Published publish.

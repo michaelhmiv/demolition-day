@@ -550,7 +550,7 @@ function CanyonGenerator.generateSegment(
 
 	-- Pickup slot on a plausible reachable flight line (BRIEF §6.4c)
 	if CanyonGenerator.nextFloat(rng) < band.slotChance then
-		local slotKind = rollPickupSlot(rng, band.slotWeights)
+		local slotKind: PickupKind = rollPickupSlot(rng, band.slotWeights)
 		local lineChoice = CanyonGenerator.nextInt(rng, 1, 3)
 		local lineType: "natural" | "detour" | "risk" = if lineChoice == 1
 			then "natural"
@@ -576,13 +576,14 @@ function CanyonGenerator.generateSegment(
 			val = math.floor(balance.PICKUPS.SCORE_CELL_BASE_RUBBLE * band.coreValueMult + 0.5)
 		end
 
-		table.insert(pickups, {
+		local slot: PickupSlotSpec = {
 			id = prefix .. "slot_1",
 			kind = slotKind,
 			lineType = lineType,
 			position = { px, py, pz },
 			value = val,
-		})
+		}
+		table.insert(pickups, slot)
 	end
 
 	-- Environmental toy: thermal updraft (BRIEF §6.4b)

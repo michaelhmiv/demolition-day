@@ -389,7 +389,8 @@ function MetaSystem.tryRedeemCode(
 	if type(rawCode) ~= "string" then
 		return false, "invalid_code", 0
 	end
-	local code = string.upper(string.gsub(rawCode, "%s+", ""))
+	local stripped = string.gsub(rawCode, "%s+", "")
+	local code = string.upper(stripped)
 	local def = balance.REDEEM_CODES[code]
 	if def == nil then
 		return false, "unknown_code", 0
