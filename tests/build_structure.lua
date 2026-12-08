@@ -98,6 +98,16 @@ local sp = game:GetService("StarterPlayer")
 local sps = sp:FindFirstChild("StarterPlayerScripts")
 local client = if sps ~= nil then sps:FindFirstChild("Client") else nil
 check(client ~= nil, "StarterPlayerScripts.Client missing")
+local requiredClientMods = {
+	"FlightController",
+	"HudController",
+	"RocketVisuals",
+	"AudioController",
+	"EffectsController",
+}
+for _, modName in requiredClientMods do
+	check(client:FindFirstChild(modName) ~= nil, "Missing client module: " .. modName)
+end
 local ui = if client ~= nil then client:FindFirstChild("ui") else nil
 check(ui ~= nil, "StarterPlayerScripts.Client.ui missing")
 local requiredUi = {

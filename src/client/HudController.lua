@@ -9,6 +9,7 @@
 	Plus top transient Server Callout / action toast banner.
 ]]
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -33,6 +34,14 @@ local hub: HubSurface.HubHandle? = nil
 local latestState: { [string]: any }? = nil
 local isFlying = false
 local isSpectating = false
+local isRunEndVisible = false
+local onMusicMuteToggle: (() -> boolean)? = nil
+local onOdometerTickCb: (() -> ())? = nil
+
+function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
+	onMusicMuteToggle = toggleMute
+	onOdometerTickCb = odometerTick
+end
 
 function HudController.showServerCallout(message: string)
 	local banner = calloutBanner
@@ -40,6 +49,9 @@ function HudController.showServerCallout(message: string)
 	if banner == nil or label == nil then
 		return
 	end
+	local topInset = math.max(GuiService:GetGuiInset().Y, 56)
+	-- Anchor cleanly below topbar, and clear of Run Complete header when modal is open (#33)
+	banner.Position = UDim2.new(0.5, 0, 0, if isRunEndVisible then topInset + 64 else topInset + 6)
 	calloutNonce += 1
 	local myNonce = calloutNonce
 	label.Text = message
@@ -72,13 +84,14 @@ function HudController.init()
 	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 
-	-- Top transient Server Callout banner (per Mockup 4)
+	-- Top transient Server Callout banner (anchored safely below topbar inset #33)
+	local topInset = math.max(GuiService:GetGuiInset().Y, 56)
 	local C = UiTheme.COLORS
 	local banner = Instance.new("Frame")
 	banner.Name = "ServerCalloutBanner"
-	banner.Size = UDim2.new(0.72, 0, 0, 44)
+	banner.Size = UDim2.new(0.68, 0, 0, 38)
 	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.Position = UDim2.new(0.5, 0, 0, 12)
+	banner.Position = UDim2.new(0.5, 0, 0, topInset + 6)
 	banner.BackgroundColor3 = Color3.fromRGB(122, 48, 16)
 	banner.Visible = false
 	banner.ZIndex = 30
@@ -128,9 +141,12 @@ function HudController.init()
 	-- Surface 2: Run-End Screen
 	runEnd = RunEndSurface.create(screen, {
 		onFlyAgain = function(isCotD: boolean)
+			isRunEndVisible = false
 			startRunEv:FireServer({ isCotD = isCotD })
 		end,
 		onGoHubUpgrades = function()
+			isRunEndVisible = false
+			FlightController.onReturnToHub()
 			if latestState ~= nil and latestState.hasAffordableUpgrade == true then
 				if hub ~= nil then
 					hub.setVisible(false)
@@ -153,6 +169,11 @@ function HudController.init()
 		end,
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
+		end,
+		onOdometerTick = function()
+			if onOdometerTickCb ~= nil then
+				onOdometerTickCb()
+			end
 		end,
 	})
 
@@ -237,6 +258,17 @@ function HudController.init()
 		onSpectate = function(targetUserId: number)
 			spectateTargetEv:FireServer({ targetUserId = targetUserId })
 		end,
+		onToggleInvertY = function(): boolean
+			local nextVal = not FlightController.getInvertY()
+			FlightController.setInvertY(nextVal)
+			return nextVal
+		end,
+		onToggleMusicMute = function(): boolean
+			if onMusicMuteToggle ~= nil then
+				return onMusicMuteToggle()
+			end
+			return false
+		end,
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
 		end,
@@ -257,6 +289,7 @@ function HudController.setInFlight(inFlight: boolean)
 	isFlying = inFlight
 	if inFlight then
 		isSpectating = false
+		isRunEndVisible = false
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
@@ -277,6 +310,38 @@ function HudController.setInFlight(inFlight: boolean)
 	end
 end
 
+function HudController.triggerDamageFlash()
+	if runHud ~= nil then
+		runHud.triggerDamageFlash()
+	end
+end
+
+function HudController.triggerPickupFlash(kind: string)
+	if runHud ~= nil then
+		runHud.triggerPickupFlash(kind)
+	end
+end
+
+function HudController.triggerChainDrop()
+	if runHud ~= nil then
+		runHud.triggerChainDrop()
+	end
+end
+
+function HudController.showContractToast(label: string, reward: number)
+	if runHud ~= nil then
+		runHud.showContractToast(label, reward)
+	end
+end
+
+function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> ())
+	if runEnd ~= nil then
+		runEnd.showEmergencyRefuel(isCotD, onDone)
+	else
+		onDone()
+	end
+end
+
 function HudController.onFlightTick(state: { [string]: any })
 	if runHud ~= nil then
 		runHud.updateTick(state)
@@ -285,6 +350,7 @@ end
 
 function HudController.onRunSettled(res: { [string]: any })
 	HudController.setInFlight(false)
+	isRunEndVisible = true
 	if hub ~= nil then
 		hub.setVisible(false)
 	end

@@ -10,6 +10,7 @@
 	- Right: Live Flyers — 1-Tap Spectate list.
 ]]
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -25,6 +26,8 @@ export type HubCallbacks = {
 	onOpenShop: () -> (),
 	onCondemn: () -> (),
 	onSpectate: (number) -> (),
+	onToggleInvertY: (() -> boolean)?,
+	onToggleMusicMute: (() -> boolean)?,
 	onNotice: (string) -> (),
 }
 
@@ -69,10 +72,84 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	root.ZIndex = 4
 	root.Parent = parent
 
+	local topInset = math.max(GuiService:GetGuiInset().Y, 56)
+
+	-- Top Utility Strip (below Roblox topbar): Quick Spectate (#97), Music Mute (#90), Invert-Y Gear (#51)
+	local topUtility = Instance.new("Frame")
+	topUtility.Name = "HubTopUtility"
+	topUtility.Size = UDim2.new(1, -36, 0, 32)
+	topUtility.Position = UDim2.fromOffset(18, topInset + 4)
+	topUtility.BackgroundTransparency = 1
+	topUtility.ZIndex = 7
+	topUtility.Parent = root
+
+	local latestFlyers: { { [string]: any } } = {}
+
+	local quickSpecBtn = Instance.new("TextButton")
+	quickSpecBtn.Name = "QuickSpectateButton"
+	quickSpecBtn.Size = UDim2.fromOffset(146, 30)
+	quickSpecBtn.Position = UDim2.new(1, -372, 0, 0)
+	quickSpecBtn.BackgroundColor3 = C.CYAN
+	quickSpecBtn.Font = UiTheme.FONT_BOLD
+	quickSpecBtn.Text = "SPECTATE LIVE"
+	quickSpecBtn.TextColor3 = C.TEXT_DARK
+	quickSpecBtn.TextSize = 12
+	quickSpecBtn.ZIndex = 8
+	quickSpecBtn.Parent = topUtility
+	UiTheme.addCorner(quickSpecBtn, 8)
+	quickSpecBtn.MouseButton1Click:Connect(function()
+		if #latestFlyers > 0 and type(latestFlyers[1].userId) == "number" then
+			callbacks.onSpectate(latestFlyers[1].userId)
+		else
+			callbacks.onNotice("No other players are currently in flight.")
+		end
+	end)
+
+	local musicBtn = Instance.new("TextButton")
+	musicBtn.Name = "MusicMuteButton"
+	musicBtn.Size = UDim2.fromOffset(102, 30)
+	musicBtn.Position = UDim2.new(1, -218, 0, 0)
+	musicBtn.BackgroundColor3 = C.CARD_ROW
+	musicBtn.Font = UiTheme.FONT_BOLD
+	musicBtn.Text = "MUSIC: ON"
+	musicBtn.TextColor3 = C.TEXT_WHITE
+	musicBtn.TextSize = 11
+	musicBtn.ZIndex = 8
+	musicBtn.Parent = topUtility
+	UiTheme.addCorner(musicBtn, 8)
+	UiTheme.addStroke(musicBtn, C.BORDER_SUBTLE, 1)
+	musicBtn.MouseButton1Click:Connect(function()
+		if callbacks.onToggleMusicMute ~= nil then
+			local muted = callbacks.onToggleMusicMute()
+			musicBtn.Text = if muted then "MUSIC: OFF" else "MUSIC: ON"
+		end
+	end)
+
+	local invertBtn = Instance.new("TextButton")
+	invertBtn.Name = "InvertYGearButton"
+	invertBtn.Size = UDim2.fromOffset(108, 30)
+	invertBtn.Position = UDim2.new(1, -108, 0, 0)
+	invertBtn.BackgroundColor3 = C.CARD_ROW
+	invertBtn.Font = UiTheme.FONT_BOLD
+	invertBtn.Text = "⚙ INV-Y: OFF"
+	invertBtn.TextColor3 = C.TEXT_WHITE
+	invertBtn.TextSize = 11
+	invertBtn.ZIndex = 8
+	invertBtn.Parent = topUtility
+	UiTheme.addCorner(invertBtn, 8)
+	UiTheme.addStroke(invertBtn, C.BORDER_SUBTLE, 1)
+	invertBtn.MouseButton1Click:Connect(function()
+		if callbacks.onToggleInvertY ~= nil then
+			local inv = callbacks.onToggleInvertY()
+			invertBtn.Text = if inv then "⚙ INV-Y: ON" else "⚙ INV-Y: OFF"
+			invertBtn.BackgroundColor3 = if inv then C.ORANGE_DARK else C.CARD_ROW
+		end
+	end)
+
 	local content = Instance.new("Frame")
 	content.Name = "Columns"
-	content.Size = UDim2.new(1, -36, 1, -86)
-	content.Position = UDim2.fromOffset(18, 68)
+	content.Size = UDim2.new(1, -36, 1, -(topInset + 52))
+	content.Position = UDim2.fromOffset(18, topInset + 42)
 	content.BackgroundTransparency = 1
 	content.ZIndex = 5
 	content.Parent = root
@@ -673,10 +750,21 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			local cotdScore = if type(profile.CotDBestScore) == "number"
 				then profile.CotDBestScore
 				else 0
+			local cotdTop = 4800
+			local dailyRank = if cotdDist >= cotdTop
+				then "#1"
+				elseif cotdDist >= 2200 then "#10"
+				elseif cotdDist > 0 then string.format(
+					"#%d",
+					math.max(2, math.floor(50 - (cotdDist / 100)))
+				)
+				else "Unranked"
 			cotdStats.Text = string.format(
-				"Daily Best: %sm  |  Score: %s",
+				"Top: %sm | You: %sm - %s pts (%s)",
+				UiTheme.formatNumber(cotdTop),
 				UiTheme.formatNumber(cotdDist),
-				UiTheme.formatNumber(cotdScore)
+				UiTheme.formatNumber(cotdScore),
+				dailyRank
 			)
 
 			local pedestals = if type(state.featuredPedestals) == "table"
@@ -713,6 +801,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				else string.format("CONDEMN Lv%d", condemnLv)
 
 			local flyers = if type(state.activeFlyers) == "table" then state.activeFlyers else {}
+			latestFlyers = flyers
+			quickSpecBtn.Text = if #flyers > 0
+				then string.format("SPECTATE (%d LIVE)", #flyers)
+				else "SPECTATE LIVE"
 			refreshFlyers(flyers)
 		end,
 	}

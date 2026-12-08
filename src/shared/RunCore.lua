@@ -60,6 +60,38 @@ export type RunSummary = {
 	isFirstRun: boolean,
 }
 
+export type StepImpactEvent = {
+	segmentIndex: number,
+	partId: string,
+	hitPos: { number },
+	normal: { number },
+	outcome: DamageModel.ImpactOutcome,
+	isRicochet: boolean,
+	isRooftopScrape: boolean,
+	rubbleGain: number,
+}
+
+export type StepPickupEvent = {
+	id: string,
+	segmentIndex: number,
+	kind: CanyonGenerator.PickupKind,
+	applied: number,
+	pos: { number },
+}
+
+export type StepWallBounceEvent = {
+	pos: { number },
+	normal: { number },
+}
+
+export type StepEvents = {
+	impacts: { StepImpactEvent },
+	pickups: { StepPickupEvent },
+	wallBounce: StepWallBounceEvent?,
+	updraftEntered: boolean,
+	chainDropped: boolean,
+}
+
 export type RunState = {
 	runId: number,
 	seed: number,
@@ -84,6 +116,11 @@ export type RunState = {
 	maxIntegrity: number,
 	sputterActive: boolean,
 	rooftopGraceUntil: number,
+	fuelGraceRemaining: number,
+	ricochetVelOffset: { number },
+	updraftBoostRemaining: number,
+	panelInvulnUntil: { [string]: number },
+	stepEvents: StepEvents,
 	-- Destruction Chain
 	chainHits: number,
 	chainMultiplier: number,
@@ -192,6 +229,17 @@ function RunCore.createRun(
 		maxIntegrity = stats.maxIntegrity,
 		sputterActive = false,
 		rooftopGraceUntil = 0,
+		fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS,
+		ricochetVelOffset = { 0, 0, 0 },
+		updraftBoostRemaining = 0,
+		panelInvulnUntil = {},
+		stepEvents = {
+			impacts = {},
+			pickups = {},
+			wallBounce = nil,
+			updraftEntered = false,
+			chainDropped = false,
+		},
 		chainHits = 0,
 		chainMultiplier = 1,
 		maxChainMultiplier = 1,
@@ -256,6 +304,56 @@ function RunCore.computeFuelBurnPerSec(
 	return burn
 end
 
+local function applySteerCurve(raw: number): number
+	local mag = math.abs(raw)
+	local curved = 0.35 * mag + 0.65 * mag * mag
+	return if raw < 0 then -curved else curved
+end
+
+local function distPointToSegment(p0: { number }, p1: { number }, q: { number }): number
+	local vx = p1[1] - p0[1]
+	local vy = p1[2] - p0[2]
+	local vz = p1[3] - p0[3]
+	local lenSq = vx * vx + vy * vy + vz * vz
+	local t = 0
+	if lenSq > 1e-6 then
+		t = math.clamp(
+			((q[1] - p0[1]) * vx + (q[2] - p0[2]) * vy + (q[3] - p0[3]) * vz) / lenSq,
+			0,
+			1
+		)
+	end
+	local cx = p0[1] + vx * t
+	local cy = p0[2] + vy * t
+	local cz = p0[3] + vz * t
+	local dx = q[1] - cx
+	local dy = q[2] - cy
+	local dz = q[3] - cz
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+-- Returns the nearest uncollected fuel pickup ahead within 180 studs (for #71 chevron).
+function RunCore.findNearestFuelAhead(run: RunState): { number }?
+	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local bestPos: { number }? = nil
+	local bestDist = 180
+	for checkIdx = segIndex, segIndex + 3 do
+		local seg = run.segments[checkIdx]
+		if seg ~= nil then
+			for _, slot in seg.pickups do
+				if slot.kind == "fuel" and not run.collectedPickups[slot.id] then
+					local ahead = run.pos[3] - slot.position[3]
+					if ahead > 6 and ahead < bestDist then
+						bestDist = ahead
+						bestPos = slot.position
+					end
+				end
+			end
+		end
+	end
+	return bestPos
+end
+
 -- Advances server-authoritative flight by dt seconds using sanitized intent.
 function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if not run.active or run.ended then
@@ -266,11 +364,22 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		return true
 	end
 
+	-- Reset per-step event stream
+	run.stepEvents = {
+		impacts = {},
+		pickups = {},
+		wallBounce = nil,
+		updraftEntered = false,
+		chainDropped = false,
+	}
+
 	local f = balance.FLIGHT
 	local stats = run.stats
 
-	local steerX = math.clamp(sanitizeFinite(intent.steerX, 0), -1, 1)
-	local steerY = math.clamp(sanitizeFinite(intent.steerY, 0), -1, 1)
+	local rawSteerX = math.clamp(sanitizeFinite(intent.steerX, 0), -1, 1)
+	local rawSteerY = math.clamp(sanitizeFinite(intent.steerY, 0), -1, 1)
+	local steerX = applySteerCurve(rawSteerX)
+	local steerY = applySteerCurve(rawSteerY)
 	local throttle = math.clamp(
 		sanitizeFinite(intent.throttle, f.CRUISE_THROTTLE),
 		f.MIN_THROTTLE,
@@ -280,20 +389,23 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 
 	run.elapsed += safeDt
 
-	-- Expire Destruction Chain on empty air past window (BRIEF §6.5)
+	-- Expire Destruction Chain on empty air past window (BRIEF §6.5, #95)
 	if
 		run.chainHits > 0
 		and (run.elapsed - run.lastHitTime) > balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
 	then
+		if run.chainMultiplier > 1 then
+			run.stepEvents.chainDropped = true
+		end
 		run.chainHits = 0
 		run.chainMultiplier = 1
 	end
 
 	-- Current segment index
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
-	RunCore.ensureSegmentsAhead(run, segIndex, 4)
+	RunCore.ensureSegmentsAhead(run, segIndex, 5)
 
-	-- Check if inside a thermal updraft (BRIEF §6.4b)
+	-- Check if inside a thermal updraft (BRIEF §6.4b, #48)
 	local inUpdraft = false
 	for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
 		local seg = run.segments[checkIdx]
@@ -303,14 +415,16 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				local dz = run.pos[3] - u.position[3]
 				local horizDist = math.sqrt(dx * dx + dz * dz)
 				if
-					horizDist <= u.radius
+					horizDist <= (u.radius + f.ROCKET_RADIUS)
 					and run.pos[2] >= (u.position[2] - u.height * 0.5)
 					and run.pos[2] <= (u.position[2] + u.height * 0.5)
 				then
 					inUpdraft = true
+					run.updraftBoostRemaining = math.max(run.updraftBoostRemaining, 0.55)
 					if not run.usedUpdrafts[u.id] then
 						run.usedUpdrafts[u.id] = true
 						run.updraftsUsed += 1
+						run.stepEvents.updraftEntered = true
 					end
 					break
 				end
@@ -321,53 +435,198 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 	end
 
-	-- Target forward speed
-	local targetSpeed = stats.cruiseSpeed * throttle
-	if stats.behaviors.engine_afterburner and throttle > 1.1 then
-		targetSpeed *= 1.12
-	end
-	if inUpdraft and stats.behaviors.engine_thermal_surge then
-		targetSpeed *= 1.08
-	end
-	if airBrake then
-		targetSpeed *= stats.airBrakeStrength
+	-- Decay ricochet velocity kick (#15, #47) and updraft boost (#48)
+	local kickDecay = math.exp(-safeDt * 6.5)
+	run.ricochetVelOffset[1] *= kickDecay
+	run.ricochetVelOffset[2] *= kickDecay
+	run.ricochetVelOffset[3] *= kickDecay
+	if run.updraftBoostRemaining > 0 then
+		run.updraftBoostRemaining = math.max(0, run.updraftBoostRemaining - safeDt)
 	end
 
-	local blend = math.min(1, safeDt * 5.0 * stats.throttleResponse)
+	-- Target forward speed (#44 throttle burst, #45 air-brake, #50 fuel-empty glide)
+	local glidingEmpty = run.fuel <= 0
+	local targetSpeed = stats.cruiseSpeed * throttle
+	if glidingEmpty then
+		targetSpeed = stats.cruiseSpeed * 0.62
+	else
+		if stats.behaviors.engine_afterburner and throttle > 1.1 then
+			targetSpeed *= 1.12
+		end
+		if
+			(inUpdraft or run.updraftBoostRemaining > 0) and stats.behaviors.engine_thermal_surge
+		then
+			targetSpeed *= 1.08
+		end
+		if airBrake then
+			targetSpeed *= stats.airBrakeStrength
+		end
+	end
+
+	local blend = math.min(1, safeDt * 6.0 * stats.throttleResponse)
 	run.speed = run.speed + (targetSpeed - run.speed) * blend
 
-	local vx = steerX * stats.turnRate
-	local vy = steerY * (f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5)
-		+ f.GRAVITY_DRAG_Y
-	if inUpdraft then
-		local lift = f.UPDRAFT_LIFT_PER_SEC
+	local vx = steerX * stats.turnRate + run.ricochetVelOffset[1]
+	local pitchRate = f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5
+	local targetVy = steerY * pitchRate + f.GRAVITY_DRAG_Y
+	-- Gentle auto-leveling when vertical stick is released (#46)
+	if math.abs(rawSteerY) < 0.05 and not glidingEmpty then
+		local desiredSink = f.GRAVITY_DRAG_Y * 0.35
+		targetVy = run.vel[2] + (desiredSink - run.vel[2]) * math.min(1, safeDt * f.AUTO_LEVEL_RATE)
+	elseif glidingEmpty then
+		targetVy = steerY * (pitchRate * 0.5) - 7.5
+	end
+	if inUpdraft or run.updraftBoostRemaining > 0 then
+		local lift = if inUpdraft then f.UPDRAFT_LIFT_PER_SEC else (f.UPDRAFT_LIFT_PER_SEC * 0.55)
 		if stats.behaviors.engine_thermal_surge then
 			lift *= 1.2
 		end
-		vy += lift
+		targetVy += lift
 	end
-	local vz = -run.speed
+	local vy = targetVy + run.ricochetVelOffset[2]
+	local vz = -run.speed + run.ricochetVelOffset[3]
 
+	local p0 = { run.pos[1], run.pos[2], run.pos[3] }
 	run.vel = { vx, vy, vz }
 	run.pos[1] += vx * safeDt
 	run.pos[2] += vy * safeDt
 	run.pos[3] += vz * safeDt
 	run.distance = math.max(run.distance, -run.pos[3])
 
-	-- Soft-deflecting canyon walls & ceiling (BRIEF §6.3)
+	-- Soft-deflecting canyon walls & ceiling with bounce impulse (#47)
 	if run.pos[1] < -f.CANYON_HALF_WIDTH then
-		run.pos[1] = -f.CANYON_HALF_WIDTH
-		run.vel[1] = math.abs(run.vel[1]) * 0.4
+		run.pos[1] = -f.CANYON_HALF_WIDTH + 0.5
+		run.ricochetVelOffset[1] = f.WALL_BOUNCE_IMPULSE
+		run.vel[1] = math.abs(run.vel[1]) * 0.5 + f.WALL_BOUNCE_IMPULSE * 0.5
+		run.stepEvents.wallBounce = {
+			pos = { run.pos[1], run.pos[2], run.pos[3] },
+			normal = { 1, 0, 0 },
+		}
 	elseif run.pos[1] > f.CANYON_HALF_WIDTH then
-		run.pos[1] = f.CANYON_HALF_WIDTH
-		run.vel[1] = -math.abs(run.vel[1]) * 0.4
+		run.pos[1] = f.CANYON_HALF_WIDTH - 0.5
+		run.ricochetVelOffset[1] = -f.WALL_BOUNCE_IMPULSE
+		run.vel[1] = -math.abs(run.vel[1]) * 0.5 - f.WALL_BOUNCE_IMPULSE * 0.5
+		run.stepEvents.wallBounce = {
+			pos = { run.pos[1], run.pos[2], run.pos[3] },
+			normal = { -1, 0, 0 },
+		}
 	end
 	if run.pos[2] > f.CANYON_CEILING_Y then
-		run.pos[2] = f.CANYON_CEILING_Y
-		run.vel[2] = -math.abs(run.vel[2]) * 0.3
+		run.pos[2] = f.CANYON_CEILING_Y - 0.5
+		run.ricochetVelOffset[2] = -f.WALL_BOUNCE_IMPULSE * 0.7
+		run.vel[2] = -math.abs(run.vel[2]) * 0.4
+		run.stepEvents.wallBounce = {
+			pos = { run.pos[1], run.pos[2], run.pos[3] },
+			normal = { 0, -1, 0 },
+		}
 	end
 
-	-- Fuel burn + 15% sputter flag (BRIEF §6.6)
+	local p1 = { run.pos[1], run.pos[2], run.pos[3] }
+
+	-- Server-authoritative swept spherecast against structure parts (#11, #12, #15, #17, #20)
+	local sweptHits: {
+		{
+			segmentIndex: number,
+			partId: string,
+			t: number,
+			hitPos: { number },
+			normal: { number },
+			partSpec: DamageModel.FieldPartSpec,
+		}
+	} =
+		{}
+	for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
+		local runtime = run.runtimes[checkIdx]
+		if runtime ~= nil then
+			for _, partId in runtime.partOrder do
+				local partState = runtime.parts[partId]
+				if partState ~= nil and not partState.broken then
+					local invulnKey = string.format("%d:%s", checkIdx, partId)
+					if run.elapsed >= (run.panelInvulnUntil[invulnKey] or 0) then
+						local hit, t, hitPos, normal = HitDetection.sweepSphereAABB(
+							p0,
+							p1,
+							f.ROCKET_RADIUS,
+							partState.spec.position,
+							partState.spec.size
+						)
+						if hit then
+							table.insert(sweptHits, {
+								segmentIndex = checkIdx,
+								partId = partId,
+								t = t,
+								hitPos = hitPos,
+								normal = normal,
+								partSpec = partState.spec,
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if #sweptHits > 1 then
+		table.sort(sweptHits, function(a, b)
+			return a.t < b.t
+		end)
+	end
+
+	local resolvedCount = 0
+	for _, h in sweptHits do
+		if run.ended or resolvedCount >= 3 then
+			break
+		end
+		local invulnKey = string.format("%d:%s", h.segmentIndex, h.partId)
+		local outcome = RunCore.reportImpact(run, h.segmentIndex, h.partId, nil, h.normal)
+		if outcome ~= nil then
+			resolvedCount += 1
+			run.panelInvulnUntil[invulnKey] = run.elapsed + f.PANEL_INVULN_SECONDS
+
+			local isRooftopScrape = h.normal[2] > 0.55
+			if isRooftopScrape then
+				-- Rooftop scrape deals normal impact damage and glides above the roof (#17)
+				local roofTop = h.partSpec.position[2]
+					+ h.partSpec.size[2] * 0.5
+					+ f.ROCKET_RADIUS
+					+ 0.35
+				if run.pos[2] < roofTop then
+					run.pos[2] = roofTop
+				end
+				run.ricochetVelOffset[2] = math.max(run.ricochetVelOffset[2], 12)
+				run.rooftopGraceUntil = run.elapsed + f.ROOFTOP_GRACE_SECONDS
+			end
+
+			local isRicochet = (outcome.reaction == "deflect" or outcome.reaction == "crack")
+				and (outcome.materialId == "stone" or outcome.materialId == "steel")
+			if isRicochet then
+				-- Visible ricochet deflection kick on shallow stone/steel graze (#15)
+				local nx, ny = h.normal[1], h.normal[2]
+				if math.abs(nx) < 0.15 and math.abs(ny) < 0.15 then
+					nx = if run.pos[1] >= h.partSpec.position[1] then 0.85 else -0.85
+					ny = 0.35
+				end
+				run.ricochetVelOffset[1] += nx * 36
+				run.ricochetVelOffset[2] += ny * 24
+			end
+
+			local rubbleGain = math.floor(
+				outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5
+			)
+			table.insert(run.stepEvents.impacts, {
+				segmentIndex = h.segmentIndex,
+				partId = h.partId,
+				hitPos = h.hitPos,
+				normal = h.normal,
+				outcome = outcome,
+				isRicochet = isRicochet,
+				isRooftopScrape = isRooftopScrape,
+				rubbleGain = rubbleGain,
+			})
+		end
+	end
+
+	-- Fuel burn + 15% sputter flag (BRIEF §6.6, #50)
 	local burn = RunCore.computeFuelBurnPerSec(stats, throttle, airBrake, inUpdraft) * safeDt
 	run.fuel = math.max(0, run.fuel - burn)
 	run.sputterActive = (run.fuel / math.max(1, run.maxFuel)) <= f.SPUTTER_FUEL_RATIO
@@ -377,33 +636,48 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		run.integrity = math.min(run.maxIntegrity, run.integrity + stats.hullRegenPerSec * safeDt)
 	end
 
-	-- Auto-collect nearby pickups within Guidance magnet radius (server-authoritative)
+	-- Auto-collect nearby pickups via swept capsule distance (#16 forgiving magnet)
 	for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
 		local seg = run.segments[checkIdx]
 		if seg ~= nil then
 			for _, slot in seg.pickups do
 				if slot.kind ~= "empty" and not run.collectedPickups[slot.id] then
-					local dx = run.pos[1] - slot.position[1]
-					local dy = run.pos[2] - slot.position[2]
-					local dz = run.pos[3] - slot.position[3]
-					local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+					local d = distPointToSegment(p0, p1, slot.position)
 					if d <= stats.magnetRadius then
-						RunCore.collectPickup(run, slot.id, checkIdx)
+						local collected, kind, applied =
+							RunCore.collectPickup(run, slot.id, checkIdx)
+						if collected then
+							table.insert(run.stepEvents.pickups, {
+								id = slot.id,
+								segmentIndex = checkIdx,
+								kind = kind :: CanyonGenerator.PickupKind,
+								applied = applied,
+								pos = slot.position,
+							})
+						end
 					end
 				end
 			end
 		end
 	end
 
-	-- Check the exact 3 run-end conditions (BRIEF §4A.5, §6.6)
+	-- Recover grace glide if player grabbed fuel mid-glide (#50)
+	if run.fuel > 0 then
+		run.fuelGraceRemaining = f.FUEL_GRACE_GLIDE_SECONDS
+	end
+
+	-- Check the exact 3 run-end conditions (BRIEF §4A.5, §6.6, #50)
 	if run.pos[2] <= f.GROUND_LETHAL_Y and run.elapsed > run.rooftopGraceUntil then
 		run.pos[2] = f.GROUND_LETHAL_Y
 		RunCore.endRun(run, "ground")
 		return false
 	end
 	if run.fuel <= 0 then
-		RunCore.endRun(run, "fuel")
-		return false
+		run.fuelGraceRemaining -= safeDt
+		if run.fuelGraceRemaining <= 0 then
+			RunCore.endRun(run, "fuel")
+			return false
+		end
 	end
 	if run.integrity <= 0 then
 		RunCore.endRun(run, "integrity")
@@ -648,6 +922,7 @@ function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 		run.maxFuel,
 		run.fuel + run.maxFuel * balance.EMERGENCY_REFUEL.FUEL_RESTORE_FRACTION
 	)
+	run.fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS
 	run.integrity = math.min(
 		run.maxIntegrity,
 		run.integrity + run.maxIntegrity * balance.EMERGENCY_REFUEL.HULL_RESTORE_FRACTION

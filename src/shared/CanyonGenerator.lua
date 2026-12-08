@@ -232,19 +232,69 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 
 	local prefix = string.format("teach_%d_", segmentIndex)
 
-	-- Glass-only archway right on the natural flight line (Y=18..30, safe high altitude)
+	-- Wide, inviting glass archway right on the center line so new players
+	-- immediately shatter glass in the first 2-3 seconds (#64)
+	local archZ = zStart - 28
+	table.insert(
+		parts,
+		makePart(
+			prefix .. "arch_post_L",
+			"support",
+			"wood",
+			{ -10, 20, archZ },
+			{ 2.4, 18, 2.4 },
+			true,
+			true,
+			false,
+			{},
+			1,
+			nil
+		)
+	)
+	table.insert(
+		parts,
+		makePart(
+			prefix .. "arch_post_R",
+			"support",
+			"wood",
+			{ 10, 20, archZ },
+			{ 2.4, 18, 2.4 },
+			true,
+			true,
+			false,
+			{},
+			1,
+			nil
+		)
+	)
 	table.insert(
 		parts,
 		makePart(
 			prefix .. "glass_center",
 			"wall",
 			"glass",
-			{ 0, 22, zMid },
-			{ 14, 10, 2.2 },
+			{ 0, 22, archZ },
+			{ 17.5, 13, 2.2 },
 			false,
 			false,
 			false,
-			{},
+			{ prefix .. "arch_post_L", prefix .. "arch_post_R" },
+			1,
+			nil
+		)
+	)
+	table.insert(
+		parts,
+		makePart(
+			prefix .. "arch_header",
+			"roof",
+			"glass",
+			{ 0, 30, archZ },
+			{ 22.5, 2.6, 3.2 },
+			false,
+			false,
+			false,
+			{ prefix .. "arch_post_L", prefix .. "arch_post_R" },
 			1,
 			nil
 		)
@@ -255,8 +305,8 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 			prefix .. "glass_left",
 			"wall",
 			"glass",
-			{ -16, 22, zMid - 14 },
-			{ 10, 10, 2.2 },
+			{ -18, 24, zMid - 16 },
+			{ 11, 11, 2.2 },
 			false,
 			false,
 			false,
@@ -352,7 +402,315 @@ function CanyonGenerator.generateSegment(
 	local safeMinY = balance.FLIGHT.GROUND_LETHAL_Y + 6.5 -- reachable legal geometry above ground
 	local safeMaxY = balance.FLIGHT.CANYON_CEILING_Y - 14
 
-	local function addBuildingUnit(
+	-- Varied multi-story & themed architectural templates (#53-#58, #61, #63)
+	local function addMultiStoryTower(
+		unitIdx: number,
+		cx: number,
+		cz: number,
+		matId: string,
+		stories: number,
+		hasCore: boolean
+	)
+		structureCount += 1
+		local u = string.format("%stwr%d_", prefix, unitIdx)
+		local storyH = 10
+		local w = if stories >= 4 then 15 else 13
+		local prevSupL = ""
+		local prevSupR = ""
+		local topRoof = ""
+
+		for s = 1, stories do
+			local yMid = (s - 1) * storyH + storyH * 0.5
+			local supL = string.format("%ss%d_supL", u, s)
+			local supR = string.format("%ss%d_supR", u, s)
+			local facade = string.format("%ss%d_win", u, s)
+			local slab = string.format("%ss%d_slab", u, s)
+			local deps: { string } = if s == 1 then {} else { prevSupL, prevSupR }
+
+			table.insert(
+				parts,
+				makePart(
+					supL,
+					"support",
+					matId,
+					{ cx - w * 0.45, yMid, cz },
+					{ 2.6, storyH, 2.8 },
+					true,
+					s == 1,
+					false,
+					deps,
+					s,
+					nil
+				)
+			)
+			table.insert(
+				parts,
+				makePart(
+					supR,
+					"support",
+					matId,
+					{ cx + w * 0.45, yMid, cz },
+					{ 2.6, storyH, 2.8 },
+					true,
+					s == 1,
+					false,
+					deps,
+					s,
+					nil
+				)
+			)
+			local facadeMat = if themeId == "downtown" or s >= 2 then "glass" else matId
+			table.insert(
+				parts,
+				makePart(
+					facade,
+					"wall",
+					facadeMat,
+					{ cx, yMid, cz + 2.4 },
+					{ w - 3.0, storyH - 1.5, 2.0 },
+					false,
+					false,
+					false,
+					{ supL, supR },
+					s,
+					nil
+				)
+			)
+			table.insert(
+				parts,
+				makePart(
+					slab,
+					"roof",
+					matId,
+					{ cx, s * storyH + 0.8, cz },
+					{ w + 1.4, 2.0, 7.6 },
+					false,
+					false,
+					false,
+					{ supL, supR },
+					s + 1,
+					nil
+				)
+			)
+			prevSupL = supL
+			prevSupR = supR
+			topRoof = slab
+		end
+
+		if hasCore then
+			local topY = stories * storyH + 5.8
+			table.insert(
+				parts,
+				makePart(
+					u .. "core",
+					"core",
+					matId,
+					{ cx, math.min(safeMaxY, topY), cz },
+					{ 6.5, 6.5, 6.5 },
+					false,
+					true,
+					true,
+					{ topRoof },
+					stories + 1,
+					band.coreValueMult
+				)
+			)
+		end
+	end
+
+	local function addOverheadBridge(unitIdx: number, cz: number, matId: string, hasCore: boolean)
+		structureCount += 1
+		local u = string.format("%sbr%d_", prefix, unitIdx)
+		local deckY = 24 + CanyonGenerator.nextInt(rng, 0, 12)
+		local pierL = u .. "pierL"
+		local pierR = u .. "pierR"
+		local span = u .. "span"
+		local truss = u .. "truss"
+
+		table.insert(
+			parts,
+			makePart(
+				pierL,
+				"support",
+				matId,
+				{ -26, deckY * 0.5, cz },
+				{ 4.0, deckY, 4.5 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				pierR,
+				"support",
+				matId,
+				{ 26, deckY * 0.5, cz },
+				{ 4.0, deckY, 4.5 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				span,
+				"roof",
+				matId,
+				{ 0, deckY + 1.5, cz },
+				{ 56, 3.0, 8.0 },
+				false,
+				false,
+				false,
+				{ pierL, pierR },
+				2,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				truss,
+				"wall",
+				"glass",
+				{ 0, deckY + 8.5, cz },
+				{ 36, 10, 2.2 },
+				false,
+				false,
+				false,
+				{ span },
+				2,
+				nil
+			)
+		)
+		if hasCore then
+			table.insert(
+				parts,
+				makePart(
+					u .. "core",
+					"core",
+					matId,
+					{ 0, math.min(safeMaxY, deckY + 16), cz },
+					{ 7.0, 7.0, 7.0 },
+					false,
+					true,
+					true,
+					{ span },
+					3,
+					band.coreValueMult
+				)
+			)
+		end
+	end
+
+	local function addWaterTowerOrBillboard(
+		unitIdx: number,
+		cx: number,
+		cz: number,
+		matId: string,
+		isLandmark: boolean
+	)
+		structureCount += 1
+		local u = string.format("%swt%d_", prefix, unitIdx)
+		local legH = if isLandmark then 28 else 20
+		local legL = u .. "legL"
+		local legR = u .. "legR"
+		local deck = u .. "deck"
+
+		table.insert(
+			parts,
+			makePart(
+				legL,
+				"support",
+				"steel",
+				{ cx - 5.5, legH * 0.5, cz },
+				{ 2.2, legH, 2.2 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				legR,
+				"support",
+				"steel",
+				{ cx + 5.5, legH * 0.5, cz },
+				{ 2.2, legH, 2.2 },
+				true,
+				true,
+				false,
+				{},
+				1,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				deck,
+				"roof",
+				matId,
+				{ cx, legH + 1.2, cz },
+				{ 15, 2.2, 8.5 },
+				false,
+				false,
+				false,
+				{ legL, legR },
+				2,
+				nil
+			)
+		)
+		if isLandmark then
+			table.insert(
+				parts,
+				makePart(
+					u .. "core",
+					"core",
+					matId,
+					{ cx, legH + 8.0, cz },
+					{ 9.0, 10.5, 9.0 },
+					false,
+					true,
+					true,
+					{ deck },
+					2,
+					band.coreValueMult * 1.25
+				)
+			)
+		else
+			table.insert(
+				parts,
+				makePart(
+					u .. "billboard",
+					"wall",
+					"glass",
+					{ cx, legH + 7.5, cz + 2.0 },
+					{ 16, 9.5, 2.0 },
+					false,
+					false,
+					false,
+					{ deck },
+					2,
+					nil
+				)
+			)
+		end
+	end
+
+	local function addSuburbiaOrStorefront(
 		unitIdx: number,
 		cx: number,
 		cz: number,
@@ -360,21 +718,22 @@ function CanyonGenerator.generateSegment(
 		hasCore: boolean
 	)
 		structureCount += 1
-		local u = string.format("%su%d_", prefix, unitIdx)
+		local u = string.format("%sshop%d_", prefix, unitIdx)
 		local supL = u .. "supL"
 		local supR = u .. "supR"
-		local wallF = u .. "wallF"
+		local frontGlass = u .. "glass"
+		local awning = u .. "awning"
 		local roof = u .. "roof"
 
-		local baseY = 6
+		local h = if themeId == "main_street" then 16 else 12
 		table.insert(
 			parts,
 			makePart(
 				supL,
 				"support",
 				matId,
-				{ cx - 5, baseY, cz },
-				{ 2.5, 12, 2.5 },
+				{ cx - 6, h * 0.5, cz },
+				{ 2.6, h, 3.0 },
 				true,
 				true,
 				false,
@@ -389,8 +748,8 @@ function CanyonGenerator.generateSegment(
 				supR,
 				"support",
 				matId,
-				{ cx + 5, baseY, cz },
-				{ 2.5, 12, 2.5 },
+				{ cx + 6, h * 0.5, cz },
+				{ 2.6, h, 3.0 },
 				true,
 				true,
 				false,
@@ -402,11 +761,27 @@ function CanyonGenerator.generateSegment(
 		table.insert(
 			parts,
 			makePart(
-				wallF,
+				frontGlass,
 				"wall",
 				"glass",
-				{ cx, baseY + 1, cz + 2.5 },
-				{ 8, 10, 2.0 },
+				{ cx, h * 0.5, cz + 2.8 },
+				{ 9.6, h - 2.0, 2.0 },
+				false,
+				false,
+				false,
+				{ supL, supR },
+				2,
+				nil
+			)
+		)
+		table.insert(
+			parts,
+			makePart(
+				awning,
+				"prop",
+				"wood",
+				{ cx, h * 0.65, cz + 4.8 },
+				{ 13, 1.4, 3.4 },
 				false,
 				false,
 				false,
@@ -421,8 +796,8 @@ function CanyonGenerator.generateSegment(
 				roof,
 				"roof",
 				matId,
-				{ cx, baseY + 7, cz },
-				{ 13, 2.2, 7 },
+				{ cx, h + 1.4, cz },
+				{ 15, 2.6, 8.2 },
 				false,
 				false,
 				false,
@@ -438,8 +813,8 @@ function CanyonGenerator.generateSegment(
 					u .. "core",
 					"core",
 					matId,
-					{ cx, baseY + 11.5, cz },
-					{ 5, 5, 5 },
+					{ cx, h + 6.0, cz },
+					{ 6.0, 6.0, 6.0 },
 					false,
 					true,
 					true,
@@ -459,22 +834,49 @@ function CanyonGenerator.generateSegment(
 		baseUnits = math.min(5, baseUnits + 1)
 	end
 
+	-- Landmark set-pieces every ~300-400m (every 5th segment) or landmark_setpiece (#58)
+	local isLandmarkSeg = (archetypeId == "landmark_setpiece") or (segmentIndex % 5 == 0)
+
 	for i = 1, baseUnits do
 		local fracZ = (i - 0.5) / baseUnits
 		local cz = zStart - (8 + fracZ * (segLen - 16))
 		local cx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * halfW
 		if archetypeId == "street_row" then
-			cx = if i % 2 == 0 then 16 else -16
+			cx = if i % 2 == 0 then 18 else -18
 		elseif archetypeId == "pickup_slalom" then
-			cx = if i % 2 == 0 then 20 else -20
-		elseif archetypeId == "landmark_setpiece" and i == 1 then
+			cx = if i % 2 == 0 then 22 else -22
+		elseif archetypeId == "breather_gap" then
+			cx = if segmentIndex % 2 == 0 then 26 else -26
+		elseif isLandmarkSeg and i == 1 then
 			cx = 0
 		end
 		local matId = pickMaterial(rng, band.materialWeights)
-		local hasCore = (archetypeId == "landmark_setpiece" and i == 1)
+		local hasCore = (isLandmarkSeg and i == 1)
 			or (archetypeId == "tower_cluster" and i == baseUnits)
 			or (i == baseUnits and CanyonGenerator.nextFloat(rng) < 0.35)
-		addBuildingUnit(i, cx, cz, matId, hasCore)
+
+		if (archetypeId == "skyway_arch" or archetypeId == "bridge_span") and i == 1 then
+			addOverheadBridge(i, cz, matId, hasCore)
+		elseif isLandmarkSeg and i == 1 then
+			if (segmentIndex % 2) == 0 then
+				addWaterTowerOrBillboard(i, 0, cz, matId, true)
+			else
+				addMultiStoryTower(i, 0, cz, matId, 4, true)
+			end
+		elseif archetypeId == "scaffold_field" or themeId == "construction" then
+			addWaterTowerOrBillboard(i, cx, cz, matId, hasCore)
+		elseif themeId == "downtown" or archetypeId == "tower_cluster" then
+			local stories = CanyonGenerator.nextInt(rng, 2, 5)
+			addMultiStoryTower(i, cx, cz, matId, stories, hasCore)
+		elseif themeId == "suburbia" or themeId == "main_street" then
+			if i % 2 == 0 then
+				addMultiStoryTower(i, cx, cz, matId, CanyonGenerator.nextInt(rng, 2, 3), hasCore)
+			else
+				addSuburbiaOrStorefront(i, cx, cz, matId, hasCore)
+			end
+		else
+			addMultiStoryTower(i, cx, cz, matId, CanyonGenerator.nextInt(rng, 2, 4), hasCore)
+		end
 	end
 
 	-- Environmental toy: chain-reaction propane explosive prop (BRIEF §6.4b)
@@ -574,6 +976,40 @@ function CanyonGenerator.generateSegment(
 			val = balance.PICKUPS.SHIELD_CELL_BASE_RESTORE * band.scarcityMult
 		elseif slotKind == "score" then
 			val = math.floor(balance.PICKUPS.SCORE_CELL_BASE_RUBBLE * band.coreValueMult + 0.5)
+		end
+
+		-- Risk-priced pocket: place a destructible glass barrier in front of risk pickups (#60)
+		if lineType == "risk" and slotKind ~= "empty" then
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "risk_glass",
+					"wall",
+					"glass",
+					{ px, math.max(safeMinY + 2, py), pz + 6.5 },
+					{ 10, 9, 2.0 },
+					false,
+					false,
+					false,
+					{},
+					1,
+					nil
+				)
+			)
+		end
+
+		-- Prevent pickups from spawning clipped inside solid roofs/parts (#73)
+		for _, pSpec in parts do
+			local hx = pSpec.size[1] * 0.5 + 3.2
+			local hy = pSpec.size[2] * 0.5 + 3.2
+			local hz = pSpec.size[3] * 0.5 + 3.2
+			if
+				math.abs(px - pSpec.position[1]) <= hx
+				and math.abs(py - pSpec.position[2]) <= hy
+				and math.abs(pz - pSpec.position[3]) <= hz
+			then
+				py = math.min(safeMaxY, pSpec.position[2] + pSpec.size[2] * 0.5 + 5.5)
+			end
 		end
 
 		local slot: PickupSlotSpec = {
