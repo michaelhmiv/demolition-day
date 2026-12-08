@@ -227,3 +227,10 @@ PR #7 merged to main as 7931e89 after CI run 48181717207 went GREEN on the type-
 Supervisor built main @ 7931e89 with Rojo 7.7.1 and published **place version 8** via the connector helper (HTTP 200). Version-pinned SelfTest on v8 (task f8c0695f): **6 passed / 1 failed — §9B.8 teaching stretch invariant failed. SHIP GATE NOT PASSED; delivery held.**
 
 **Plain-language diagnosis:** Fix Pass row #64's new teaching archway in `CanyonGenerator.generateTeachingSegment` builds its two arch support posts out of **wood**, but segment 1 of the teaching stretch is under a standing Brief §3 / §9B.8 invariant: glass-ONLY (the check fails on any non-glass part in segment 1). The wood frame that teaches integrity cost already lives on segment 2, where it belongs. **Fix direction (for Neon, narrow task AGY_TASK_FIX1_TEACH.md):** make both arch posts glass — the archway stays a wide inviting glass archway on the center line (row #64 satisfied in full) and the glass-only invariant is restored. No other behavior changes. After the fix: supervisor commits/pushes, watches CI, merges on green, rebuilds, publishes v9, re-runs version-pinned SelfTest requiring failed = 0, then delivers.
+
+## Builder Teaching-Fix Note — 2026-12-08 ~18:13 ET (Fix Pass 1, SelfTest §9B.8, v8 task f8c0695f)
+
+Fixed the §9B.8 teaching stretch glass-only invariant failure at the source (SelfTest untouched):
+- `src/shared/CanyonGenerator.lua` (`generateTeachingSegment`): changed both teaching archway support posts (`arch_post_L` and `arch_post_R`) from `"wood"` to `"glass"`. Preserved all positions, sizes, load-bearing flags, `supportedBy` wiring, and all other parts including the segment-2 `wood_frame`.
+
+**Verification:** `grep -n '"wood"' src/shared/CanyonGenerator.lua` confirms no `"wood"` in `generateTeachingSegment`'s segment-1 arch (only segment-2 `wood_frame` at line 336 remains inside `generateTeachingSegment`); pinned StyLua 2.6.0 (`--check`) and Selene 0.33.0 pass clean (0 errors, 0 warnings) over `src/` and `tests/`. Tree left uncommitted for supervisor commit/push, CI, rebuild, publish, and SelfTest re-run.

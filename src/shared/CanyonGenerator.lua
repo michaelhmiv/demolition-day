@@ -240,7 +240,7 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 		makePart(
 			prefix .. "arch_post_L",
 			"support",
-			"wood",
+			"glass",
 			{ -10, 20, archZ },
 			{ 2.4, 18, 2.4 },
 			true,
@@ -256,7 +256,7 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 		makePart(
 			prefix .. "arch_post_R",
 			"support",
-			"wood",
+			"glass",
 			{ 10, 20, archZ },
 			{ 2.4, 18, 2.4 },
 			true,
