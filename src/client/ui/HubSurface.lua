@@ -760,9 +760,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				)
 				else "Unranked"
 			cotdStats.Text = string.format(
-				"Top: %sm | You: %sm (%s)",
+				"Top: %sm | You: %sm - %s pts (%s)",
 				UiTheme.formatNumber(cotdTop),
 				UiTheme.formatNumber(cotdDist),
+				UiTheme.formatNumber(cotdScore),
 				dailyRank
 			)
 
