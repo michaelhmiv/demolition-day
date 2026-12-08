@@ -80,7 +80,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local fuelTrack = Instance.new("Frame")
 	fuelTrack.Name = "Track"
 	fuelTrack.Size = UDim2.new(1, -24, 0, 16)
-	fuelTrack.Position = UDim2.new(0, 12, 0, 32)
+	fuelTrack.Position = UDim2.fromOffset(12, 32)
 	fuelTrack.BackgroundColor3 = C.PANEL_NAVY
 	fuelTrack.ClipsDescendants = true
 	fuelTrack.Parent = fuelCard
@@ -141,7 +141,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local hullTrack = Instance.new("Frame")
 	hullTrack.Name = "Track"
 	hullTrack.Size = UDim2.new(1, -24, 0, 16)
-	hullTrack.Position = UDim2.new(0, 12, 0, 32)
+	hullTrack.Position = UDim2.fromOffset(12, 32)
 	hullTrack.BackgroundColor3 = C.PANEL_NAVY
 	hullTrack.ClipsDescendants = true
 	hullTrack.Parent = hullCard

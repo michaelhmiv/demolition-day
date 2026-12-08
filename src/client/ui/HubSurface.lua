@@ -82,7 +82,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	local leftCol = Instance.new("Frame")
 	leftCol.Name = "LeftColumn"
-	leftCol.Size = UDim2.new(0.295, 0, 1, 0)
+	leftCol.Size = UDim2.fromScale(0.295, 1)
 	leftCol.BackgroundTransparency = 1
 	leftCol.ZIndex = 5
 	leftCol.Parent = content
@@ -191,7 +191,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	local centerCol = Instance.new("Frame")
 	centerCol.Name = "CenterColumn"
-	centerCol.Size = UDim2.new(0.38, 0, 1, 0)
+	centerCol.Size = UDim2.fromScale(0.38, 1)
 	centerCol.Position = UDim2.fromScale(0.31, 0)
 	centerCol.BackgroundTransparency = 1
 	centerCol.ZIndex = 5
@@ -227,8 +227,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	pedestalsGridFrame.Parent = pedestalsCard
 
 	local pedestalsGrid = Instance.new("UIGridLayout")
-	pedestalsGrid.CellSize = UDim2.new(0.485, 0, 0.48, 0)
-	pedestalsGrid.CellPadding = UDim2.new(0.03, 0, 0.04, 0)
+	pedestalsGrid.CellSize = UDim2.fromScale(0.485, 0.48)
+	pedestalsGrid.CellPadding = UDim2.fromScale(0.03, 0.04)
 	pedestalsGrid.SortOrder = Enum.SortOrder.LayoutOrder
 	pedestalsGrid.Parent = pedestalsGridFrame
 
@@ -243,7 +243,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	local garageBtn = Instance.new("TextButton")
 	garageBtn.Name = "GarageButton"
-	garageBtn.Size = UDim2.new(0.64, 0, 1, 0)
+	garageBtn.Size = UDim2.fromScale(0.64, 1)
 	garageBtn.BackgroundColor3 = C.BLUE
 	garageBtn.Font = UiTheme.FONT_BOLD
 	garageBtn.Text = "ROCKET GARAGE / UPGRADES"
@@ -275,7 +275,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	local condemnBtn = Instance.new("TextButton")
 	condemnBtn.Name = "CondemnButton"
-	condemnBtn.Size = UDim2.new(0.33, 0, 1, 0)
+	condemnBtn.Size = UDim2.fromScale(0.33, 1)
 	condemnBtn.Position = UDim2.fromScale(0.67, 0)
 	condemnBtn.BackgroundColor3 = C.CARD_ROW
 	condemnBtn.Font = UiTheme.FONT_BOLD
@@ -301,7 +301,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	local launchBtn = Instance.new("TextButton")
 	launchBtn.Name = "LaunchButton"
-	launchBtn.Size = UDim2.new(0.58, 0, 1, 0)
+	launchBtn.Size = UDim2.fromScale(0.58, 1)
 	launchBtn.BackgroundColor3 = C.GREEN
 	launchBtn.Text = ""
 	launchBtn.ZIndex = 6
@@ -340,7 +340,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	local frenzyBtn = Instance.new("TextButton")
 	frenzyBtn.Name = "FrenzyButton"
-	frenzyBtn.Size = UDim2.new(0.39, 0, 1, 0)
+	frenzyBtn.Size = UDim2.fromScale(0.39, 1)
 	frenzyBtn.Position = UDim2.fromScale(0.61, 0)
 	frenzyBtn.BackgroundColor3 = C.PURPLE
 	frenzyBtn.Text = ""
@@ -381,7 +381,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	local rightCol = Instance.new("Frame")
 	rightCol.Name = "RightColumn"
-	rightCol.Size = UDim2.new(0.295, 0, 1, 0)
+	rightCol.Size = UDim2.fromScale(0.295, 1)
 	rightCol.Position = UDim2.fromScale(0.705, 0)
 	rightCol.BackgroundColor3 = C.CARD_DARK
 	rightCol.ZIndex = 5

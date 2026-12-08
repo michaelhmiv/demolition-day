@@ -55,7 +55,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local modal = Instance.new("Frame")
 	modal.Name = "Modal"
-	modal.Size = UDim2.new(0.72, 0, 0.88, 0)
+	modal.Size = UDim2.fromScale(0.72, 0.88)
 	modal.AnchorPoint = Vector2.new(0.5, 0.5)
 	modal.Position = UDim2.fromScale(0.5, 0.5)
 	modal.BackgroundColor3 = C.PANEL_NAVY
@@ -129,7 +129,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		row.Parent = rowsFrame
 
 		local left = Instance.new("TextLabel")
-		left.Size = UDim2.new(0.54, 0, 1, 0)
+		left.Size = UDim2.fromScale(0.54, 1)
 		left.BackgroundTransparency = 1
 		left.Font = UiTheme.FONT_BOLD
 		left.Text = leftText
@@ -140,7 +140,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		left.Parent = row
 
 		local right = Instance.new("TextLabel")
-		right.Size = UDim2.new(0.46, 0, 1, 0)
+		right.Size = UDim2.fromScale(0.46, 1)
 		right.Position = UDim2.fromScale(0.54, 0)
 		right.BackgroundTransparency = 1
 		right.Font = UiTheme.FONT_BOLD
@@ -213,7 +213,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local contractCard = Instance.new("Frame")
 	contractCard.Name = "ContractCard"
-	contractCard.Size = UDim2.new(0.485, 0, 1, 0)
+	contractCard.Size = UDim2.fromScale(0.485, 1)
 	contractCard.BackgroundColor3 = C.GREEN_DARK
 	contractCard.Visible = false
 	contractCard.ZIndex = 12
@@ -248,7 +248,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local offerBtn = Instance.new("TextButton")
 	offerBtn.Name = "Offer2xButton"
-	offerBtn.Size = UDim2.new(0.485, 0, 1, 0)
+	offerBtn.Size = UDim2.fromScale(0.485, 1)
 	offerBtn.Position = UDim2.fromScale(0.515, 0)
 	offerBtn.BackgroundColor3 = C.PURPLE_DARK
 	offerBtn.Text = ""
@@ -297,7 +297,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local flyBtn = Instance.new("TextButton")
 	flyBtn.Name = "FlyAgainButton"
-	flyBtn.Size = UDim2.new(0.48, 0, 1, 0)
+	flyBtn.Size = UDim2.fromScale(0.48, 1)
 	flyBtn.BackgroundColor3 = C.GREEN
 	flyBtn.Text = ""
 	flyBtn.ZIndex = 12
@@ -334,7 +334,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local hubBtn = Instance.new("TextButton")
 	hubBtn.Name = "HubUpgradesButton"
-	hubBtn.Size = UDim2.new(0.48, 0, 1, 0)
+	hubBtn.Size = UDim2.fromScale(0.48, 1)
 	hubBtn.Position = UDim2.fromScale(0.52, 0)
 	hubBtn.BackgroundColor3 = C.BLUE
 	hubBtn.Text = ""

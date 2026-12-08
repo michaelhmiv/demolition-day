@@ -124,7 +124,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	UiTheme.addStroke(header, C.BORDER_SUBTLE, 2)
 
 	local headerTitle = Instance.new("TextLabel")
-	headerTitle.Size = UDim2.new(0.55, 0, 1, 0)
+	headerTitle.Size = UDim2.fromScale(0.55, 1)
 	headerTitle.Position = UDim2.fromOffset(18, 0)
 	headerTitle.BackgroundTransparency = 1
 	headerTitle.Font = UiTheme.FONT_BOLD
@@ -274,7 +274,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		local meta = TRACK_META[trackId]
 		local btn = Instance.new("TextButton")
 		btn.Name = "Tab_" .. trackId
-		btn.Size = UDim2.new(0.238, 0, 1, 0)
+		btn.Size = UDim2.fromScale(0.238, 1)
 		btn.Position = UDim2.fromScale((idx - 1) * 0.254, 0)
 		btn.BackgroundColor3 = C.CARD_DARK
 		btn.Font = UiTheme.FONT_BOLD
@@ -632,7 +632,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				statLbl.Parent = row
 
 				local lvlLbl = Instance.new("TextLabel")
-				lvlLbl.Size = UDim2.new(0.20, 0, 1, 0)
+				lvlLbl.Size = UDim2.fromScale(0.20, 1)
 				lvlLbl.Position = UDim2.fromScale(0.54, 0)
 				lvlLbl.BackgroundTransparency = 1
 				lvlLbl.Font = UiTheme.FONT_BOLD
