@@ -1,0 +1,13 @@
+# Selene configuration — https://kampfkarren.github.io/selene/
+# The shipped code (src/) targets the Roblox standard library. The Lune test
+# harness (tests/) deliberately uses only base Luau globals, so the same std
+# covers it.
+std = "roblox"
+
+# Pin the Roblox standard library to the committed roblox.yml in this repo
+# instead of letting selene refetch and regenerate it on a timer. This makes
+# lint deterministic and offline-capable. Refresh it deliberately with:
+#   selene generate-roblox-std
+# and commit the updated roblox.yml (expect a large diff — it is generated
+# from Roblox's published API dump).
+roblox-std-source = "pinned"

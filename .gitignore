@@ -1,0 +1,15 @@
+# Rojo build artifacts
+*.rbxl
+*.rbxlx
+sourcemap.json
+
+# Downloaded by CI for the luau-lsp gate (pinned to the luau-lsp release tag)
+globalTypes.d.luau
+
+# Wally-installed packages
+Packages/
+ServerPackages/
+
+# Editor / OS noise
+.DS_Store
+.vscode/

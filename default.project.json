@@ -1,0 +1,1 @@
+{"name":"roblox-pipeline","tree":{"$className":"DataModel","Lighting":{},"ReplicatedStorage":{"Shared":{"$path":"src/shared"}},"ServerScriptService":{"Server":{"$path":"src/server"}},"SoundService":{"$properties":{"RespectFilteringEnabled":true}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"src/client"}}},"Workspace":{"$properties":{"FilteringEnabled":true}}}}

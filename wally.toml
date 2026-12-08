@@ -1,0 +1,11 @@
+# Wally package manifest — https://github.com/UpliftGames/wally
+# No dependencies yet: the skeleton ships dependency-free. Game repos add
+# packages under [dependencies] and run `wally install`.
+[package]
+name = "michaelhmiv/roblox-pipeline"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+license = "MIT"
+
+[dependencies]
