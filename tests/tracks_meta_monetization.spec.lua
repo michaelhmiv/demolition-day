@@ -74,7 +74,9 @@ return {
 			p.TrackLevels.tank_capacity = 5
 			p.OwnedSkins.gold = true
 			p.BestDistance = 3200
+			-- FP4 row 41: CONDEMN also needs the lifetime-run floor (~45-60 min of play).
 			p.LifetimeDamageDealt = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD
+			p.LifetimeRuns = balance.CONDEMN.MIN_LIFETIME_RUNS
 			local ok, _, lvl = MetaSystem.tryCondemn(p)
 			assert(
 				ok and lvl == 1 and p.CondemnMultiplier == 1.25,

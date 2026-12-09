@@ -12,7 +12,9 @@
 local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
+local FlightFeel = require("./FlightFeel")
 local HitDetection = require("./HitDetection")
+local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
 
 type RocketStats = TrackSystem.RocketStats
@@ -21,7 +23,7 @@ type SegmentRuntimeState = DamageModel.SegmentRuntimeState
 
 local RunCore = {}
 
-export type EndReason = "fuel" | "integrity" | "ground"
+export type EndReason = "fuel" | "integrity" | "ground" | "finish"
 
 export type FlightIntent = {
 	steerX: number, -- [-1, 1]
@@ -54,10 +56,20 @@ export type RunSummary = {
 	bestSingleStructurePayout: number,
 	baseRubble: number,
 	finalRubble: number,
+	-- FP4 rows 50/51: pre-multiplier payout breakdown for the Run Complete
+	-- ledger lines (optional so hand-built summaries in tests stay valid).
+	damageRubble: number?,
+	distanceRubble: number?,
 	usedEmergencyRefuel: boolean,
 	nonQualifying: boolean,
 	isCotD: boolean,
 	isFirstRun: boolean,
+	-- FP4 rows 39/40: active specialization core for this run ("" = none).
+	specializationId: string?,
+	-- FP4 Section 3: race settlement add-ons (nil on solo/Daily runs).
+	isRace: boolean?,
+	racePlacementBonus: number?,
+	raceStreakBonus: number?,
 }
 
 export type StepImpactEvent = {
@@ -84,12 +96,20 @@ export type StepWallBounceEvent = {
 	normal: { number },
 }
 
+export type StepSkyBonusEvent = {
+	segmentIndex: number,
+	pos: { number },
+	rubble: number,
+}
+
 export type StepEvents = {
 	impacts: { StepImpactEvent },
 	pickups: { StepPickupEvent },
 	wallBounce: StepWallBounceEvent?,
 	updraftEntered: boolean,
 	chainDropped: boolean,
+	-- FP4 row 302: a Sky Bonus Ring was flown through this step.
+	skyBonus: StepSkyBonusEvent?,
 }
 
 export type RunState = {
@@ -98,12 +118,21 @@ export type RunState = {
 	isFirstRun: boolean,
 	isCotD: boolean,
 	isLoaner: boolean,
+	-- FP4 Section 3: true for shared-course races (bots + humans). Race runs
+	-- never offer Emergency Refuel and end with reason "finish" at the arch.
+	isRace: boolean,
+	-- FP4 rows 39/40: specialization core applied to this run's stats.
+	specializationId: string,
+	-- FP4 row 41: CONDEMN level shaping track caps for this run (0 = none;
+	-- always 0 on the equalized CotD loaner).
+	condemnLevel: number,
 	stats: RocketStats,
 	active: boolean,
 	ended: boolean,
 	settled: boolean,
 	endReason: EndReason?,
 	awaitingContinue: boolean,
+	terminalTickDelivered: boolean?,
 	-- Physics & meters
 	pos: { number }, -- { x, y, z }
 	vel: { number }, -- { vx, vy, vz }
@@ -118,6 +147,10 @@ export type RunState = {
 	rooftopGraceUntil: number,
 	fuelGraceRemaining: number,
 	ricochetVelOffset: { number },
+	-- FP4 Section 8: morph drives tier-aware swept body samples (row 245);
+	-- throttleCurrent mirrors the last intent for audio/FOV telemetry.
+	morph: TrackSystem.MorphDescriptor,
+	throttleCurrent: number,
 	updraftBoostRemaining: number,
 	panelInvulnUntil: { [string]: number },
 	stepEvents: StepEvents,
@@ -134,6 +167,11 @@ export type RunState = {
 	coreLockTargetPos: { number }?,
 	-- Scoring & telemetry accumulators
 	damageDealt: number,
+	-- FP4 row 27: damage attributed per distance band for band-scaled payout.
+	damageDealtByBand: { [string]: number },
+	-- FP4 row 50: distance flown attributed per distance band for the
+	-- band-scaled Distance Bonus stream.
+	distanceByBand: { [string]: number },
 	bankedScorePickups: number,
 	partsBroken: number,
 	glassBroken: number,
@@ -156,6 +194,9 @@ export type RunState = {
 	segments: { [number]: SegmentPlan },
 	runtimes: { [number]: SegmentRuntimeState },
 	collectedPickups: { [string]: boolean },
+	-- FP4 row 302: collected Sky Bonus Rings by segment index.
+	collectedSkyRings: { [number]: boolean },
+	skyBonusesCollected: number,
 	usedUpdrafts: { [string]: boolean },
 	highestSegmentGenerated: number,
 }
@@ -167,14 +208,24 @@ local function sanitizeFinite(v: any, fallback: number): number
 	return fallback
 end
 
-function RunCore.computeChainMultiplier(chainHits: number): number
+-- FP4 row 49: chain caps at 5x, or 8x with the Pinball (Ricochet) Core.
+function RunCore.computeChainMultiplier(chainHits: number, specializationId: string?): number
 	local mult = 1
 	for _, tier in balance.DESTRUCTION_CHAIN.TIERS do
 		if chainHits >= tier.minHits then
 			mult = tier.multiplier
 		end
 	end
-	return mult
+	local cap = balance.DESTRUCTION_CHAIN.BASE_MAX_MULT
+	if specializationId == "pinball" then
+		cap = balance.DESTRUCTION_CHAIN.RICOCHET_CORE_MAX_MULT
+		for _, tier in balance.DESTRUCTION_CHAIN.RICOCHET_TIERS do
+			if chainHits >= tier.minHits then
+				mult = tier.multiplier
+			end
+		end
+	end
+	return math.min(mult, cap)
 end
 
 function RunCore.ensureSegmentsAhead(run: RunState, currentSegIndex: number, lookahead: number)
@@ -201,12 +252,23 @@ function RunCore.createRun(
 	seed: number,
 	levels: TrackSystem.TrackLevels,
 	isFirstRun: boolean,
-	isCotD: boolean
+	isCotD: boolean,
+	-- FP4 rows 39/40: optional active specialization core (ignored on the
+	-- equalized CotD loaner so every daily-course pilot flies the same rocket).
+	specializationId: string?,
+	-- FP4 row 41: optional CONDEMN level raising track caps (ignored on CotD).
+	condemnLevel: number?,
+	-- FP4 Section 3: true when this run is a shared-course race leg.
+	isRace: boolean?
 ): RunState
 	local effectiveLevels = if isCotD
 		then TrackSystem.getPresetBuild("cotd_loaner")
-		else TrackSystem.cloneLevels(levels)
-	local stats = TrackSystem.computeStats(effectiveLevels)
+		else TrackSystem.cloneLevels(levels, condemnLevel) -- FP4 row 41: keep CONDEMN-raised levels
+	local stats = TrackSystem.computeStats(
+		effectiveLevels,
+		if isCotD then nil else specializationId,
+		if isCotD then 0 else condemnLevel
+	)
 
 	local run: RunState = {
 		runId = runId,
@@ -214,12 +276,16 @@ function RunCore.createRun(
 		isFirstRun = isFirstRun and not isCotD,
 		isCotD = isCotD,
 		isLoaner = isCotD,
+		isRace = isRace == true,
+		specializationId = stats.specializationId,
+		condemnLevel = stats.condemnLevel,
 		stats = stats,
 		active = true,
 		ended = false,
 		settled = false,
 		endReason = nil,
 		awaitingContinue = false,
+		terminalTickDelivered = false,
 		pos = { 0, 22, 0 },
 		vel = { 0, 0, -stats.cruiseSpeed },
 		speed = stats.cruiseSpeed,
@@ -232,6 +298,8 @@ function RunCore.createRun(
 		sputterActive = false,
 		rooftopGraceUntil = 0,
 		fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS,
+		morph = TrackSystem.computeMorph(effectiveLevels),
+		throttleCurrent = balance.FLIGHT.CRUISE_THROTTLE,
 		ricochetVelOffset = { 0, 0, 0 },
 		updraftBoostRemaining = 0,
 		panelInvulnUntil = {},
@@ -241,6 +309,7 @@ function RunCore.createRun(
 			wallBounce = nil,
 			updraftEntered = false,
 			chainDropped = false,
+			skyBonus = nil,
 		},
 		chainHits = 0,
 		chainMultiplier = 1,
@@ -252,6 +321,8 @@ function RunCore.createRun(
 		airBrakeActive = false,
 		coreLockTargetPos = nil,
 		damageDealt = 0,
+		damageDealtByBand = {},
+		distanceByBand = {},
 		bankedScorePickups = 0,
 		partsBroken = 0,
 		glassBroken = 0,
@@ -272,6 +343,8 @@ function RunCore.createRun(
 		segments = {},
 		runtimes = {},
 		collectedPickups = {},
+		collectedSkyRings = {},
+		skyBonusesCollected = 0,
 		usedUpdrafts = {},
 		highestSegmentGenerated = 0,
 	}
@@ -299,6 +372,10 @@ function RunCore.computeFuelBurnPerSec(
 		* stats.fuelBurnMult
 		* speedScale
 		* (clampedThrottle ^ throttleExp)
+	-- FP4 row 32: Efficient Coast tier behavior rewards gentle throttle.
+	if stats.behaviors.engine_efficient_coast and clampedThrottle <= 0.65 then
+		burn *= 0.85
+	end
 	if airBrake then
 		burn += f.AIR_BRAKE_FUEL_PER_SEC * stats.airBrakeFuelCostMult
 	end
@@ -308,11 +385,8 @@ function RunCore.computeFuelBurnPerSec(
 	return burn
 end
 
-local function applySteerCurve(raw: number): number
-	local mag = math.abs(raw)
-	local curved = 0.35 * mag + 0.65 * mag * mag
-	return if raw < 0 then -curved else curved
-end
+-- FP4 row 235: exponential steering curve lives in FlightFeel (single source).
+local applySteerCurve = FlightFeel.steerCurve
 
 local function distPointToSegment(p0: { number }, p1: { number }, q: { number }): number
 	local vx = p1[1] - p0[1]
@@ -411,6 +485,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		wallBounce = nil,
 		updraftEntered = false,
 		chainDropped = false,
+		skyBonus = nil,
 	}
 
 	local f = balance.FLIGHT
@@ -426,6 +501,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		f.MAX_THROTTLE
 	)
 	local airBrake = intent.airBrake == true
+	run.throttleCurrent = throttle
 
 	run.elapsed += safeDt
 
@@ -544,11 +620,19 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local vz = -run.speed + run.ricochetVelOffset[3]
 
 	local p0 = { run.pos[1], run.pos[2], run.pos[3] }
+	local prevDistance = run.distance
 	run.vel = { vx, vy, vz }
 	run.pos[1] += vx * safeDt
 	run.pos[2] += vy * safeDt
 	run.pos[3] += vz * safeDt
 	run.distance = math.max(run.distance, -run.pos[3])
+	-- FP4 row 50: attribute this step's travel to the band it was flown in
+	-- so the Distance Bonus stream scales visibly with depth.
+	local flownDelta = run.distance - prevDistance
+	if flownDelta > 0 then
+		local flownBandId = balance.getDistanceBand(prevDistance).id
+		run.distanceByBand[flownBandId] = (run.distanceByBand[flownBandId] or 0) + flownDelta
+	end
 
 	-- Soft-deflecting canyon walls & ceiling with bounce impulse (#47)
 	if run.pos[1] < -f.CANYON_HALF_WIDTH then
@@ -581,6 +665,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local p1 = { run.pos[1], run.pos[2], run.pos[3] }
 
 	-- Server-authoritative swept spherecast against structure parts (#11, #12, #15, #17, #20)
+	-- FP4 row 245: tier-aware body samples (center + nose + wingtips) swept
+	-- together so the collision volume matches the visible rocket exactly.
+	local bodySamples = FlightFeel.bodySamples(run.morph)
 	local sweptHits: {
 		{
 			segmentIndex: number,
@@ -600,10 +687,10 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				if partState ~= nil and not partState.broken then
 					local invulnKey = string.format("%d:%s", checkIdx, partId)
 					if run.elapsed >= (run.panelInvulnUntil[invulnKey] or 0) then
-						local hit, t, hitPos, normal = HitDetection.sweepSphereAABB(
+						local hit, t, hitPos, normal = HitDetection.sweepBodySamples(
 							p0,
 							p1,
-							f.ROCKET_RADIUS,
+							bodySamples,
 							partState.spec.position,
 							partState.spec.size
 						)
@@ -668,7 +755,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			end
 
 			local rubbleGain = math.floor(
-				outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5
+				outcome.effectiveScoreDamage
+						* RunCore.getBandDamageRate(balance.getDistanceBand(run.distance).id)
+					+ 0.5
 			)
 			table.insert(run.stepEvents.impacts, {
 				segmentIndex = h.segmentIndex,
@@ -701,7 +790,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				if slot.kind ~= "empty" and not run.collectedPickups[slot.id] then
 					local d = distPointToSegment(p0, p1, slot.position)
 					-- Generous +20% pickup collection sphere margin for responsive high-speed fly-bys (v2.3 Row 225)
-					if d <= stats.magnetRadius * 1.20 then
+					if d <= PickupJuice.pickupCatchRadius(stats.magnetRadius) then -- FP4 row 304: +20% margin
 						local collected, kind, applied =
 							RunCore.collectPickup(run, slot.id, checkIdx)
 						if collected then
@@ -715,6 +804,25 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 						end
 					end
 				end
+			end
+		end
+	end
+
+	-- FP4 row 302: fly through a high Sky Bonus Ring to bank its Rubble.
+	for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
+		local seg = run.segments[checkIdx]
+		if seg ~= nil and seg.skyBonusRing ~= nil and not run.collectedSkyRings[checkIdx] then
+			local ring = seg.skyBonusRing :: PickupJuice.SkyRingSpec
+			local dRing = distPointToSegment(p0, p1, ring.position)
+			if dRing <= ring.radius * 0.6 then -- threaded through the hole, not just near it
+				run.collectedSkyRings[checkIdx] = true
+				run.skyBonusesCollected += 1
+				run.bankedScorePickups += ring.rubble
+				run.stepEvents.skyBonus = {
+					segmentIndex = checkIdx,
+					pos = { ring.position[1], ring.position[2], ring.position[3] },
+					rubble = ring.rubble,
+				}
 			end
 		end
 	end
@@ -831,7 +939,7 @@ function RunCore.reportImpact(
 			<= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
 		then run.chainHits + 1
 		else 1
-	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits)
+	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits, run.specializationId)
 
 	local isRicochetHit = run.ricochetCount > 0
 	local outcome = DamageModel.applyImpact(
@@ -860,6 +968,7 @@ function RunCore.reportImpact(
 			and (partState.spec.isCore or partState.spec.kind == "core")
 		then
 			outcome.effectiveScoreDamage *= 1.15
+			outcome.usedCoreLock = true -- FP4 row 236: lock-on snap feedback
 		end
 	end
 
@@ -875,9 +984,13 @@ function RunCore.reportImpact(
 	then
 		run.shockwaveAvailable = false
 		outcome.effectiveScoreDamage *= 1.25
+		outcome.usedShockwave = true -- FP4 row 236: expanding pulse ring
 	end
 
 	run.damageDealt += outcome.effectiveScoreDamage
+	local impactBandId = balance.getDistanceBand(run.distance).id
+	run.damageDealtByBand[impactBandId] = (run.damageDealtByBand[impactBandId] or 0)
+		+ outcome.effectiveScoreDamage
 	run.integrity = math.max(0, run.integrity - outcome.hullCost)
 	run.rooftopGraceUntil = run.elapsed + balance.FLIGHT.ROOFTOP_GRACE_SECONDS
 
@@ -932,7 +1045,7 @@ function RunCore.reportImpact(
 	end
 
 	local structPayout =
-		math.floor(outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
+		math.floor(outcome.effectiveScoreDamage * RunCore.getBandDamageRate(impactBandId) + 0.5)
 	if structPayout > run.bestSingleStructurePayout then
 		run.bestSingleStructurePayout = structPayout
 	end
@@ -969,6 +1082,7 @@ function RunCore.endRun(run: RunState, reason: EndReason)
 	run.ended = true
 	run.endReason = reason
 	run.awaitingContinue = not run.isCotD
+		and run.isRace ~= true
 		and (reason == "fuel" or reason == "integrity")
 		and (run.emergencyRefuelsUsed < balance.EMERGENCY_REFUEL.MAX_PER_RUN)
 end
@@ -980,6 +1094,9 @@ end
 function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 	if run.isCotD then
 		return false, "disabled_on_cotd"
+	end
+	if run.isRace then
+		return false, "race_mode_disabled"
 	end
 	if run.settled then
 		return false, "already_settled"
@@ -1010,6 +1127,54 @@ function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 	return true, "ok"
 end
 
+-- FP4 row 27: damage-to-Rubble conversion rate for a distance band
+-- (base rate x band multiplier; deep bands pay more per damage point).
+function RunCore.getBandDamageRate(bandId: string): number
+	local mult = balance.PAYOUT.BAND_DAMAGE_RATE_MULT[bandId] or 1.0
+	return balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE * mult
+end
+
+-- FP4 row 27: Rubble value of a run's damage, attributed per band.
+-- Unattributed damage (manually constructed run states in tests/tools)
+-- converts at the band-1 rate so the locked formula stays exact there.
+function RunCore.computeDamageRubble(run: RunState): number
+	local attributed = 0
+	local total = 0.0
+	for bandId, dmg in run.damageDealtByBand do
+		attributed += dmg
+		total += dmg * RunCore.getBandDamageRate(bandId)
+	end
+	local unattributed = math.max(0, run.damageDealt - attributed)
+	if unattributed > 0 then
+		total += unattributed * RunCore.getBandDamageRate("band_1_opener")
+	end
+	return total
+end
+
+-- FP4 row 50: distance-to-Rubble rate for a distance band (base x band mult).
+function RunCore.getBandDistanceRate(bandId: string): number
+	local mult = balance.PAYOUT.BAND_DISTANCE_RATE_MULT[bandId] or 1.0
+	return balance.PAYOUT.DISTANCE_RUBBLE_PER_METER * mult
+end
+
+-- FP4 row 50: Rubble value of distance flown, attributed per band.
+-- Unattributed distance (manually constructed run states in tests/tools,
+-- where only run.distance was set) converts at the band-1 rate so the
+-- locked formula stays exact there.
+function RunCore.computeDistanceRubble(run: RunState): number
+	local attributed = 0
+	local total = 0.0
+	for bandId, dist in run.distanceByBand do
+		attributed += dist
+		total += dist * RunCore.getBandDistanceRate(bandId)
+	end
+	local unattributed = math.max(0, run.distance - attributed)
+	if unattributed > 0 then
+		total += unattributed * RunCore.getBandDistanceRate("band_1_opener")
+	end
+	return total
+end
+
 -- Locked §6.11 payout formula:
 -- Rubble = (damage dealt * config conversion rate) + banked score pickups + (distance * minor config stream)
 -- Multiplied by CONDEMN, 2x Rubble Pass/Boost, and Server Frenzy.
@@ -1020,9 +1185,12 @@ function RunCore.computePayout(
 	hasServerFrenzy: boolean,
 	hasFriendBonus: boolean?
 ): (number, number)
-	local baseRubble = (run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE)
+	-- FP4 row 38: every multiplier below applies EXACTLY once to this base
+	-- (CONDEMN, owned 2x, server Frenzy, friend bonus). Contract rewards are
+	-- paid separately at their stored amount and are never frenzy-scaled.
+	local baseRubble = RunCore.computeDamageRubble(run)
 		+ run.bankedScorePickups
-		+ (run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER)
+		+ RunCore.computeDistanceRubble(run) -- FP4 row 50: band-attributed distance stream
 	local mult = math.max(1.0, condemnMultiplier)
 	if has2xRubble then
 		mult *= 2.0
@@ -1052,6 +1220,9 @@ function RunCore.settleRun(
 
 	local baseRubble, finalRubble =
 		RunCore.computePayout(run, condemnMultiplier, has2xRubble, hasServerFrenzy, hasFriendBonus)
+	-- FP4 rows 50/51: pre-multiplier ledger components for Run Complete.
+	local damageRubble = math.floor(RunCore.computeDamageRubble(run) + 0.5)
+	local distanceRubble = math.floor(RunCore.computeDistanceRubble(run) + 0.5)
 
 	return {
 		runId = run.runId,
@@ -1077,10 +1248,14 @@ function RunCore.settleRun(
 		bestSingleStructurePayout = run.bestSingleStructurePayout,
 		baseRubble = baseRubble,
 		finalRubble = finalRubble,
+		damageRubble = damageRubble,
+		distanceRubble = distanceRubble,
 		usedEmergencyRefuel = run.emergencyRefuelsUsed > 0,
 		nonQualifying = run.nonQualifying,
 		isCotD = run.isCotD,
 		isFirstRun = run.isFirstRun,
+		specializationId = run.specializationId,
+		isRace = run.isRace,
 	}
 end
 

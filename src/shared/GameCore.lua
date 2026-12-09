@@ -10,11 +10,16 @@
 ]]
 
 local balance = require("./balance")
+local CurrencyFormat = require("./CurrencyFormat")
 local CanyonGenerator = require("./CanyonGenerator")
+local GarageLayout = require("./GarageLayout")
 local MetaSystem = require("./MetaSystem")
+local CosmeticShop = require("./CosmeticShop")
 local Monetization = require("./Monetization")
+local RaceCore = require("./RaceCore")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
+local TextSafety = require("./TextSafety")
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -33,12 +38,37 @@ export type PlayerSession = {
 	inFlightOp: boolean,
 	lastActionAt: { [string]: number },
 	spectatingUserId: number?,
+	-- FP4 row 305: client GRAPHICS LOW echoed in flight intent.
+	lowDebrisMode: boolean,
+	-- FP4 row 322: client FPS samples echoed in flight intent.
+	fpsSamplesCount: number,
+	fpsSum: number,
+	fpsMin: number,
+	lastFps: number,
+	raceMatchId: string?,
+	raceSpectate: boolean,
+	raceInviteFromUserId: number?,
+	raceInviteFromName: string?,
+	raceInviteMode: string?,
+	lastRaceMatchId: string?,
+	lastRaceHumanIds: { number }?,
+	lastRaceMode: RaceCore.RaceMode?,
+	lastRaceKind: RaceCore.RaceKind?,
+	lastRaceBotCount: number,
+	lastRaceOpenBuilds: boolean,
 	alive: boolean,
 	notifiedContracts: { [string]: boolean },
 }
 
 export type ServerCallout = {
-	kind: "core_shatter" | "server_record" | "frenzy_activated" | "server_king" | "coop_frenzy",
+	kind: "core_shatter"
+		| "server_record"
+		| "frenzy_activated"
+		| "server_king"
+		| "coop_frenzy"
+		| "race_queue"
+		| "race_win"
+		| "race_emote",
 	message: string,
 	actorUserId: number,
 }
@@ -48,6 +78,22 @@ export type GhostWaypoint = {
 	x: number,
 	y: number,
 	z: number,
+}
+
+export type RaceQueueEntry = {
+	userId: number,
+	mode: RaceCore.RaceMode,
+	openBuilds: boolean,
+	autoBackfill: boolean,
+	raceKind: RaceCore.RaceKind,
+	ready: boolean,
+	queuedAt: number,
+}
+
+export type RacePendingEvent = {
+	matchId: string,
+	event: RaceCore.RaceStepEvent,
+	humanUserIds: { number },
 }
 
 export type CoreState = {
@@ -63,6 +109,11 @@ export type CoreState = {
 	cotdGhostWaypoints: { GhostWaypoint },
 	nextSeedCounter: number,
 	pendingCallouts: { ServerCallout },
+	raceMatches: { [string]: RaceCore.RaceMatch },
+	raceQueues: { [string]: { RaceQueueEntry } },
+	rematchConsents: { [string]: { [number]: boolean } },
+	nextRaceRunId: number,
+	nextRaceMatchSeq: number,
 }
 
 local MIN_COOLDOWNS: { [string]: number } = {
@@ -73,12 +124,22 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	CollectPickup = 0.02,
 	UpgradeLine = 0.03,
 	SelectLoadout = 0.1,
+	SelectSpecialization = 0.1,
+	RaceQueue = 0.25,
+	RaceReady = 0.1,
+	RaceRematch = 0.25,
+	RaceEmote = 0.2,
+	RaceInvite = 0.25,
+	BuyRubbleSink = 0.15,
 	SaveLoadout = 0.15,
+	RenameLoadout = 0.15,
+	RespecTracks = 0.5,
 	Condemn = 0.5,
 	RedeemCode = 0.25,
 	EquipCosmetic = 0.08,
 	SpectateTarget = 0.2,
 	SettleRun = 0.15,
+	StartCosmeticTrial = 0.8,
 }
 
 function GameCore.create(): CoreState
@@ -95,6 +156,11 @@ function GameCore.create(): CoreState
 		cotdGhostWaypoints = {},
 		nextSeedCounter = 1000,
 		pendingCallouts = {},
+		raceMatches = {},
+		raceQueues = {},
+		rematchConsents = {},
+		nextRaceRunId = 100000,
+		nextRaceMatchSeq = 0,
 	}
 end
 
@@ -142,6 +208,22 @@ function GameCore.addPlayer(
 		inFlightOp = false,
 		lastActionAt = {},
 		spectatingUserId = nil,
+		lowDebrisMode = false,
+		fpsSamplesCount = 0,
+		fpsSum = 0,
+		fpsMin = 0,
+		lastFps = 0,
+		raceMatchId = nil,
+		raceSpectate = false,
+		raceInviteFromUserId = nil,
+		raceInviteFromName = nil,
+		raceInviteMode = nil,
+		lastRaceMatchId = nil,
+		lastRaceHumanIds = nil,
+		lastRaceMode = nil,
+		lastRaceKind = nil,
+		lastRaceBotCount = 0,
+		lastRaceOpenBuilds = false,
 		alive = true,
 		notifiedContracts = {},
 	}
@@ -153,6 +235,864 @@ function GameCore.addPlayer(
 	return session
 end
 
+local function raceQueueFor(core: CoreState, mode: string): { RaceQueueEntry }
+	local queue = core.raceQueues[mode]
+	if queue == nil then
+		queue = {}
+		core.raceQueues[mode] = queue
+	end
+	return queue
+end
+
+local function removeFromRaceQueues(core: CoreState, userId: number)
+	for mode, queue in core.raceQueues do
+		for idx = #queue, 1, -1 do
+			if queue[idx].userId == userId then
+				table.remove(queue, idx)
+			end
+		end
+		local _ = mode
+	end
+end
+
+local function pruneStaleRaceQueue(core: CoreState, mode: string)
+	local queue = raceQueueFor(core, mode)
+	for idx = #queue, 1, -1 do
+		local sess = core.sessions[queue[idx].userId]
+		if sess == nil or not sess.alive then
+			table.remove(queue, idx)
+		end
+	end
+end
+
+local function raceTargetCount(mode: string): number
+	if mode == "team_2v2" then
+		return balance.RACES.TEAM_TARGET_RACERS
+	end
+	return balance.RACES.FFA_TARGET_RACERS
+end
+
+local function raceFairPlayTag(openBuilds: boolean): string
+	return if openBuilds then "Open Builds - Fair Play" else "Fair Play: Equalized"
+end
+
+local function buildRaceStartInfo(
+	core: CoreState,
+	session: PlayerSession,
+	match: RaceCore.RaceMatch
+): { [string]: any }
+	local _ = core
+	local racerList: {
+		{
+			userId: number,
+			name: string,
+			isBot: boolean,
+			teamId: string,
+			laneIndex: number,
+			trailColor: { number },
+		}
+	} =
+		{}
+	for _, uid in match.racerOrder do
+		local racer = match.racers[uid]
+		if racer ~= nil then
+			table.insert(racerList, {
+				userId = racer.userId,
+				name = racer.name,
+				isBot = racer.isBot,
+				teamId = racer.teamId,
+				laneIndex = racer.laneIndex,
+				trailColor = racer.trailColor,
+			})
+		end
+	end
+	local myRacer = match.racers[session.userId]
+	-- FP4 rows 63/73: the race-start morph/levels are the levels this racer
+	-- actually flies with (equalized loaner preset in loaner races, garage
+	-- levels in open races), not always the profile levels.
+	local myLevels: TrackSystem.TrackLevels = if myRacer ~= nil
+		then myRacer.levels
+		else session.profile.TrackLevels
+	return {
+		runId = if session.activeRun ~= nil then session.activeRun.runId else 0,
+		seed = match.seed,
+		courseIndex = session.courseIndex,
+		isFirstRun = false,
+		isCotD = false,
+		isLoaner = if myRacer ~= nil then myRacer.run.isLoaner else false,
+		isRace = true,
+		raceMode = match.mode,
+		raceKind = match.kind,
+		openBuilds = match.openBuilds,
+		finishDistance = match.finishDistance,
+		blitzSeconds = match.blitzSeconds,
+		countdownEndsAt = match.countdownEndsAt,
+		countdownSeconds = balance.RACES.COUNTDOWN_SECONDS,
+		fairPlayTag = raceFairPlayTag(match.openBuilds),
+		modePill = "MULTIPLAYER RACE",
+		matchId = match.matchId,
+		racers = racerList,
+		trackLevels = myLevels,
+		equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+		condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
+		morph = TrackSystem.computeMorph(myLevels),
+		gates = {},
+		ghostWaypoints = nil,
+	}
+end
+
+local function startRaceMatch(
+	core: CoreState,
+	mode: RaceCore.RaceMode,
+	raceKind: RaceCore.RaceKind,
+	openBuilds: boolean,
+	roster: {
+		{
+			userId: number,
+			name: string,
+			levels: TrackSystem.TrackLevels?,
+			condemnLevel: number?,
+			isBot: boolean?,
+			skill: number?,
+		}
+	},
+	now: number
+): { { userId: number, info: { [string]: any } } }
+	core.nextSeedCounter += 1
+	core.nextRaceMatchSeq += 1
+	local seed = (math.floor(now * 1000) + core.nextSeedCounter * 104729 + #roster * 7919)
+		% 2147483647
+	local courseIndex = 1
+	for _, entry in roster do
+		if entry.isBot ~= true then
+			local sess = core.sessions[entry.userId]
+			if sess ~= nil then
+				courseIndex = sess.courseIndex
+				break
+			end
+		end
+	end
+	local matchId = "race_" .. tostring(core.nextRaceMatchSeq) .. "_" .. tostring(seed % 100000)
+	local match = RaceCore.createMatch(matchId, mode, openBuilds, seed, courseIndex, roster, now, {
+		kind = raceKind,
+	})
+	core.raceMatches[matchId] = match
+	local started: { { userId: number, info: { [string]: any } } } = {}
+	for _, uid in match.racerOrder do
+		local racer = match.racers[uid]
+		if racer ~= nil and not racer.isBot then
+			local sess = core.sessions[uid]
+			if sess ~= nil and sess.alive then
+				core.nextRaceRunId += 1
+				racer.run.runId = core.nextRaceRunId
+				sess.runNonce = racer.run.runId
+				sess.activeRun = racer.run
+				sess.raceMatchId = matchId
+				sess.raceSpectate = false
+				sess.spectatingUserId = nil
+				sess.notifiedContracts = {}
+				sess.raceInviteFromUserId = nil
+				sess.raceInviteFromName = nil
+				sess.raceInviteMode = nil
+				table.insert(started, {
+					userId = uid,
+					info = buildRaceStartInfo(core, sess, match),
+				})
+			end
+		end
+	end
+	return started
+end
+
+local function appendBotRoster(
+	roster: {
+		{
+			userId: number,
+			name: string,
+			levels: TrackSystem.TrackLevels?,
+			condemnLevel: number?,
+			isBot: boolean?,
+			skill: number?,
+		}
+	},
+	count: number
+)
+	local defs = balance.RACES.BOT_DEFS
+	local used: { [number]: boolean } = {}
+	for _, entry in roster do
+		used[entry.userId] = true
+	end
+	local added = 0
+	local idx = 1
+	local guard = 0
+	while count > added and 12 > guard do
+		guard += 1
+		local def = defs[((idx - 1) % #defs) + 1]
+		idx += 1
+		if def ~= nil and not used[def.userId] then
+			used[def.userId] = true
+			table.insert(roster, {
+				userId = def.userId,
+				name = def.name,
+				isBot = true,
+				skill = def.skill,
+			})
+			added += 1
+		end
+	end
+end
+
+local function tryStartRaceLobby(
+	core: CoreState,
+	mode: string,
+	now: number,
+	allowBackfillNow: boolean
+): { { userId: number, info: { [string]: any } } }?
+	pruneStaleRaceQueue(core, mode)
+	local queue = raceQueueFor(core, mode)
+	if #queue == 0 then
+		return nil
+	end
+	local target = raceTargetCount(mode)
+	local first = queue[1]
+	local humansToTake = math.min(#queue, balance.RACES.MAX_RACERS)
+	local botCount = 0
+	if humansToTake >= target then
+		humansToTake = if mode == "team_2v2" then target else math.min(humansToTake, target + 2)
+	elseif allowBackfillNow and first.autoBackfill then
+		local elapsed = now - first.queuedAt
+		if elapsed >= balance.RACES.LOBBY_BACKFILL_SECONDS then
+			botCount = target - humansToTake
+			if 0 > botCount then
+				botCount = 0
+			end
+		else
+			return nil
+		end
+	else
+		return nil
+	end
+	local roster: {
+		{
+			userId: number,
+			name: string,
+			levels: TrackSystem.TrackLevels?,
+			condemnLevel: number?,
+			isBot: boolean?,
+			skill: number?,
+		}
+	} =
+		{}
+	for i = 1, humansToTake do
+		local entry = queue[i]
+		local sess = core.sessions[entry.userId]
+		if sess ~= nil then
+			table.insert(roster, {
+				userId = entry.userId,
+				name = sess.name,
+				levels = sess.profile.TrackLevels,
+				condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
+			})
+		end
+	end
+	if botCount > 0 then
+		appendBotRoster(roster, botCount)
+	end
+	local raceMode: RaceCore.RaceMode = if mode == "team_2v2" then "team_2v2" else "ffa"
+	local started = startRaceMatch(core, raceMode, first.raceKind, first.openBuilds, roster, now)
+	local remaining: { RaceQueueEntry } = {}
+	for i = humansToTake + 1, #queue do
+		table.insert(remaining, queue[i])
+	end
+	core.raceQueues[mode] = remaining
+	return started
+end
+
+function GameCore.getRaceLobbySnapshot(
+	core: CoreState,
+	userId: number,
+	now: number
+): { [string]: any }
+	local session = core.sessions[userId]
+	local snap: { [string]: any } = {
+		queued = false,
+		inRace = false,
+		pendingInvite = nil,
+	}
+	if session == nil then
+		return snap
+	end
+	local anyQueuedCount = 0
+	for _, queueAny in core.raceQueues do
+		anyQueuedCount += #queueAny
+	end
+	snap.anyQueuedCount = anyQueuedCount
+	if session.raceInviteFromUserId ~= nil then
+		snap.pendingInvite = {
+			fromUserId = session.raceInviteFromUserId,
+			fromName = session.raceInviteFromName or "A racer",
+			mode = session.raceInviteMode or "ffa",
+		}
+	end
+	if session.raceMatchId ~= nil then
+		local match = core.raceMatches[session.raceMatchId]
+		if match ~= nil and not match.finished then
+			snap.inRace = true
+			snap.matchId = match.matchId
+			snap.raceMode = match.mode
+			snap.raceKind = match.kind
+			return snap
+		end
+	end
+	for mode, queue in core.raceQueues do
+		for idx, entry in queue do
+			if entry.userId == userId then
+				local members: { { userId: number, name: string, ready: boolean } } = {}
+				for _, qe in queue do
+					local qs = core.sessions[qe.userId]
+					table.insert(members, {
+						userId = qe.userId,
+						name = if qs ~= nil then qs.name else "Racer",
+						ready = qe.ready,
+					})
+				end
+				local startsIn = balance.RACES.LOBBY_BACKFILL_SECONDS
+				if entry.autoBackfill then
+					startsIn = math.max(
+						0,
+						math.ceil(balance.RACES.LOBBY_BACKFILL_SECONDS - (now - queue[1].queuedAt))
+					)
+				end
+				snap.queued = true
+				snap.mode = entry.mode
+				snap.ready = entry.ready
+				snap.autoBackfill = entry.autoBackfill
+				snap.openBuilds = entry.openBuilds
+				snap.raceKind = entry.raceKind
+				snap.position = idx
+				snap.queuedCount = #queue
+				snap.targetCount = raceTargetCount(mode)
+				snap.startsInSeconds = startsIn
+				snap.members = members
+				return snap
+			end
+		end
+	end
+	return snap
+end
+
+function GameCore.getRacePadStatus(core: CoreState, now: number): { [string]: any }
+	local bestMode = "ffa"
+	local bestCount = 0
+	local bestFirstAt = now
+	local bestBackfill = true
+	for mode, queue in core.raceQueues do
+		if #queue > bestCount then
+			bestMode = mode
+			bestCount = #queue
+			bestFirstAt = queue[1].queuedAt
+			bestBackfill = queue[1].autoBackfill
+		end
+	end
+	local secondsLeft = balance.RACES.LOBBY_BACKFILL_SECONDS
+	if bestCount > 0 and bestBackfill then
+		secondsLeft =
+			math.max(0, math.ceil(balance.RACES.LOBBY_BACKFILL_SECONDS - (now - bestFirstAt)))
+	end
+	return {
+		queuedCount = bestCount,
+		targetCount = raceTargetCount(bestMode),
+		secondsLeft = secondsLeft,
+		mode = bestMode,
+		autoBackfill = bestBackfill,
+	}
+end
+
+function GameCore.getRaceMatchForUser(core: CoreState, userId: number): RaceCore.RaceMatch?
+	local session = core.sessions[userId]
+	if session == nil or session.raceMatchId == nil then
+		return nil
+	end
+	return core.raceMatches[session.raceMatchId]
+end
+
+function GameCore.getRacePendingSettles(core: CoreState): { { userId: number, matchId: string } }
+	local pending: { { userId: number, matchId: string } } = {}
+	for uid, sess in core.sessions do
+		if sess.raceSpectate and sess.raceMatchId ~= nil then
+			local match = core.raceMatches[sess.raceMatchId]
+			if match ~= nil and match.finished then
+				table.insert(pending, { userId = uid, matchId = match.matchId })
+			end
+		end
+	end
+	return pending
+end
+
+function GameCore.getRaceSpectateState(core: CoreState, userId: number): { [string]: any }?
+	local match = GameCore.getRaceMatchForUser(core, userId)
+	if match == nil then
+		return nil
+	end
+	local standings = RaceCore.getStandings(match)
+	local leader = standings.individual[1]
+	local leaderPos: { number } = { 0, 22, 0 }
+	local leaderName = "Leader"
+	local leaderSpeed = 56
+	if leader ~= nil then
+		local lr = match.racers[leader.userId]
+		leaderName = leader.name
+		if lr ~= nil then
+			leaderPos = lr.run.pos
+			leaderSpeed = lr.run.speed
+		end
+	end
+	return {
+		matchId = match.matchId,
+		leaderName = leaderName,
+		leaderPos = leaderPos,
+		leaderSpeed = leaderSpeed,
+		courseIndex = match.courseIndex,
+		raceStandings = standings.individual,
+		raceTeams = standings.teams,
+		raceRivals = RaceCore.buildRivalStates(match, userId),
+		finished = match.finished,
+	}
+end
+
+local function storeLastRaceRoster(session: PlayerSession, match: RaceCore.RaceMatch)
+	local humans: { number } = {}
+	local botCount = 0
+	for _, uid in match.racerOrder do
+		local racer = match.racers[uid]
+		if racer ~= nil then
+			if racer.isBot then
+				botCount += 1
+			else
+				table.insert(humans, uid)
+			end
+		end
+	end
+	session.lastRaceMatchId = match.matchId
+	session.lastRaceHumanIds = humans
+	session.lastRaceMode = match.mode
+	session.lastRaceKind = match.kind
+	session.lastRaceBotCount = botCount
+	session.lastRaceOpenBuilds = match.openBuilds
+end
+
+function GameCore.handleQueueRace(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local _ = utcDate
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RaceQueue", now) then
+		return false, "rate_limited", nil
+	end
+	local modeRaw = payload.raceMode
+	local botPractice = modeRaw == "bot_practice"
+	local mode: RaceCore.RaceMode
+	if modeRaw == "team_2v2" then
+		mode = "team_2v2"
+	elseif modeRaw == "ffa" or botPractice then
+		mode = "ffa"
+	else
+		return false, "invalid_mode", nil
+	end
+	if payload.openBuilds ~= nil and type(payload.openBuilds) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	if payload.autoBackfill ~= nil and type(payload.autoBackfill) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	local raceKind: RaceCore.RaceKind = "sprint"
+	if payload.raceKind ~= nil then
+		if payload.raceKind == "sprint" or payload.raceKind == "blitz" then
+			raceKind = payload.raceKind
+		else
+			return false, "invalid_race_kind", nil
+		end
+	end
+	local openBuilds = payload.openBuilds == true
+	local autoBackfill = if payload.autoBackfill ~= nil
+		then payload.autoBackfill == true
+		else botPractice
+	if session.raceMatchId ~= nil then
+		local existing = core.raceMatches[session.raceMatchId]
+		if existing ~= nil and not existing.finished then
+			return false, "already_racing", nil
+		end
+	end
+	removeFromRaceQueues(core, userId)
+	session.raceInviteFromUserId = nil
+	session.raceInviteFromName = nil
+	session.raceInviteMode = nil
+	if botPractice then
+		local roster: {
+			{
+				userId: number,
+				name: string,
+				levels: TrackSystem.TrackLevels?,
+				condemnLevel: number?,
+				isBot: boolean?,
+				skill: number?,
+			}
+		} =
+			{
+				{
+					userId = userId,
+					name = session.name,
+					levels = session.profile.TrackLevels,
+					condemnLevel = math.floor((session.profile.CondemnLevel :: number?) or 0),
+				},
+			}
+		appendBotRoster(roster, 3)
+		local started = startRaceMatch(core, "ffa", raceKind, openBuilds, roster, now)
+		return true,
+			"ok",
+			{
+				started = started,
+				queued = false,
+				lobby = GameCore.getRaceLobbySnapshot(core, userId, now),
+			}
+	end
+	local queue = raceQueueFor(core, mode)
+	table.insert(
+		queue,
+		{
+			userId = userId,
+			mode = mode,
+			openBuilds = openBuilds,
+			autoBackfill = autoBackfill,
+			raceKind = raceKind,
+			ready = false,
+			queuedAt = now,
+		} :: RaceQueueEntry
+	)
+	table.insert(core.pendingCallouts, {
+		kind = "race_queue",
+		message = string.format("@%s is queuing for a Race! Open RACES -> JOIN.", session.name),
+		actorUserId = userId,
+	})
+	local started = tryStartRaceLobby(core, mode, now, false) or {}
+	return true,
+		"ok",
+		{
+			started = started,
+			queued = #started == 0,
+			lobby = GameCore.getRaceLobbySnapshot(core, userId, now),
+		}
+end
+
+function GameCore.handleRaceReady(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.ready) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RaceReady", now) then
+		return false, "rate_limited", nil
+	end
+	for _, queue in core.raceQueues do
+		for _, entry in queue do
+			if entry.userId == userId then
+				entry.ready = payload.ready == true
+				break
+			end
+		end
+	end
+	return true, "ok", { lobby = GameCore.getRaceLobbySnapshot(core, userId, now) }
+end
+
+function GameCore.handleInviteRacer(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or not isFiniteNumber(payload.targetUserId) then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RaceInvite", now) then
+		return false, "rate_limited", nil
+	end
+	local targetId = math.floor(payload.targetUserId)
+	if targetId == userId then
+		return false, "invalid_target", nil
+	end
+	local target = core.sessions[targetId]
+	if target == nil or not target.alive then
+		return false, "invalid_target", nil
+	end
+	local mode = "ffa"
+	if payload.mode == "team_2v2" then
+		mode = "team_2v2"
+	end
+	target.raceInviteFromUserId = userId
+	target.raceInviteFromName = session.name
+	target.raceInviteMode = mode
+	return true, "ok", { targetUserId = targetId }
+end
+
+function GameCore.handleRaceEmote(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.emote) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RaceEmote", now) then
+		return false, "rate_limited", nil
+	end
+	local valid = false
+	for _, emote in balance.RACES.EMOTES do
+		if emote == payload.emote then
+			valid = true
+			break
+		end
+	end
+	if not valid then
+		return false, "invalid_emote", nil
+	end
+	if GameCore.getRaceMatchForUser(core, userId) == nil and session.lastRaceMatchId == nil then
+		return false, "not_racing", nil
+	end
+	table.insert(core.pendingCallouts, {
+		kind = "race_emote",
+		message = string.format("@%s: %s", session.name, payload.emote),
+		actorUserId = userId,
+	})
+	return true, "ok", { emote = payload.emote }
+end
+
+function GameCore.tickRaceLobbies(
+	core: CoreState,
+	now: number
+): { { userId: number, info: { [string]: any } } }
+	local startedAll: { { userId: number, info: { [string]: any } } } = {}
+	for _, mode in { "ffa", "team_2v2" } do
+		local started = tryStartRaceLobby(core, mode, now, true)
+		if started ~= nil then
+			for _, entry in started do
+				table.insert(startedAll, entry)
+			end
+		end
+	end
+	return startedAll
+end
+
+function GameCore.handleRaceRematch(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local _ = utcDate
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RaceRematch", now) then
+		return false, "rate_limited", nil
+	end
+	if session.raceMatchId ~= nil then
+		local existing = core.raceMatches[session.raceMatchId]
+		if existing ~= nil and not existing.finished then
+			return false, "already_racing", nil
+		end
+	end
+	local lastId = session.lastRaceMatchId
+	local humanIds = session.lastRaceHumanIds
+	if lastId == nil or humanIds == nil or #humanIds == 0 then
+		return false, "no_previous_race", nil
+	end
+	local inRoster = false
+	for _, uid in humanIds do
+		if uid == userId then
+			inRoster = true
+			break
+		end
+	end
+	if not inRoster then
+		return false, "not_in_previous_race", nil
+	end
+	local consents = core.rematchConsents[lastId]
+	if consents == nil then
+		consents = {}
+		core.rematchConsents[lastId] = consents
+	end
+	consents[userId] = true
+	local aliveHumans: { number } = {}
+	for _, uid in humanIds do
+		local other = core.sessions[uid]
+		if other ~= nil and other.alive then
+			table.insert(aliveHumans, uid)
+		end
+	end
+	local consentCount = 0
+	for _, uid in aliveHumans do
+		if consents[uid] == true then
+			consentCount += 1
+		end
+	end
+	if consentCount >= #aliveHumans then
+		local roster: {
+			{
+				userId: number,
+				name: string,
+				levels: TrackSystem.TrackLevels?,
+				condemnLevel: number?,
+				isBot: boolean?,
+				skill: number?,
+			}
+		} =
+			{}
+		for _, uid in aliveHumans do
+			local other = core.sessions[uid]
+			if other ~= nil then
+				table.insert(roster, {
+					userId = uid,
+					name = other.name,
+					levels = other.profile.TrackLevels,
+					condemnLevel = math.floor((other.profile.CondemnLevel :: number?) or 0),
+				})
+			end
+		end
+		if session.lastRaceBotCount > 0 then
+			appendBotRoster(roster, session.lastRaceBotCount)
+		end
+		local mode: RaceCore.RaceMode = if session.lastRaceMode == "team_2v2"
+			then "team_2v2"
+			else "ffa"
+		local kind: RaceCore.RaceKind = if session.lastRaceKind == "blitz"
+			then "blitz"
+			else "sprint"
+		local started = startRaceMatch(core, mode, kind, session.lastRaceOpenBuilds, roster, now)
+		return true, "ok", { started = started, queued = false, consentCount = consentCount }
+	end
+	-- FP4 row 79: tell the whole lobby someone consented, so the remaining
+	-- racers know to tap REMATCH on their podium (the tapper additionally
+	-- gets the targeted RaceQueued payload from GameServer).
+	table.insert(core.pendingCallouts, {
+		kind = "race_queue",
+		message = string.format(
+			"REMATCH QUEUED %d/%d - @%s wants another race!",
+			consentCount,
+			#aliveHumans,
+			session.name
+		),
+		actorUserId = userId,
+	})
+	return true,
+		"ok",
+		{ started = {}, queued = true, consentCount = consentCount, needed = #aliveHumans }
+end
+
+function GameCore.tickRaceBots(core: CoreState, dt: number, now: number): { RacePendingEvent }
+	local drained: { RacePendingEvent } = {}
+	local pruneIds: { string } = {}
+	for matchId, match in core.raceMatches do
+		if not match.finished then
+			local events = RaceCore.stepBots(match, dt, now)
+			local humans: { number } = {}
+			for _, uid in match.racerOrder do
+				local racer = match.racers[uid]
+				if racer ~= nil and not racer.isBot then
+					table.insert(humans, uid)
+				end
+			end
+			for _, ev in events do
+				table.insert(drained, { matchId = matchId, event = ev, humanUserIds = humans })
+			end
+		end
+		if match.finished and not match.winAnnounced then
+			match.winAnnounced = true
+			local podium = RaceCore.buildPodium(match)
+			local winnerEntry = podium.entries[1]
+			local winnerUserId = 0
+			local message = ""
+			if match.mode == "team_2v2" then
+				local wt = podium.winnerTeamId
+				if wt ~= nil then
+					message = string.format(
+						"%s TEAM WINS the 2v2 Race!",
+						if wt == "red" then "RED" else "BLUE"
+					)
+					for _, uid in match.racerOrder do
+						local racer = match.racers[uid]
+						if racer ~= nil and racer.teamId == wt then
+							winnerUserId = uid
+							break
+						end
+					end
+				end
+			elseif winnerEntry ~= nil and winnerEntry.score > 0 then
+				winnerUserId = winnerEntry.userId
+				message = string.format(
+					"%s won a %d-Player FFA Race!",
+					if winnerEntry.isBot then winnerEntry.name else "@" .. winnerEntry.name,
+					#match.racerOrder
+				)
+			end
+			if message ~= "" then
+				table.insert(core.pendingCallouts, {
+					kind = "race_win",
+					message = message,
+					actorUserId = winnerUserId,
+				})
+			end
+			for _, uid in match.racerOrder do
+				local sess = core.sessions[uid]
+				local racer = match.racers[uid]
+				if sess ~= nil and racer ~= nil and not racer.isBot then
+					storeLastRaceRoster(sess, match)
+				end
+			end
+		end
+		if match.finished then
+			local finishedAt = match.finishedAt or match.startedAt
+			if finishedAt > 0 and now - finishedAt > 900 then
+				table.insert(pruneIds, matchId)
+			end
+		end
+	end
+	for _, matchId in pruneIds do
+		core.raceMatches[matchId] = nil
+	end
+	return drained
+end
+
 function GameCore.removePlayer(core: CoreState, userId: number)
 	local session = core.sessions[userId]
 	if session == nil then
@@ -160,6 +1100,20 @@ function GameCore.removePlayer(core: CoreState, userId: number)
 	end
 	session.alive = false
 	session.activeRun = nil
+	if session.raceMatchId ~= nil then
+		local raceMatchLeave = core.raceMatches[session.raceMatchId]
+		if raceMatchLeave ~= nil then
+			RaceCore.forfeitRacer(raceMatchLeave, userId, 0)
+		end
+	end
+	removeFromRaceQueues(core, userId)
+	for _, other in core.sessions do
+		if other.raceInviteFromUserId == userId then
+			other.raceInviteFromUserId = nil
+			other.raceInviteFromName = nil
+			other.raceInviteMode = nil
+		end
+	end
 	if core.courseOwners[session.courseIndex] == userId then
 		core.courseOwners[session.courseIndex] = nil
 	end
@@ -223,6 +1177,10 @@ function GameCore.handleStartRun(
 		return false, "cotd_requires_loaner_build", nil
 	end
 
+	removeFromRaceQueues(core, userId)
+	session.raceInviteFromUserId = nil
+	session.raceInviteFromName = nil
+	session.raceInviteMode = nil
 	session.inFlightOp = true
 	session.spectatingUserId = nil
 	session.runNonce += 1
@@ -233,10 +1191,25 @@ function GameCore.handleStartRun(
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
 
-	local run =
-		RunCore.createRun(session.runNonce, seed, session.profile.TrackLevels, isFirstRun, isCotD)
+	-- FP4 rows 39/40: the profile's active Specialization Core applies to
+	-- normal runs (ignored inside createRun for the CotD loaner).
+	local activeSpec =
+		TrackSystem.normalizeSpecializationId(session.profile.ActiveSpecialization :: string?)
+	local run = RunCore.createRun(
+		session.runNonce,
+		seed,
+		session.profile.TrackLevels,
+		isFirstRun,
+		isCotD,
+		activeSpec,
+		math.floor((session.profile.CondemnLevel :: number?) or 0) -- FP4 row 41: CONDEMN track caps
+	)
 	session.activeRun = run
 	session.notifiedContracts = {}
+	session.fpsSamplesCount = 0
+	session.fpsSum = 0
+	session.fpsMin = 0
+	session.lastFps = 0
 	session.inFlightOp = false
 
 	local gates = MetaSystem.buildDistanceGates(
@@ -260,13 +1233,25 @@ function GameCore.handleStartRun(
 			isFirstRun = run.isFirstRun,
 			isCotD = run.isCotD,
 			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner),
+			specializationId = run.specializationId,
 			maxFuel = run.maxFuel,
 			maxIntegrity = run.maxIntegrity,
 			gates = gates,
 			ghostWaypoints = activeGhost,
 			trackLevels = session.profile.TrackLevels,
 			equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+			equippedTrail = (session.profile.EquippedTrail :: string?) or "",
+			equippedShatterFX = (session.profile.EquippedShatterFX :: string?) or "",
+			equippedAudioFX = (session.profile.EquippedAudioFX :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
+			condemnAuraId = MetaSystem.getCondemnAuraId(
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel(
+				"tank_capacity",
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
 		}
 end
@@ -296,21 +1281,94 @@ function GameCore.handleFlightIntent(
 	then
 		return false, "nan_or_invalid_intent", nil
 	end
+	if payload.lowDebris ~= nil and type(payload.lowDebris) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	if type(payload.lowDebris) == "boolean" then
+		session.lowDebrisMode = payload.lowDebris == true
+	end
+	-- FP4 row 322: optional client FPS sample (stress-test instrumentation).
+	-- Invalid values are ignored (never reject flight) so a bogus field can
+	-- never break steering; valid samples feed the perf window stats.
+	if isFiniteNumber(payload.fps) then
+		local fpsSample = payload.fps :: number
+		if fpsSample >= 1 and 240 >= fpsSample then
+			session.fpsSamplesCount += 1
+			session.fpsSum += fpsSample
+			session.lastFps = fpsSample
+			if session.fpsMin == 0 or session.fpsMin > fpsSample then
+				session.fpsMin = fpsSample
+			end
+		end
+	end
 	if not checkBurst(session, "FlightIntent", now) then
 		return false, "rate_limited", nil
 	end
 
 	local run = session.activeRun
-	if run == nil or run.ended then
+	if run == nil then
 		return false, "no_active_run", nil
 	end
 
-	RunCore.step(run, dt, {
-		steerX = payload.steerX,
-		steerY = payload.steerY,
-		throttle = payload.throttle,
-		airBrake = payload.airBrake == true,
-	})
+	-- FP4 Section 3: shared-course race state for this session (nil solo).
+	local raceMatch: RaceCore.RaceMatch? = nil
+	if session.raceMatchId ~= nil then
+		raceMatch = core.raceMatches[session.raceMatchId]
+	end
+	local raceClaimEvents: { RaceCore.RaceStepEvent } = {}
+	local raceOrbClaims: { { orbId: string, kind: string, applied: number } } = {}
+
+	-- Fix Pass 4 rows 4/7: a fatal Hull impact can end the run between ticks
+	-- via handleReportImpact, before any FlightIntent steps it. Deliver that
+	-- terminal tick exactly once (ended + awaitingContinue + endReason) so
+	-- the client always gets its Emergency Refuel prompt on Hull 0% too —
+	-- previously the next intent was rejected as no_active_run and the
+	-- prompt was silently lost, skipping straight to Run Complete.
+	local isTerminalRedelivery = false
+	if run.ended then
+		if run.terminalTickDelivered == true then
+			return false, "no_active_run", nil
+		end
+		isTerminalRedelivery = true
+	end
+
+	local inRaceCountdown = raceMatch ~= nil and not RaceCore.isLive(raceMatch, now)
+	if isTerminalRedelivery or inRaceCountdown then
+		run.stepEvents = {
+			impacts = {},
+			pickups = {},
+			wallBounce = nil,
+			updraftEntered = false,
+			chainDropped = false,
+		}
+	else
+		RunCore.step(run, dt, {
+			steerX = payload.steerX,
+			steerY = payload.steerY,
+			throttle = payload.throttle,
+			airBrake = payload.airBrake == true,
+		})
+	end
+	if run.ended then
+		run.terminalTickDelivered = true
+	end
+
+	-- FP4 Section 3: reconcile this tick's breaks/pickups/orbs/finish against
+	-- the shared race course (first-hit claims rows 64-66, finish row 67).
+	if raceMatch ~= nil and not isTerminalRedelivery and not inRaceCountdown then
+		local rm = raceMatch :: RaceCore.RaceMatch
+		RaceCore.checkBlitzExpiry(rm, now)
+		raceClaimEvents = RaceCore.reconcileStepImpacts(rm, userId, now)
+		for _, pk in run.stepEvents.pickups do
+			RaceCore.markPickupClaimed(rm, userId, pk.segmentIndex, pk.id)
+		end
+		raceOrbClaims = RaceCore.tryClaimNearbyWreckOrbs(rm, userId, now)
+		RaceCore.checkFinish(rm, userId, now)
+		local myRacer = rm.racers[userId]
+		if run.ended and (myRacer == nil or not myRacer.finished) then
+			RaceCore.noteRacerEnded(rm, userId, now)
+		end
+	end
 
 	-- Note (v2.2 Row 1): Per-core shatter banners removed to prevent HUD spam.
 	-- ServerCallouts are reserved for rare milestones (Server Record, Server King, Frenzy, CONDEMN, Race Winner).
@@ -384,8 +1442,8 @@ function GameCore.handleFlightIntent(
 			math.max(0, balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime))
 	end
 	local estimatedRubble = math.floor(
-		run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE
-			+ run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER
+		RunCore.computeDamageRubble(run) -- FP4 row 27: band-attributed, matches settlement
+			+ RunCore.computeDistanceRubble(run) -- FP4 row 50: band-attributed distance stream
 			+ run.bankedScorePickups
 			+ 0.5
 	)
@@ -455,6 +1513,42 @@ function GameCore.handleFlightIntent(
 		})
 	end
 
+	local raceStandingsNow: any = nil
+	local raceTeamsNow: any = nil
+	local raceRivalsNow: any = nil
+	local raceGapNow: any = nil
+	local raceProgressNow: any = nil
+	local raceModeNow: any = nil
+	local raceKindNow: any = nil
+	local raceFinishNow: any = nil
+	local raceBlitzNow: any = nil
+	local fairPlayNow: any = nil
+	local myTeamNow: string? = nil
+	local raceCountdownNow = 0
+	local raceLiveNow = true
+	local raceSpectateNow = false
+	if raceMatch ~= nil then
+		local rmNow = raceMatch :: RaceCore.RaceMatch
+		local standingsNow = RaceCore.getStandings(rmNow)
+		raceStandingsNow = standingsNow.individual
+		raceTeamsNow = standingsNow.teams
+		raceRivalsNow = RaceCore.buildRivalStates(rmNow, userId)
+		raceGapNow = RaceCore.computeGapToLeader(rmNow, userId)
+		raceProgressNow = RaceCore.progressFractions(rmNow)
+		raceModeNow = rmNow.mode
+		raceKindNow = rmNow.kind
+		raceFinishNow = rmNow.finishDistance
+		raceBlitzNow = rmNow.blitzSeconds
+		fairPlayNow = raceFairPlayTag(rmNow.openBuilds)
+		raceCountdownNow = RaceCore.countdownRemaining(rmNow, now)
+		raceLiveNow = RaceCore.isLive(rmNow, now)
+		raceSpectateNow = run.ended and not rmNow.finished
+		local myRacerNow = rmNow.racers[userId]
+		if myRacerNow ~= nil then
+			myTeamNow = myRacerNow.teamId
+		end
+	end
+
 	return true,
 		"ok",
 		{
@@ -467,6 +1561,11 @@ function GameCore.handleFlightIntent(
 			integrity = run.integrity,
 			maxIntegrity = run.maxIntegrity,
 			sputterActive = run.sputterActive,
+			fpsAvg = if session.fpsSamplesCount > 0
+				then session.fpsSum / session.fpsSamplesCount
+				else 0,
+			fpsMin = session.fpsMin,
+			lastFps = session.lastFps,
 			glidingEmpty = run.fuel <= 0 and not run.ended,
 			chainMultiplier = run.chainMultiplier,
 			chainHits = run.chainHits,
@@ -478,7 +1577,16 @@ function GameCore.handleFlightIntent(
 			nearestFuelAhead = nearestFuelAhead,
 			coreLockTargetPos = run.coreLockTargetPos,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
+			-- FP4 Section 8 rows 227/228/240: client audio/camera feel telemetry.
+			throttle = run.throttleCurrent or 1.0,
+			airBrakeActive = run.airBrakeActive == true,
+			afterburnerUnlocked = run.stats.behaviors.engine_afterburner == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
+			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is
+			-- epoch-based (os.time at purchase/co-op), so derive from os.time.
+			frenzySecondsLeft = if core.frenzy.activeUntil > 0
+				then math.clamp(core.frenzy.activeUntil - os.time(), 0, 86400)
+				else 0,
 			nextRivalName = nextRivalName,
 			nextRivalAhead = nextRivalAhead,
 			serverKingUserId = core.serverKingUserId,
@@ -487,6 +1595,26 @@ function GameCore.handleFlightIntent(
 			ended = run.ended,
 			endReason = run.endReason,
 			awaitingContinue = run.awaitingContinue,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner, run.isRace),
+			isRace = run.isRace == true,
+			raceMode = raceModeNow,
+			raceKind = raceKindNow,
+			finishDistance = raceFinishNow,
+			blitzSeconds = raceBlitzNow,
+			fairPlayTag = fairPlayNow,
+			myTeamId = myTeamNow,
+			raceCountdown = raceCountdownNow,
+			raceLive = raceLiveNow,
+			raceStandings = raceStandingsNow,
+			raceTeams = raceTeamsNow,
+			raceRivals = raceRivalsNow,
+			gapToLeader = raceGapNow,
+			raceProgress = raceProgressNow,
+			raceClaimEvents = raceClaimEvents,
+			raceOrbClaims = raceOrbClaims,
+			spectateRemaining = raceSpectateNow,
 		}
 end
 
@@ -533,6 +1661,56 @@ function GameCore.handleReportImpact(
 		return false, "invalid_target", nil
 	end
 
+	-- FP4 Section 3: reconcile explicit impact reports against shared claims.
+	local raceClaimEventsImp: { RaceCore.RaceStepEvent } = {}
+	local raceMatchImp: RaceCore.RaceMatch? = nil
+	if session.raceMatchId ~= nil then
+		raceMatchImp = core.raceMatches[session.raceMatchId]
+	end
+	if raceMatchImp ~= nil then
+		local rmImp = raceMatchImp :: RaceCore.RaceMatch
+		local brokenIds = outcome.newlyBrokenIds
+		local shareImp = outcome.effectiveScoreDamage / math.max(1, #brokenIds)
+		local segIdxImp = math.floor(payload.segmentIndex)
+		for _, partId in brokenIds do
+			local claimedImp, pointsImp, _rubbleImp, orbImp =
+				RaceCore.reconcileBreak(rmImp, userId, segIdxImp, partId, shareImp, now)
+			if claimedImp and pointsImp > 0 then
+				local segImp = RaceCore.ensureMatchSegment(rmImp, segIdxImp)
+				local posImp: { number } = run.pos
+				local isCoreImp = false
+				local matImp = outcome.materialId
+				for _, specImp in segImp.parts do
+					if specImp.id == partId then
+						posImp = specImp.position
+						isCoreImp = specImp.isCore or specImp.kind == "core"
+						matImp = specImp.materialId
+						break
+					end
+				end
+				table.insert(raceClaimEventsImp, {
+					kind = "claim",
+					userId = userId,
+					byName = session.name,
+					isBot = false,
+					segmentIndex = segIdxImp,
+					partId = partId,
+					pos = posImp,
+					isCore = isCoreImp,
+					materialId = matImp,
+					points = pointsImp,
+					orbId = if orbImp ~= nil then orbImp.id else nil,
+					orbKind = if orbImp ~= nil then orbImp.kind else nil,
+				})
+			end
+		end
+		RaceCore.checkFinish(rmImp, userId, now)
+		local racerImp = rmImp.racers[userId]
+		if run.ended and (racerImp == nil or not racerImp.finished) then
+			RaceCore.noteRacerEnded(rmImp, userId, now)
+		end
+	end
+
 	-- Note (v2.2 Row 1): Per-core shatter server callout removed (rare milestones only).
 
 	return true,
@@ -543,8 +1721,15 @@ function GameCore.handleReportImpact(
 			fuel = run.fuel,
 			integrity = run.integrity,
 			damageDealt = run.damageDealt,
+			distance = run.distance,
 			ended = run.ended,
 			endReason = run.endReason,
+			awaitingContinue = run.awaitingContinue,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner, run.isRace),
+			isRace = run.isRace == true,
+			raceClaimEvents = raceClaimEventsImp,
 		}
 end
 
@@ -574,6 +1759,38 @@ function GameCore.handleCollectPickup(
 	local segHint = if isFiniteNumber(payload.segmentIndex)
 		then math.floor(payload.segmentIndex)
 		else nil
+	if session.raceMatchId ~= nil then
+		local rmPk = core.raceMatches[session.raceMatchId]
+		if rmPk ~= nil then
+			local segIdxPk = segHint
+			if segIdxPk == nil then
+				for sIdxPk, segPk in rmPk.segments do
+					for _, slotPk in segPk.pickups do
+						if slotPk.id == payload.pickupId then
+							segIdxPk = sIdxPk
+							break
+						end
+					end
+					if segIdxPk ~= nil then
+						break
+					end
+				end
+			end
+			if segIdxPk ~= nil then
+				local okPk, kindPk, appliedPk =
+					RaceCore.claimPickup(rmPk, userId, segIdxPk :: number, payload.pickupId)
+				return okPk,
+					kindPk,
+					{
+						kind = kindPk,
+						applied = appliedPk,
+						fuel = run.fuel,
+						integrity = run.integrity,
+						isRace = true,
+					}
+			end
+		end
+	end
 	local ok, kind, applied = RunCore.collectPickup(run, payload.pickupId, segHint)
 	return ok, kind, { kind = kind, applied = applied, fuel = run.fuel, integrity = run.integrity }
 end
@@ -604,6 +1821,51 @@ function GameCore.handleSettleRun(
 		return false, "not_settleable", nil
 	end
 
+	-- FP4 Section 3 (row 74): a finished racer spectates the remaining field
+	-- instead of settling early, unless they force-leave (LEAVE TO HUB) or
+	-- abort. The server settles them when the match finishes.
+	local raceMatchSettle: RaceCore.RaceMatch? = nil
+	if session.raceMatchId ~= nil then
+		raceMatchSettle = core.raceMatches[session.raceMatchId]
+	end
+	local racePodiumSettle: any = nil
+	local racePlacementBonusSettle = 0
+	local raceStreakBonusSettle = 0
+	if
+		raceMatchSettle ~= nil
+		and not raceMatchSettle.finished
+		and payload.forceSettle ~= true
+		and payload.abort ~= true
+	then
+		local rmGuard = raceMatchSettle :: RaceCore.RaceMatch
+		local othersActive = false
+		for _, uidGuard in rmGuard.racerOrder do
+			if uidGuard ~= userId then
+				local otherGuard = rmGuard.racers[uidGuard]
+				if otherGuard ~= nil and not otherGuard.finished then
+					othersActive = true
+					break
+				end
+			end
+		end
+		if othersActive then
+			session.raceSpectate = true
+			local standingsGuard = RaceCore.getStandings(rmGuard)
+			return true,
+				"spectate_remaining",
+				{
+					spectateRemaining = true,
+					matchId = rmGuard.matchId,
+					raceStandings = standingsGuard.individual,
+					raceTeams = standingsGuard.teams,
+					raceRivals = RaceCore.buildRivalStates(rmGuard, userId),
+					leaderName = if #standingsGuard.individual > 0
+						then standingsGuard.individual[1].name
+						else nil,
+				}
+		end
+	end
+
 	local condemnMult = (session.profile.CondemnMultiplier :: number?) or 1.0
 	local has2x = Monetization.hasActive2xRubble(session.profile, now)
 	local hasFrenzy = Monetization.isFrenzyActive(core.frenzy, now)
@@ -613,7 +1875,51 @@ function GameCore.handleSettleRun(
 		return false, "already_settled", nil
 	end
 
+	if raceMatchSettle ~= nil then
+		local rmSettle = raceMatchSettle :: RaceCore.RaceMatch
+		local myRacerSettle = rmSettle.racers[userId]
+		if myRacerSettle ~= nil and not myRacerSettle.finished then
+			RaceCore.noteRacerEnded(rmSettle, userId, now)
+		end
+		racePodiumSettle = RaceCore.buildPodium(rmSettle, userId)
+		racePlacementBonusSettle = racePodiumSettle.myPlacementBonus
+		raceStreakBonusSettle = MetaSystem.computeRaceStreakBonus(
+			session.profile,
+			RaceCore.lobbyKey(rmSettle),
+			summary.finalRubble
+		)
+		summary.finalRubble += racePlacementBonusSettle + raceStreakBonusSettle
+		summary.racePlacementBonus = racePlacementBonusSettle
+		summary.raceStreakBonus = raceStreakBonusSettle
+		if RaceCore.isRaceWin(rmSettle, userId) then
+			session.profile.RacesWon = math.floor((session.profile.RacesWon :: number?) or 0) + 1
+		end
+		session.profile.RacesFinished = math.floor((session.profile.RacesFinished :: number?) or 0)
+			+ 1
+	end
 	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	-- FP4 row 211: a claimed cosmetic trial covers exactly this one settled
+	-- run; consume it (restoring the pre-trial equip) exactly once here.
+	local cosmeticTrialConsumed = CosmeticShop.consumeTrialAfterRun(session.profile)
+	-- FP4 row 87: the daily race contract advances on race settlement (its
+	-- stored reward pays exactly once, folded into this settle response).
+	local allContractCompletions = metaResult.contractCompletions
+	if raceMatchSettle ~= nil then
+		local raceComps = MetaSystem.applyRaceToContracts(session.profile)
+		for _, compRace in raceComps do
+			table.insert(allContractCompletions, compRace)
+		end
+		storeLastRaceRoster(session, raceMatchSettle :: RaceCore.RaceMatch)
+		session.raceMatchId = nil
+		session.raceSpectate = false
+	end
+	-- FP4 row 53: fold the FIRST WIN OF THE DAY bonus into the settled total
+	-- so the Run Complete odometer, the 2x-This-Run bonus lock, telemetry,
+	-- and the profile ledger all quote the same final number. (MetaSystem
+	-- already credited original + bonus to the profile.)
+	if metaResult.firstWinBonusRubble > 0 then
+		summary.finalRubble += metaResult.firstWinBonusRubble
+	end
 	session.lastRunSummary = summary
 	session.lastRunId = summary.runId
 
@@ -662,14 +1968,40 @@ function GameCore.handleSettleRun(
 			summary = summary,
 			isNewPB = metaResult.isNewPB,
 			pbDistanceDelta = metaResult.pbDistanceDelta,
-			offer2xThisRun = metaResult.offer2xThisRun,
-			contractCompletions = metaResult.contractCompletions,
+			offer2xThisRun = if raceMatchSettle ~= nil then false else metaResult.offer2xThisRun,
+			-- Fix Pass 4 rows 9/10: bonus locked to the final post-multiplier
+			-- total so the button and the TOTAL RUBBLE line always agree.
+			doubleThisRunBonusRubble = CurrencyFormat.computeDoubleThisRunBonus(
+				summary.finalRubble
+			),
+			doubleThisRunPriceRobux = balance.MONETIZATION.prod_2x_this_run.priceRobux,
+			isCotD = summary.isCotD,
+			isLoaner = summary.isCotD,
+			modePill = CurrencyFormat.modePillLabel(summary.isCotD, summary.isCotD),
+			contractCompletions = allContractCompletions,
+			contractStreakBonus = metaResult.contractStreakBonus,
 			cotdThresholdReward = metaResult.cotdThresholdReward,
+			cotdParticipationReward = metaResult.cotdParticipationReward,
+			cotdBestDistanceToday = metaResult.cotdBestDistanceToday,
+			cotdParticipationDistance = balance.COTD.PARTICIPATION_DISTANCE_METERS,
+			cotdParticipationRubble = balance.COTD.PARTICIPATION_RUBBLE,
+			firstWinBonusRubble = metaResult.firstWinBonusRubble,
+			hasPurchasableUpgrade = metaResult.hasPurchasableUpgrade,
+			allUpgradesMaxed = metaResult.allUpgradesMaxed,
+			friendBonusMult = if hasFriendBonus then balance.PAYOUT.FRIEND_BONUS_MULT else 1.0,
+			friendBonusPercent = if hasFriendBonus
+				then math.floor((balance.PAYOUT.FRIEND_BONUS_MULT - 1.0) * 100 + 0.5)
+				else 0,
 			newMilestones = metaResult.newMilestones,
 			activeContracts = session.profile.ActiveContracts,
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
 			rubbleBalance = session.profile.Rubble,
 			friendBonusActive = hasFriendBonus,
+			cosmeticTrialConsumed = cosmeticTrialConsumed,
+			isRace = summary.isRace == true,
+			racePodium = racePodiumSettle,
+			racePlacementBonus = racePlacementBonusSettle,
+			raceStreakBonus = raceStreakBonusSettle,
 		}
 end
 
@@ -693,6 +2025,20 @@ function GameCore.handleUpgradeLine(
 		return false, "rate_limited", nil
 	end
 
+	-- FP4 row 176: BUY +5 arrives as buyCount (1..5, finite int). A malformed
+	-- buyCount is rejected outright; BUY MAX (buyMax) still wins when set.
+	local buyCount: number? = nil
+	if payload.buyCount ~= nil then
+		if not isFiniteNumber(payload.buyCount) then
+			return false, "wrong_type", nil
+		end
+		local bc = math.floor(payload.buyCount :: number)
+		if bc < 1 or bc > GarageLayout.BUY_STEP then
+			return false, "invalid_buy_count", nil
+		end
+		buyCount = bc
+	end
+
 	session.inFlightOp = true
 	local ok: boolean
 	local reason: string
@@ -701,6 +2047,9 @@ function GameCore.handleUpgradeLine(
 	if payload.buyMax == true then
 		ok, reason, cost, levelsBought =
 			TrackSystem.tryUpgradeLineMax(session.profile, payload.lineId)
+	elseif buyCount ~= nil then
+		ok, reason, cost, levelsBought =
+			TrackSystem.tryUpgradeLineCount(session.profile, payload.lineId, buyCount :: number)
 	else
 		ok, reason, cost = TrackSystem.tryUpgradeLine(session.profile, payload.lineId)
 	end
@@ -717,8 +2066,90 @@ function GameCore.handleUpgradeLine(
 			cost = cost,
 			rubble = session.profile.Rubble,
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
-			stats = TrackSystem.computeStats(session.profile.TrackLevels),
+			stats = TrackSystem.computeStats(
+				session.profile.TrackLevels,
+				session.profile.ActiveSpecialization :: string?,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+			specializationId = TrackSystem.normalizeSpecializationId(
+				session.profile.ActiveSpecialization :: string?
+			),
 		}
+end
+
+-- FP4 row 181: snapshot the live build (track levels + active core +
+-- equipped cosmetics) into a loadout record. Only an explicit snapshot
+-- (SAVE, or the auto-save when switching away) sets savedLevels, so a
+-- fresh BUILD slot never wipes the live build when tapped.
+local function snapshotBuildIntoLoadout(profile: { [string]: any }, lo: { [string]: any })
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	if type(profile.TrackLevels) == "table" then
+		lo.levels = TrackSystem.cloneLevels(profile.TrackLevels, condemnLevel)
+	end
+	lo.specializationId =
+		TrackSystem.normalizeSpecializationId(profile.ActiveSpecialization :: string?)
+	local skin = profile.EquippedSkin
+	if type(skin) == "string" then
+		lo.equippedSkin = skin
+	end
+	local trail = profile.EquippedTrail
+	if type(trail) == "string" then
+		lo.equippedTrail = trail
+	end
+	local fx = profile.EquippedShatterFX
+	if type(fx) == "string" then
+		lo.equippedShatterFX = fx
+	end
+	local audio = profile.EquippedAudioFX
+	if type(audio) == "string" then
+		lo.equippedAudioFX = audio
+	end
+	lo.savedLevels = true
+end
+
+local function ensureLoadoutSlot(profile: { [string]: any }, slot: number): { [string]: any }?
+	if type(profile.BuildLoadouts) ~= "table" then
+		profile.BuildLoadouts = {}
+	end
+	local list = profile.BuildLoadouts :: { { [string]: any } }
+	while #list < slot do
+		table.insert(list, {
+			name = "Loadout " .. tostring(#list + 1),
+			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
+		})
+	end
+	local lo = list[slot]
+	if type(lo) ~= "table" then
+		lo = {
+			name = "Loadout " .. tostring(slot),
+			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
+		}
+		list[slot] = lo
+	end
+	return lo
+end
+
+-- FP4 row 181: apply a saved loadout's equipped cosmetics — only ids the
+-- player actually owns (or "" for stock) are ever applied; a loadout can
+-- never mint cosmetics the profile does not have.
+local function applyLoadoutCosmetics(profile: { [string]: any }, lo: { [string]: any })
+	local pairsToApply: { { string } } = {
+		{ "equippedSkin", "EquippedSkin", "OwnedSkins" },
+		{ "equippedTrail", "EquippedTrail", "OwnedTrails" },
+		{ "equippedShatterFX", "EquippedShatterFX", "OwnedShatterFX" },
+		{ "equippedAudioFX", "EquippedAudioFX", "OwnedAudioFX" },
+	}
+	for _, triple in pairsToApply do
+		local v = lo[triple[1]]
+		if type(v) == "string" then
+			local owned = profile[triple[3]]
+			if v == "" or (type(owned) == "table" and owned[v] == true) then
+				profile[triple[2]] = v
+			end
+		end
+	end
 end
 
 function GameCore.handleSelectLoadout(
@@ -742,17 +2173,270 @@ function GameCore.handleSelectLoadout(
 	if slot < 1 or slot > maxSlots then
 		return false, "invalid_slot", nil
 	end
+	local profile = session.profile
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local outgoing = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if outgoing < 1 or outgoing > maxSlots then
+		outgoing = 1
+	end
+	-- FP4 row 181: switching away first auto-saves the live build into the
+	-- outgoing slot, so per-loadout track presets round-trip losslessly.
+	if slot ~= outgoing then
+		local outgoingLo = ensureLoadoutSlot(profile, outgoing)
+		if outgoingLo ~= nil then
+			snapshotBuildIntoLoadout(profile, outgoingLo)
+		end
+	end
+	profile.ActiveLoadoutIndex = slot
+	local chosen = ensureLoadoutSlot(profile, slot)
+	if chosen == nil then
+		return false, "invalid_slot", nil
+	end
+	-- FP4 row 181: a SAVED preset applies its track levels + core + cosmetics.
+	local chosenLo = chosen :: { [string]: any }
+	if chosenLo.savedLevels == true and type(chosenLo.levels) == "table" then
+		profile.TrackLevels = TrackSystem.cloneLevels(chosenLo.levels, condemnLevel)
+	end
+	-- FP4 rows 39/40: selecting a loadout also activates ITS specialization.
+	local chosenSpec = TrackSystem.normalizeSpecializationId(chosenLo.specializationId :: string?)
+	profile.ActiveSpecialization = chosenSpec
+	applyLoadoutCosmetics(profile, chosenLo)
+	return true,
+		"ok",
+		{
+			activeSlot = slot,
+			specializationId = chosenSpec,
+			loadout = chosenLo,
+			morph = TrackSystem.computeMorph(
+				if type(profile.TrackLevels) == "table"
+					then profile.TrackLevels
+					else TrackSystem.defaultLevels()
+			),
+			stats = TrackSystem.computeStats(
+				if type(profile.TrackLevels) == "table"
+					then profile.TrackLevels
+					else TrackSystem.defaultLevels(),
+				chosenSpec,
+				condemnLevel
+			),
+		}
+end
+
+-- FP4 row 181: SAVE BUILD — snapshot the live levels/core/cosmetics into
+-- the chosen (default: active) loadout slot.
+function GameCore.handleSaveLoadout(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if payload ~= nil and type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SaveLoadout", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local maxSlots = TrackSystem.getMaxLoadoutSlots(profile.OwnsExtraLoadouts == true)
+	local slot = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if type(payload) == "table" and payload.slotIndex ~= nil then
+		if not isFiniteNumber(payload.slotIndex) then
+			return false, "wrong_type", nil
+		end
+		slot = math.floor(payload.slotIndex :: number)
+	end
+	if slot < 1 or slot > maxSlots then
+		return false, "invalid_slot", nil
+	end
+	local lo = ensureLoadoutSlot(profile, slot)
+	if lo == nil then
+		return false, "invalid_slot", nil
+	end
+	snapshotBuildIntoLoadout(profile, lo)
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local levels = if type(profile.TrackLevels) == "table"
+		then profile.TrackLevels
+		else TrackSystem.defaultLevels()
+	return true,
+		"ok",
+		{
+			activeSlot = slot,
+			loadout = lo,
+			morph = TrackSystem.computeMorph(levels),
+			stats = TrackSystem.computeStats(
+				levels,
+				profile.ActiveSpecialization :: string?,
+				condemnLevel
+			),
+		}
+end
+
+-- FP4 row 181: 1-tap RENAME / ICON picker. Names pass the filter-safe
+-- GarageLayout sanitizer (charset + 18-char cap); icons must come from
+-- the shared picker list.
+function GameCore.handleRenameLoadout(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RenameLoadout", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local maxSlots = TrackSystem.getMaxLoadoutSlots(profile.OwnsExtraLoadouts == true)
+	local slot = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if payload.slotIndex ~= nil then
+		if not isFiniteNumber(payload.slotIndex) then
+			return false, "wrong_type", nil
+		end
+		slot = math.floor(payload.slotIndex :: number)
+	end
+	if slot < 1 or slot > maxSlots then
+		return false, "invalid_slot", nil
+	end
+	local hasName = payload.name ~= nil
+	local hasIcon = payload.icon ~= nil
+	if not hasName and not hasIcon then
+		return false, "nothing_to_rename", nil
+	end
+	local cleanName = ""
+	if hasName then
+		-- FP4 row 321: pure TextSafety gate (link block + charset) runs here;
+		-- the engine TextService:FilterStringAsync pass runs in GameServer.
+		local safeOk = TextSafety.filterUserText(payload.name)
+		if not safeOk then
+			return false, "invalid_name", nil
+		end
+		cleanName = GarageLayout.sanitizeLoadoutName(payload.name)
+		if cleanName == "" then
+			return false, "invalid_name", nil
+		end
+	end
+	if hasIcon and not GarageLayout.isValidLoadoutIcon(payload.icon) then
+		return false, "invalid_icon", nil
+	end
+	local lo = ensureLoadoutSlot(profile, slot)
+	if lo == nil then
+		return false, "invalid_slot", nil
+	end
+	if hasName then
+		lo.name = cleanName
+	end
+	if hasIcon then
+		lo.icon = payload.icon
+	end
+	return true, "ok", { activeSlot = slot, loadout = lo }
+end
+
+-- FP4 row 187: Garage RESET / RESPEC — refund invested Rubble minus the
+-- small GARAGE_RESPEC fee and zero the four tracks atomically.
+function GameCore.handleRespecTracks(
+	core: CoreState,
+	userId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RespecTracks", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local ok, reason, refund, fee, invested = TrackSystem.tryRespec(profile)
+	if not ok then
+		return false, reason, { refund = refund, fee = fee, invested = invested }
+	end
+	if type(profile.BuildLoadouts) == "table" then
+		for _, lo in profile.BuildLoadouts do
+			if type(lo) == "table" then
+				lo.levels = TrackSystem.defaultLevels()
+				lo.savedLevels = false
+			end
+		end
+	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	return true,
+		"ok",
+		{
+			refund = refund,
+			fee = fee,
+			invested = invested,
+			rubble = profile.Rubble,
+			morph = TrackSystem.computeMorph(profile.TrackLevels),
+			stats = TrackSystem.computeStats(
+				profile.TrackLevels,
+				profile.ActiveSpecialization :: string?,
+				condemnLevel
+			),
+		}
+end
+
+-- FP4 rows 39/40: select the ONE active Rocket Specialization Core for the
+-- active loadout ("" clears it). Validated against balance.SPECIALIZATIONS;
+-- the choice is stored per-loadout and mirrored to ActiveSpecialization.
+function GameCore.handleSelectSpecialization(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.specializationId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SelectSpecialization", now) then
+		return false, "rate_limited", nil
+	end
+	local wanted = payload.specializationId :: string
+	if wanted ~= "" and balance.SPECIALIZATIONS_BY_ID[wanted] == nil then
+		return false, "invalid_specialization", nil
+	end
+	session.profile.ActiveSpecialization = wanted
 	if type(session.profile.BuildLoadouts) ~= "table" then
 		session.profile.BuildLoadouts = {}
 	end
-	while #session.profile.BuildLoadouts < slot do
+	local slot = math.floor((session.profile.ActiveLoadoutIndex :: number?) or 1)
+	if 1 > slot then
+		slot = 1
+	end
+	while slot > #session.profile.BuildLoadouts do
 		table.insert(session.profile.BuildLoadouts, {
 			name = "Loadout " .. tostring(#session.profile.BuildLoadouts + 1),
 			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
 		})
 	end
-	session.profile.ActiveLoadoutIndex = slot
-	return true, "ok", { activeSlot = slot }
+	local activeLo = session.profile.BuildLoadouts[slot]
+	if type(activeLo) == "table" then
+		activeLo.specializationId = wanted
+	end
+	return true,
+		"ok",
+		{
+			specializationId = wanted,
+			activeSlot = slot,
+			stats = TrackSystem.computeStats(
+				session.profile.TrackLevels,
+				wanted,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+		}
 end
 
 function GameCore.handleCondemn(
@@ -785,6 +2469,8 @@ function GameCore.handleCondemn(
 		{
 			condemnLevel = newLevel,
 			condemnMultiplier = session.profile.CondemnMultiplier,
+			condemnAuraId = MetaSystem.getCondemnAuraId(newLevel),
+			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel("tank_capacity", newLevel),
 		}
 end
 
@@ -880,14 +2566,82 @@ function GameCore.handleEquipCosmetic(
 		return false, "not_owned", nil
 	end
 	session.profile[equipKey] = cosmeticId
+	-- FP4 row 181: the equipped cosmetic also lands on the active loadout
+	-- preset, so BUILD slots remember their Skin/Trail/FX/Horn picks.
+	local loField = if slot == "skin"
+		then "equippedSkin"
+		elseif slot == "trail" then "equippedTrail"
+		elseif slot == "shatter_fx" then "equippedShatterFX"
+		elseif slot == "audio_fx" then "equippedAudioFX"
+		else nil
+	if loField ~= nil and type(session.profile.BuildLoadouts) == "table" then
+		local activeIdx = math.floor((session.profile.ActiveLoadoutIndex :: number?) or 1)
+		local activeLo = session.profile.BuildLoadouts[activeIdx]
+		if type(activeLo) == "table" then
+			activeLo[loField] = cosmeticId
+		end
+	end
 	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
 end
 
+-- FP4 row 211: TRY BEFORE YOU BUY. Claims the once-per-day free trial of a
+-- featured pedestal cosmetic: the equip slot is swapped to the trial
+-- cosmetic for exactly the next settled run (consumed in handleSettleRun).
+-- Ownership is never granted and Rubble/Robux are never charged.
+function GameCore.handleStartCosmeticTrial(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.itemId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "StartCosmeticTrial", now) then
+		return false, "rate_limited", nil
+	end
+	local item = balance.MONETIZATION[payload.itemId]
+	if item == nil then
+		return false, "unknown_item", nil
+	end
+	local featuredIds: { string } = {}
+	for _, feat in Monetization.getFeaturedPedestalItems(utcDate) do
+		table.insert(featuredIds, feat.id)
+	end
+	local ok, reason = CosmeticShop.claimTrial(session.profile, item, utcDate, featuredIds)
+	if not ok then
+		return false, reason, nil
+	end
+	return true,
+		"ok",
+		{
+			itemId = item.id,
+			slot = item.cosmeticSlot,
+			cosmeticId = item.cosmeticId,
+			trialDate = utcDate,
+		}
+end
+
 -- Cleanly abort an active run from flight Settings menu (v2.3 Row 124)
-function GameCore.handleAbortRun(core: CoreState, userId: number): boolean
+function GameCore.handleAbortRun(core: CoreState, userId: number, now: number?): boolean
 	local session = core.sessions[userId]
 	if session == nil or session.activeRun == nil or session.activeRun.ended then
 		return false
+	end
+	if session.raceMatchId ~= nil then
+		local abortMatch = core.raceMatches[session.raceMatchId]
+		if abortMatch ~= nil then
+			RaceCore.forfeitRacer(
+				abortMatch,
+				userId,
+				if type(now) == "number" then now :: number else 0
+			)
+		end
 	end
 	RunCore.endRun(session.activeRun, "fuel")
 	session.activeRun.awaitingContinue = false
@@ -929,6 +2683,39 @@ function GameCore.handleSpectateTarget(
 			targetUserId = targetId,
 			targetCourseIndex = targetSession.courseIndex,
 			targetName = targetSession.name,
+		}
+end
+
+-- FP4 row 47: endgame Rubble sink purchase (Master Cosmetic Crate / Master
+-- cosmetics). Rubble only, zero power; validated against balance.ENDGAME_SINKS.
+function GameCore.handleBuyRubbleSink(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.sinkId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "BuyRubbleSink", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, grant = MetaSystem.purchaseEndgameSink(session.profile, payload.sinkId)
+	if not ok or grant == nil then
+		return false, reason, nil
+	end
+	return true,
+		"ok",
+		{
+			sinkId = grant.sinkId,
+			cosmeticSlot = grant.cosmeticSlot,
+			cosmeticId = grant.cosmeticId,
+			costRubble = grant.costRubble,
+			rubble = session.profile.Rubble,
 		}
 end
 

@@ -1,0 +1,170 @@
+== stylua ==
+== selene ==
+Results:
+0 errors
+0 warnings
+0 parse errors
+== lune ==
+PASS version reports v2.3.0
+PASS fresh claim creates schema v3 profile with 3 Contracts and 2 Loadouts
+PASS v5 (schema v2) -> v2.1 (schema v3) migration preserves Rubble, CONDEMN, cosmetics & refunds tiers
+PASS repair and sanitize strip NaN and infinity
+PASS active foreign lease denies claim until expired
+PASS resting contact (impulse <= threshold) deals zero damage and zero hull cost
+PASS crack states transition at 66% and 33% health
+PASS glass shatters cleanly and Ablative Plating negates first stone hull cost
+PASS swept hit detection catches fast rocket against thin 2-stud glass panel
+PASS four tracks have 18 lines, ascending costs, tier behaviors, and visual morph mapping
+PASS Demolition Contracts track progress, pay Rubble burst, and reroll to 3 active
+PASS CONDEMN grants +25% per level and resets Rubble + tracks while preserving cosmetics & records
+PASS dynamic Rubble pack scaling grows with recent average run payout and CONDEMN
+PASS monetization catalog has zero power items and receipt dedupe / guardrails hold
+PASS generator quality >= 10,000 segments (archetype variety, 8-seg spacing, theme rotation, legal geometry, slot/tanker rates)
+PASS Destruction Chain escalates 1x -> 2x -> 3x -> 5x and resets on empty air
+PASS all three run-end reasons (fuel + 1s glide, integrity, ground) and exact §6.11 payout formula
+PASS Fix Pass 1: swept flight collision (#11), single-pillar collapse (#14), pickup magnet (#16), 0.25s panel invuln (#20)
+PASS Networking Stage 2 abuse matrix (valid, wrong-type, nan, burst, yield-race, respawn-stale, leave-cleanup, two-players)
+PASS §9C.10 Anti-Infinite Monte Carlo (optimal-dodge collector + tankers + updrafts, starter/median/max_engine)
+PASS v2.2 Shared Race SelfTest (first-hit, zero-starvation fuel, refuel reject, 2v2 sum)
+PASS v2.2 Economy & Pacing (early core scaling, 0.75s glide, air-brake, dynamic contracts)
+PASS v2.2 HUD Cleanliness (zero placeholder contracts, zero core_shatter banner spam)
+PASS v2.3 Row 247a: Contracts increment on tanker, core, and propane kills
+PASS v2.3 Row 247b: Maxed hull + Nano-Hull Patch still takes net stone damage at 3,000m
+PASS v2.3 Row 247c: 5X CHAIN! resets to 1x after >3s of no impacts
+PASS v2.3 Row 247d: BUY MAX upgrades multiple levels atomically without rate_limited
+PASS FP4 rows 1-3: Rubble is RBL (never bare R), Robux is the hex symbol
+PASS FP4 row 23: live Robux price wins over config, invalid live falls back
+PASS FP4 rows 5-6: mode pill labels and Fly Again mode resolution
+PASS FP4 rows 7-8: Emergency Refuel eligibility + exact value copy
+PASS FP4 rows 4/7: Hull-zero between ticks still delivers terminal tick once
+PASS FP4 rows 9-10: 2x This Run bonus locked to final post-multiplier total
+PASS FP4 rows 11-12: Starter Pack surfaces after Run 3, hides once claimed
+PASS FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks
+PASS FP4 rows 14-16: pass prices, launch-week strikethrough, pack tags
+[fp4-econ] teaching=81/81 starter777=77 medianVals=508,660,708,881,1001,1141 loanerVals=1133,2226,2359,5107,5155,7233
+PASS FP4 rows 26/27: centre-line payouts land in row-27 bands (starter 40-120, deep 2000-5000)
+PASS FP4 rows 26/28/29/30: anchor costs exact, 20-level depth, denominators match, maxing takes sessions
+PASS FP4 rows 31/32: tier behaviors spaced 8/18/30/40 across every track with working effects
+PASS FP4 rows 33/34/38: contract payout equals stored reward exactly; bounded scaling; frenzy once
+PASS FP4 row 35: real tanker and propane impacts fire run counters and contract hooks end-to-end
+PASS FP4 rows 36/37: hull curve smoothed early and threatening deep; fuel burn tightened
+PASS FP4 rows 39/40: one specialization per loadout with real boosts and taxes
+PASS FP4 row 41: CONDEMN needs ~45-60 min (damage + runs), +5 caps/level, per-level aura
+PASS FP4 rows 42/43: distance ladder 500/1k/2k/3.5k/5k/10k with tangible rewards
+PASS FP4 row 44: Daily Course participation reward (1,000m today = +500 RBL, once/day)
+PASS FP4 rows 45/46: UPGRADE READY and Garage badge stay dark when maxed
+PASS FP4 row 47: endgame Rubble sinks grant Master cosmetics, never charge dupes
+PASS FP4 row 48: Core band multipliers are 1x/2x/4x/8x (band 1 stays modest)
+PASS FP4 row 49: chain caps at 5x (8x Pinball Core) with strict 2.5s window
+PASS FP4 rows 50/51/52: 100 dmg = 1 RBL base, band distance bonus, friends +15% once
+PASS FP4 row 53: FIRST WIN OF THE DAY pays 2x once per UTC day (CotD or Race win)
+PASS FP4 row 55: dev-wipe plan/guard classify residue and mutate nothing
+[fp4-mc54] build=starter worstNetFuelPerSeg=-3.461 worstNetHullPerSeg=-5.198 medianLen=33.2s p99=45.5s
+[fp4-mc54] build=median worstNetFuelPerSeg=-2.914 worstNetHullPerSeg=-4.013 medianLen=57.3s p99=67.1s
+[fp4-mc54] build=max_engine worstNetFuelPerSeg=-2.563 worstNetHullPerSeg=-3.784 medianLen=67.1s p99=74.1s
+PASS FP4 row 54: Monte Carlo anti-infinite re-run on FP4.2 numbers (report)
+PASS FP4 rows 56/61/68: solo bot practice spawns named AI racers on lanes behind a countdown
+PASS FP4 rows 57/67: sprint course generates past the finish arch and past 3,000m; blitz expiry ends cleanly
+PASS FP4 rows 64/65/66: first-hit claims pay once, pickups instanced, 8s refill orbs serve trailers
+PASS FP4 rows 59/76/77/82/89: podium pays 500/250/100, teams sum, badges + fanfare kinds
+PASS FP4 rows 62/63/75/85: standings rows, gap to leader, rival states, progress fractions
+PASS FP4 rows 69-73: lobby queue, ready toggle, invites, pad status, 15s bot backfill
+PASS FP4 rows 74/79/82/83/84/86/87: spectate-remaining, rematch streak, forfeit, emotes, daily race contract
+PASS FP4 row 79: multi-human REMATCH queues consenting racers into a fresh match together
+PASS FP4 rows 91/92: meter delta popups spawn below the bar and float up-and-fade clear of it
+PASS FP4 rows 97/98/99: one non-overlapping notification lane below Fuel/Hull/Score, frenzy pill clear
+PASS FP4 row 96: Run Complete normal-run content fits one screen on every aspect height
+PASS FP4 rows 93/94: Cosmetic Shop header pill clears CLOSE; tab bar lays out with padding + text constraints
+PASS FP4 rows 100/108: world popups are AlwaysOnTop, off dead-center, clamped in-lane, arcing up
+PASS FP4 rows 101-104: hub meter has one home, Rubble pill top-left, 56px nav tiles, spaced launch cluster
+PASS FP4 rows 105/106/107: BUILD loadout labels, drag hint docked bottom-right, IGNITION 0.8s fade
+PASS FP4 rows 95/109/110: centered dimmed Settings modal pauses solo runs; BACK closes topmost modal
+PASS FP4 rows 111/112: standardized corner/stroke tokens and 0.94 press scale
+PASS FP4 rows 113/114/115: throttle gauge charges while held, air-brake active state, ghost steer stick
+PASS FP4 rows 116/117/118: separate SFX toggle, sensitivity levels, minimal HUD hides secondary toasts
+PASS FP4 rows 119/120/122: frenzy pill timer + chain drain; server tick gates fuel arrows at <=35% fuel
+PASS FP4 rows 121/122/123/124: low-meter vignette thresholds, clamped fuel arrows, rival pin, world-tag hiding
+PASS FP4 row 125: all four mobile aspect ratios pass every layout budget
+PASS FP4 rows 126/127/128: podium avatar+trophy fallback and crown hover
+PASS FP4 rows 129/130/131: floor zones separated and every SurfaceGui board fits
+PASS FP4 rows 132/133/134/135: all 4 pedestals populated, spaced 9, prompt 7, bold banner
+PASS FP4 rows 136/137/138/139: west pad row with gantry + decals, CotD truss arch prompt 6
+PASS FP4 rows 140/141/142/159: jumbotron slides, no coop sign, frenzy confetti, light-bar
+PASS FP4 rows 143/144/145/146/147/148: hangar, overlook, props, guide-lines, chest, codes
+PASS FP4 rows 149/150/151: spectate LIVE dot, prev/next bar, condemn lock progress
+PASS FP4 rows 152/153/154/155/156/157/158/160: takeoff, ambient hum, fence, spawn view, pad arrow, race grid, budgets
+PASS FP4 rows 161/162: Garage camera fills ~75% at 40deg FOV, 3-point studio lights + turntable
+PASS FP4 rows 163/170: one shared modular chassis, dramatic per-track fittings
+PASS FP4 rows 164/165/166: six live stat pills (no frozen SPLASH) with green +delta previews
+PASS FP4 rows 167/178: every line exposed, maxed lines sink to the bottom
+PASS FP4 rows 171/172/173: milestone nodes, ? behaviors modal, NEW ABILITY banner
+PASS FP4 rows 175/176: BUY +1/+5/MAX labels, atomic stepped buy in one remote
+PASS FP4 rows 174/180/181: specialization core, cosmetics toggle, loadout save/rename/apply
+PASS FP4 rows 168/169/177/182/183/184/185: scrollbar, bolt-on, dim buys, tabs, tints, icons, arrows
+PASS FP4 rows 179/186/187/188/189/190: tier evolution, launch gap, RESPEC, rolling counter, back fade, inset
+PASS FP4 rows 195/196/197/198: catalog ships 6+ skins, 5+ trails, 4+ shatter FX, 4+ horns
+PASS FP4 rows 199/212: rarity tiers (rare/epic/legendary/mythic), sweet-spot prices, zero power
+PASS FP4 rows 191/192/194: preview camera fits whole rocket, 3 studio lights, 2-col grid 4+ at a glance
+PASS FP4 row 193: trail loop, 1.5s shatter loop, and audio PLAY SOUND preview specs
+PASS FP4 rows 195/214: every skin preserves all 4 tracks fittings; materials genuinely differ
+PASS FP4 row 200: OWNED/EQUIPPED filters and instant EQUIP (owned only)
+PASS FP4 rows 201/202: LAUNCH/ROCKET/DEMOLISH codes pay once; redeem feedback wired
+PASS FP4 row 203: free milestone cosmetics (1,000m Pilot skin, 100-cores FX, Condemn skin)
+PASS FP4 rows 204/205/206: contract progress advances for real, reroll budget, streak crate
+PASS FP4 rows 207/208: CotD seed label, dedicated CotD modal + Condemn modal wiring
+PASS FP4 row 209: badges track First Flight, 1,000m, 5,000m, 5x Chain, Condemn, Race Champion
+PASS FP4 rows 210/213: one FEATURED cosmetic rotates weekly; NEW! flags Live-Ops items
+PASS FP4 row 211: try-before-you-buy trial (featured only, once/day, consumed at settle)
+PASS FP4 row 215: GIFT COSMETIC ships in the preview for giftable cosmetics only
+PASS FP4 rows 191-194: HubSurface wiring (spinning targets, drag spin, grid, studio lights)
+PASS FP4 rows 216/223/224/225/226: dorsal chase camera, spring lag, banking, roll/pitch, dynamic FOV
+PASS FP4 rows 217/218/219/220/221/222: thruster flame, tier silhouettes, drop-shadow ring, ghost hologram+tag, reticle
+PASS FP4 rows 245/235/234: swept body samples match nose+wings; exponential steer curve; auto-level
+PASS FP4 rows 227/228/240: afterburner diamonds, air-brake flaps+decel, sonic-boom cone gating
+PASS FP4 rows 229/230/231/243: 1.0s pad takeoff + hover-bob, 0.6s crash beat, 0.75s engine-out glide
+PASS FP4 rows 232/233/237/238: debris lens fade, damage progression, ground skim, boundary shimmer+graze
+PASS FP4 row 236: tier-behavior firings surface kinds + server flags (ablative/shockwave/ignition/core-lock)
+PASS FP4 rows 239/241/242/244 + tick telemetry: tapered ribbons, locked flight camera, keyboard/gamepad parity, CONDENM helix
+PASS FP4 rows 252/254/275: per-theme sun/ambient/fog + deep sunset + bloom policy
+PASS FP4 rows 246/248/249/250/268: pooled exterior plans, palettes, soft contrast
+PASS FP4 row 247/253: localized hex boundary shimmer + horizon fog fade-in
+PASS FP4 rows 261/272: theme roads + painted 500m distance markers
+PASS FP4 rows 258/266: no unsupported parts, no building-to-building clipping
+PASS FP4 rows 263/264/265: breather clearings, verticality, risk pockets
+PASS FP4 rows 262/267/271: landmark variants, teaching stretch, endless generator
+PASS FP4 rows 255/256/257/259/270/273: building architecture, cores, roofs, materials, shadows
+PASS FP4 rows 248/269/274: pooled recycling + zero-physics background animation
+PASS FP4 rows 251/260: daytime skybox/clouds + roadside dressing present
+PASS FP4 row 276: thin translucent holo distance gates with overhead banners + pixel shatter
+PASS FP4 rows 277-279: chunky 3D pickups, 250-stud beacons, fading icon badges
+PASS FP4 rows 280-282: red/white tankers, capacitor depots, propane clusters with pulsing rings
+PASS FP4 rows 283/302: updraft surge + whoosh; Sky Bonus Rings collect through the hole
+PASS FP4 rows 284-287: bullseye band, starburst words/clamp, crack styles, merged popups
+PASS FP4 row 288: load-bearing cascade — breaking the support topples what stands on it
+PASS FP4 rows 289-290: per-material shatter VFX + core/propane detonation rings
+PASS FP4 rows 291-294: hitstop tiers, directional shake, magnet curve, pickup flash
+PASS FP4 rows 295-299: pickup chimes, pentatonic chain pitch, material audio, loop pitches, sputter
+PASS FP4 rows 300/301/305: haptics + sputter double-pulse, debris shrink-out, LOW DEBRIS caps
+PASS FP4 rows 303/304: ablative nose shimmer + forgiving +20% pickup hitbox
+PASS FP4 row 306: dev wipe segregation + residue plan (mechanism only, never executed)
+PASS FP4 row 307: contract progression - smash 2 tankers + 2 cores + 2 propane, exact-once payout
+PASS FP4 row 308: race completeness - spawns, 3000m course, first-hit once, fuel for all, sorted podium
+PASS FP4 row 309: Emergency Refuel on fuel AND hull in Normal, rejected in Daily Course and Races
+PASS FP4 row 310: economy pacing - Run 1 affords Upgrade 1, single track needs 15-20+ runs, no 2-3 run maxing
+PASS FP4 row 311: WARHEAD/GUIDANCE denominators equal rendered cards times max level
+PASS FP4 row 312: 5X CHAIN timer decay resets cleanly to 1X after over 3.0s without impact
+PASS FP4 row 313: deep Stone/Steel hits deal meaningful net hull damage at max Hull + patch
+PASS FP4 row 314: zero bare-R currency strings; Rubble uses RBL, Robux uses the hex symbol
+PASS FP4 row 315: exterior scenery performance flags + pooled instance budget
+PASS FP4 row 316: UPGRADE READY and Garage dot false when all tracks maxed
+PASS FP4 row 317: Creator Hub checklist pinned to approved prices (IDs stay 0 placeholders, never invented)
+PASS FP4 rows 318-320: maturity answers, discovery asset files/dimensions, description highlights + codes
+PASS FP4 row 321: TextSafety pure gate, GameCore rename rejection, zero external links in src
+PASS FP4 row 322: FPS sampler + stress-test evaluator budgets (device verdict stays manual)
+PASS FP4 row 323: blind-playtest simulated facts Run1-Run5 (real fresh-account verdict stays manual)
+PASS FP4 row 324: all five AnalyticsService custom events fire (headless buffer mirror)
+PASS FP4 row 325: Update 1 (Week 2 volcano/industrial) and Update 2 (Week 4 boss core) pre-staged
+155 passed, 0 failed
+== rojo ==
+Building project 'demolition-day'
+Built project to ember-slice-build.rbxl

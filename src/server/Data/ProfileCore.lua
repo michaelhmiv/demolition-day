@@ -59,6 +59,21 @@ local TRACK_LINE_IDS = {
 	"air_brake",
 }
 
+-- FP4 rows 39/40: valid Rocket Specialization Core ids (empty = none).
+local SPECIALIZATION_IDS = {
+	marathon = true,
+	juggernaut = true,
+	pinball = true,
+	afterburner = true,
+}
+
+local function normalizeSpecializationId(v: any): string
+	if type(v) == "string" and SPECIALIZATION_IDS[v] == true then
+		return v
+	end
+	return ""
+end
+
 local function defaultTrackLevels(): { [string]: number }
 	local t: { [string]: number } = {}
 	for _, id in TRACK_LINE_IDS do
@@ -101,14 +116,22 @@ function ProfileCore.defaultData(): ProfileData
 		Rubble = 0,
 		TrackLevels = defaultTrackLevels(),
 		BuildLoadouts = {
-			{ name = "Loadout 1", levels = defaultTrackLevels() },
-			{ name = "Loadout 2", levels = defaultTrackLevels() },
+			{ name = "Loadout 1", levels = defaultTrackLevels(), specializationId = "" },
+			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		},
 		ActiveLoadoutIndex = 1,
+		-- FP4 rows 39/40: active Rocket Specialization Core (mirrors the
+		-- active loadout's specializationId; empty = none selected).
+		ActiveSpecialization = "",
+		-- FP4 row 34: one-time rescale flag for pre-FP4 Contract rewards.
+		ContractsEconomyRescaled = false,
 		ActiveContracts = defaultContracts(),
 		ContractsCompleted = 0,
 		CondemnLevel = 0,
 		CondemnMultiplier = 1.0,
+		-- FP4 row 41: CONDEMN aura owned/equipped (latest unlocked aura id).
+		CondemnAuraId = "",
+		OwnedCondemnAuras = {},
 		OwnedSkins = {},
 		EquippedSkin = "",
 		OwnedTrails = {},
@@ -124,6 +147,10 @@ function ProfileCore.defaultData(): ProfileData
 		CotDBestScore = 0,
 		CotDBestDistance = 0,
 		CotDRewardedDate = "",
+		-- FP4 row 44: UTC date the CotD participation reward was claimed.
+		CotDParticipationRewardedDate = "",
+		-- FP4 row 53: UTC date the FIRST WIN OF THE DAY bonus was claimed.
+		FirstWinBonusDate = "",
 		CotDFlairOwned = false,
 		HasCompletedFirstRun = false,
 		LifetimeRuns = 0,
@@ -146,7 +173,14 @@ function ProfileCore.defaultData(): ProfileData
 		ContractStreakProgress = 0,
 		LifetimeCoresDestroyed = 0,
 		RacesWon = 0,
+		RacesFinished = 0,
+		RaceStreakCount = 0,
+		LastRaceLobbyKey = "",
 		UnlockedMilestones = {},
+		-- FP4 rows 209/211: lifetime best chain (Badges) + cosmetic trial.
+		LifetimeBestChainMultiplier = 0,
+		CosmeticTrialDate = "",
+		ActiveCosmeticTrial = {},
 	}
 end
 
@@ -201,6 +235,49 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.ContractStreakProgress = math.max(0, math.floor(data.ContractStreakProgress))
 	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
+	data.RacesFinished = math.max(0, math.floor(data.RacesFinished))
+	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
+	data.LifetimeBestChainMultiplier =
+		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
+	if type(data.CosmeticTrialDate) ~= "string" then
+		data.CosmeticTrialDate = ""
+	end
+	-- FP4 row 211: sanitize the active trial so a tampered save can never
+	-- equip an arbitrary cosmetic or extend the trial past one run.
+	do
+		local trial = data.ActiveCosmeticTrial
+		local clean: { [string]: any } = {}
+		if type(trial) == "table" then
+			local slot = trial.slot
+			local cid = trial.cosmeticId
+			local itemId = trial.itemId
+			local validSlot = slot == "skin"
+				or slot == "trail"
+				or slot == "shatter_fx"
+				or slot == "audio_fx"
+			if validSlot and type(cid) == "string" and cid ~= "" and type(itemId) == "string" then
+				clean = {
+					itemId = itemId,
+					slot = slot,
+					cosmeticId = cid,
+					date = if type(trial.date) == "string" then trial.date else "",
+					previousEquippedId = if type(trial.previousEquippedId) == "string"
+						then trial.previousEquippedId
+						else "",
+					runsRemaining = math.clamp(
+						if isFinite(trial.runsRemaining) then math.floor(trial.runsRemaining) else 0,
+						0,
+						1
+					),
+				}
+			end
+		end
+		data.ActiveCosmeticTrial = clean
+	end
+
+	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
+	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).
+	local effectiveLineCap = 20 + math.min(50, math.max(0, math.floor(data.CondemnLevel)) * 5)
 
 	-- Repair TrackLevels
 	local repairedTracks = defaultTrackLevels()
@@ -208,19 +285,53 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 		for _, id in TRACK_LINE_IDS do
 			local v = data.TrackLevels[id]
 			if isFinite(v) then
-				repairedTracks[id] = math.clamp(math.floor(v), 0, 10)
+				repairedTracks[id] = math.clamp(math.floor(v), 0, effectiveLineCap)
 			end
 		end
 	end
 	data.TrackLevels = repairedTracks
 
 	-- Repair BuildLoadouts (at least 2 free slots)
-	if type(data.BuildLoadouts) ~= "table" or #data.BuildLoadouts < 2 then
+	if type(data.BuildLoadouts) ~= "table" or 2 > #data.BuildLoadouts then
 		data.BuildLoadouts = {
-			{ name = "Loadout 1", levels = deepCopyTable(repairedTracks) },
-			{ name = "Loadout 2", levels = defaultTrackLevels() },
+			{ name = "Loadout 1", levels = deepCopyTable(repairedTracks), specializationId = "" },
+			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		}
 	end
+	-- FP4 rows 30/40: clamp every loadout's levels to 0..20 and normalize
+	-- its specialization core (exactly one active core per loadout).
+	for idx, lo in data.BuildLoadouts do
+		if type(lo) == "table" then
+			if type(lo.name) ~= "string" or lo.name == "" then
+				lo.name = "Loadout " .. tostring(idx)
+			end
+			local loLevels = defaultTrackLevels()
+			if type(lo.levels) == "table" then
+				for _, id in TRACK_LINE_IDS do
+					local v = lo.levels[id]
+					if isFinite(v) then
+						loLevels[id] = math.clamp(math.floor(v), 0, effectiveLineCap) -- FP4 row 41: CONDEMN-raised cap
+					end
+				end
+			end
+			lo.levels = loLevels
+			lo.specializationId = normalizeSpecializationId(lo.specializationId)
+			-- FP4 row 181: saved-preset cosmetics/icon survive the round-trip.
+			-- Only strings persist; ownership is re-checked at apply time.
+			lo.savedLevels = lo.savedLevels == true
+			if type(lo.icon) ~= "string" then
+				lo.icon = ""
+			end
+			for _, field in
+				{ "equippedSkin", "equippedTrail", "equippedShatterFX", "equippedAudioFX" }
+			do
+				if type(lo[field]) ~= "string" then
+					lo[field] = nil
+				end
+			end
+		end
+	end
+	data.ActiveSpecialization = normalizeSpecializationId(data.ActiveSpecialization)
 	local maxSlots = if data.OwnsExtraLoadouts then 6 else 2
 	data.ActiveLoadoutIndex = math.clamp(math.floor(data.ActiveLoadoutIndex), 1, maxSlots)
 
@@ -432,6 +543,98 @@ function ProfileCore.sanitize(data: ProfileData): ProfileData
 		return cleaned
 	end
 	return {}
+end
+
+--------------------------------------------------------------------------------
+-- FP4 row 55: dev-test data wipe MECHANISM ONLY (guarded; never auto-runs).
+--
+-- The wipe itself executes at the Public flip, by the supervisor, with an
+-- explicit list of dev-tester userIds. Nothing in game code calls this: no
+-- remote, no UI, no startup path. ProfileStore.executeDevDataWipe checks
+-- authorizeDevDataWipe(confirmation) before issuing any RemoveAsync, and
+-- the residue classifier below only PLANS a dry run over in-memory profiles
+-- (it never mutates its input).
+--------------------------------------------------------------------------------
+
+-- Exact confirmation phrase the supervisor must supply at the Public flip.
+ProfileCore.WIPE_CONFIRMATION_PHRASE = "WIPE_DEV_TEST_DATA_FOR_PUBLIC_LAUNCH"
+
+-- Inflated dev-residue signatures from the FP4 audit recording (row 55):
+-- 65,170 Rubble, 7,490m PB, 176,915 BestScore on dev-test profiles.
+ProfileCore.DEV_RESIDUE_THRESHOLDS = {
+	rubble = 65170,
+	bestDistance = 7490,
+	bestScore = 176915,
+}
+
+function ProfileCore.authorizeDevDataWipe(confirmation: any): boolean
+	return confirmation == ProfileCore.WIPE_CONFIRMATION_PHRASE
+end
+
+-- Classifies one profile as dev-test residue: an explicit DevTest flag, or
+-- any inflated-residue signature at/above the audit values. Pure.
+function ProfileCore.classifyDevTestProfile(data: ProfileData): (boolean, { string })
+	local reasons: { string } = {}
+	if data.DevTest == true then
+		table.insert(reasons, "devtest_flag")
+	end
+	local t = ProfileCore.DEV_RESIDUE_THRESHOLDS
+	if isFinite(data.Rubble) and (data.Rubble :: number) >= t.rubble then
+		table.insert(reasons, "inflated_rubble")
+	end
+	if isFinite(data.BestDistance) and (data.BestDistance :: number) >= t.bestDistance then
+		table.insert(reasons, "inflated_best_distance")
+	end
+	if isFinite(data.BestScore) and (data.BestScore :: number) >= t.bestScore then
+		table.insert(reasons, "inflated_best_score")
+	end
+	return #reasons > 0, reasons
+end
+
+-- Dry-run plan: sorted userIds whose profiles classify as dev-test residue.
+-- Pure — the input table (and every profile in it) is never mutated.
+function ProfileCore.planDevDataWipe(profilesByUserId: { [number]: ProfileData }): { number }
+	local ids: { number } = {}
+	for userId, data in profilesByUserId do
+		local flagged = ProfileCore.classifyDevTestProfile(data)
+		if flagged then
+			table.insert(ids, userId)
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+-- FP4 row 306: DataStore segregation names, pure so the guard is
+-- Lune-testable. Studio dev-test sessions write to the DevTest stores;
+-- the published place keeps the live names. Execution of the wipe itself
+-- stays in ProfileStore.executeDevDataWipe (guarded; never auto-called).
+function ProfileCore.profileStoreName(isStudio: boolean): string
+	return if isStudio then "PlayerData_DevTest" else "PlayerData"
+end
+
+function ProfileCore.leaderboardStoreName(storeName: string, isStudio: boolean): string
+	return if isStudio then "DevTest_" .. storeName else storeName
+end
+
+-- Ordered leaderboard stores the Public-flip wipe clears for the listed
+-- dev-tester userIds (day/week-keyed names built from the flip date/week).
+function ProfileCore.orderedWipeStoreNames(utcDate: string, utcWeekKey: string): { string }
+	return {
+		"RaceWinsAllTime",
+		"CotD_" .. utcDate,
+		"WeeklyDist_" .. utcWeekKey,
+	}
+end
+
+function ProfileCore.segregationOk(isStudio: boolean): boolean
+	if isStudio then
+		return ProfileCore.profileStoreName(true) == "PlayerData_DevTest"
+			and ProfileCore.leaderboardStoreName("CotD_2026-12-09", true)
+				== "DevTest_CotD_2026-12-09"
+	end
+	return ProfileCore.profileStoreName(false) == "PlayerData"
+		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false) == "CotD_2026-12-09"
 end
 
 function ProfileCore.retryDelay(attempt: number, random01: number): number

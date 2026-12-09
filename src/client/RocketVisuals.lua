@@ -12,6 +12,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
+local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local RocketVisuals = {}
 
@@ -40,10 +44,26 @@ export type RocketRig = {
 	shadowPart: Part,
 	altWarnRing: Part,
 	boundaryShimmer: Part,
+	boundaryHexCells: { Part },
 	windPart: Part,
 	windEmitter: ParticleEmitter,
 	noseGlowTimer: number,
 	behaviorPulseTimer: number,
+	-- FP4 Section 8: nose tip (ignition glow), thruster light, reticle cross,
+	-- behavior ring, sonic cone, ground sparks, launch/crash/brake state.
+	noseTip: Part,
+	flameLight: PointLight,
+	groundSparkEmitter: ParticleEmitter,
+	behaviorRing: Part,
+	behaviorKind: string,
+	brakeDeploy: number,
+	sonicTimer: number,
+	sonicWasMach: boolean,
+	launchBoostTimer: number,
+	wrecked: boolean,
+	reticleBarH: Part,
+	reticleBarV: Part,
+	sonicCone: Part,
 	destroyed: boolean,
 }
 
@@ -74,10 +94,29 @@ local function makePart(
 	return p
 end
 
+local SKIN_MATERIALS: { [string]: Enum.Material } = {
+	Metal = Enum.Material.Metal,
+	Neon = Enum.Material.Neon,
+	Glass = Enum.Material.Glass,
+	SmoothPlastic = Enum.Material.SmoothPlastic,
+	DiamondPlate = Enum.Material.DiamondPlate,
+	Fabric = Enum.Material.Fabric,
+}
+
 local function resolveSkinPalette(
 	morph: TrackSystem.MorphDescriptor,
 	skin: string
 ): (Color3, Enum.Material, Color3)
+	-- FP4 rows 195/214: cosmetic skins are palette/material/decal layers
+	-- from CosmeticShop over the SAME modular chassis. The fittings below
+	-- (armor, boosters, warhead fins, stabilizers) are built regardless of
+	-- skin, so a skin purchase can never hide track morphing.
+	local shopVis = CosmeticShop.skinVisual(skin)
+	if shopVis ~= nil then
+		return Color3.fromRGB(shopVis.bodyRgb[1], shopVis.bodyRgb[2], shopVis.bodyRgb[3]),
+			SKIN_MATERIALS[shopVis.material] or Enum.Material.Metal,
+			Color3.fromRGB(shopVis.accentRgb[1], shopVis.accentRgb[2], shopVis.accentRgb[3])
+	end
 	if skin == "gold" then
 		return Color3.fromRGB(246, 198, 42), Enum.Material.Metal, Color3.fromRGB(255, 245, 200)
 	elseif skin == "chrome" then
@@ -112,7 +151,7 @@ function RocketVisuals.buildModularChassis(
 	morph: TrackSystem.MorphDescriptor,
 	skin: string,
 	condemnLevel: number
-): (Model, Part, Part, Color3)
+): (Model, Part, Part, Color3, Part)
 	local model = Instance.new("Model")
 	model.Name = "RocketModel"
 	model.Parent = parent
@@ -167,6 +206,68 @@ function RocketVisuals.buildModularChassis(
 			Enum.Material.Neon,
 			CFrame.new(0, fuseDiam * 0.48, 0.1)
 		)
+	end
+
+	-- FP4 row 195: per-skin decal fittings (material contrast layers).
+	-- These bolt ON TOP of the shared chassis; no morph fitting is ever
+	-- skipped for any skin (row 214).
+	if skin == "magma_lava" then
+		for i, zOff in { -1.8, -0.2, 1.4 } do
+			addChild(
+				"MagmaCrack_" .. tostring(i),
+				Vector3.new(0.34, fuseDiam + 0.14, fuseDiam + 0.14),
+				Color3.fromRGB(255, 122, 26),
+				Enum.Material.Neon,
+				CFrame.new(0.3, 0.2, zOff) * CFrame.Angles(0, math.rad(90), math.rad(18)),
+				Enum.PartType.Cylinder
+			)
+		end
+	elseif skin == "cyber_neon" then
+		for i, zOff in { -1.2, 0.9 } do
+			addChild(
+				"CyberGridRing_" .. tostring(i),
+				Vector3.new(0.26, fuseDiam + 0.16, fuseDiam + 0.16),
+				if i == 1 then Color3.fromRGB(56, 224, 255) else Color3.fromRGB(255, 45, 170),
+				Enum.Material.Neon,
+				CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	elseif skin == "shark_mouth" then
+		addChild(
+			"SharkMouthBand",
+			Vector3.new(0.9, fuseDiam + 0.12, fuseDiam + 0.12),
+			Color3.fromRGB(220, 40, 48),
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, -0.15, -(fuseLen * 0.5 - 0.4)) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+		for i = 1, 4 do
+			addChild(
+				"SharkTeeth_" .. tostring(i),
+				Vector3.new(0.3, 0.5, 0.22),
+				Color3.fromRGB(245, 248, 255),
+				Enum.Material.SmoothPlastic,
+				CFrame.new(-0.45 + (i - 1) * 0.3, -fuseDiam * 0.42, -(fuseLen * 0.5 - 0.4))
+			)
+		end
+	elseif skin == "chrome_stealth" then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "StealthPanelL" else "StealthPanelR",
+				Vector3.new(0.16, fuseDiam * 0.55, 2.6),
+				Color3.fromRGB(16, 20, 28),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.54), 0.05, 0.3)
+			)
+			addChild(
+				if side < 0 then "StealthSlitL" else "StealthSlitR",
+				Vector3.new(0.1, 0.18, 1.8),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Neon,
+				CFrame.new(side * (fuseDiam * 0.58), 0.32, -0.6)
+			)
+		end
 	end
 
 	-- Tier-specific cockpit / plasma core / intake vents (Row 126)
@@ -233,7 +334,7 @@ function RocketVisuals.buildModularChassis(
 		CFrame.new(0, 0, -(fuseLen * 0.5 + 0.8)) * CFrame.Angles(0, math.rad(90), 0),
 		Enum.PartType.Cylinder
 	)
-	addChild(
+	local noseTip = addChild(
 		"NoseTip",
 		Vector3.new(noseRad * 0.62, noseRad * 0.62, noseRad * 0.85),
 		noseColor,
@@ -241,6 +342,74 @@ function RocketVisuals.buildModularChassis(
 		CFrame.new(0, 0, -(fuseLen * 0.5 + 1.85)),
 		Enum.PartType.Ball
 	)
+
+	-- FP4 row 170 (Warhead): payload fins, glowing core bands, shockwave
+	-- emitters at the fin tips, and a spiked ramming prow on heavy builds.
+	local payloadFinCount = math.floor(morph.warheadPayloadFins)
+	if payloadFinCount > 0 then
+		for i = 1, payloadFinCount do
+			local ang = (i - 1) * (math.pi * 2 / payloadFinCount)
+			addChild(
+				"PayloadFin_" .. tostring(i),
+				Vector3.new(0.14, 0.95, 1.5),
+				if morph.warheadGlowIntensity > 0.5
+					then Color3.fromRGB(255, 136, 36)
+					else Color3.fromRGB(220, 72, 48),
+				Enum.Material.Neon,
+				CFrame.new(
+					math.cos(ang) * fuseDiam * 0.62,
+					math.sin(ang) * fuseDiam * 0.62,
+					-fuseLen * 0.22
+				) * CFrame.Angles(0, 0, ang)
+			)
+		end
+	end
+	if morph.warheadGlowIntensity > 0.25 then
+		for i, zOff in { -1.9, 0.7 } do
+			addChild(
+				"PayloadCoreBand_" .. tostring(i),
+				Vector3.new(0.3, fuseDiam + 0.16, fuseDiam + 0.16),
+				Color3.fromRGB(255, 170, 60),
+				Enum.Material.Neon,
+				CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if payloadFinCount >= 4 then
+		for i = 1, payloadFinCount do
+			local ang = (i - 1) * (math.pi * 2 / payloadFinCount)
+			addChild(
+				"ShockwaveEmitter_" .. tostring(i),
+				Vector3.new(0.42, 0.42, 0.42),
+				Color3.fromRGB(255, 200, 90),
+				Enum.Material.Neon,
+				CFrame.new(
+					math.cos(ang) * fuseDiam * 0.98,
+					math.sin(ang) * fuseDiam * 0.98,
+					-fuseLen * 0.22
+				),
+				Enum.PartType.Ball
+			)
+		end
+	end
+	if morph.warheadTipScale >= 1.30 then
+		for i = 1, 4 do
+			local ang = (i - 1) * (math.pi / 2) + math.pi / 4
+			addChild(
+				"ProwSpike_" .. tostring(i),
+				Vector3.new(0.8, 0.2, 0.2),
+				Color3.fromRGB(255, 136, 36),
+				Enum.Material.Metal,
+				CFrame.new(
+					math.cos(ang) * noseRad * 0.55,
+					math.sin(ang) * noseRad * 0.55,
+					-(fuseLen * 0.5 + 1.45)
+				) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
 
 	-- Bolted-on Hull Armor Plates (Row 54)
 	for i = 1, morph.hullArmorPlates do
@@ -251,6 +420,43 @@ function RocketVisuals.buildModularChassis(
 			Color3.fromRGB(78, 92, 114),
 			Enum.Material.DiamondPlate,
 			CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+
+	-- FP4 row 170 (Hull): welded fuselage ribs between the armor plates,
+	-- glowing ablative shield plates on the flanks, and a riveted nose-armor
+	-- collar once the nose is reinforced.
+	for i = 1, morph.hullArmorPlates + 1 do
+		if morph.hullArmorPlates > 0 then
+			addChild(
+				"HullRib_" .. tostring(i),
+				Vector3.new(0.26, fuseDiam + 0.30, fuseDiam + 0.30),
+				Color3.fromRGB(58, 70, 88),
+				Enum.Material.Metal,
+				CFrame.new(0, 0, -2.3 + (i - 1) * 1.4) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if morph.hullArmorPlates >= 2 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "AblativeShieldPlateL" else "AblativeShieldPlateR",
+				Vector3.new(0.18, fuseDiam * 0.62, 2.4),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.ForceField,
+				CFrame.new(side * (fuseDiam * 0.56), 0, 0.2)
+			)
+		end
+	end
+	if morph.hullNoseReinforced then
+		addChild(
+			"NoseArmorCollar",
+			Vector3.new(0.7, noseRad + 0.34, noseRad + 0.34),
+			Color3.fromRGB(72, 82, 98),
+			Enum.Material.DiamondPlate,
+			CFrame.new(0, 0, -(fuseLen * 0.5 + 0.15)) * CFrame.Angles(0, math.rad(90), 0),
 			Enum.PartType.Cylinder
 		)
 	end
@@ -283,8 +489,34 @@ function RocketVisuals.buildModularChassis(
 		end
 	end
 
+	-- FP4 row 170 (Engine): rear booster pod pair at 3+ nozzles and glowing
+	-- intake vents beside the fuselage once twin nozzles are bolted on.
+	if nozzleCount >= 3 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "RearBoosterL" else "RearBoosterR",
+				Vector3.new(2.4, 0.6, 0.6),
+				Color3.fromRGB(56, 70, 92),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.72), -0.35, 2.3) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if nozzleCount >= 2 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "GlowIntakeVentL" else "GlowIntakeVentR",
+				Vector3.new(0.5, 0.22, 1.6),
+				Color3.fromRGB(255, 166, 60),
+				Enum.Material.Neon,
+				CFrame.new(side * (fuseDiam * 0.60), fuseDiam * 0.34, -0.9)
+			)
+		end
+	end
+
 	-- Main Thruster Bell Nozzle
-	local bellDiam = 1.05 + nozzleCount * 0.16
+	local bellDiam = 1.05 + nozzleCount * 0.22
 	addChild(
 		"MainNozzle",
 		Vector3.new(1.1, bellDiam, bellDiam),
@@ -299,17 +531,41 @@ function RocketVisuals.buildModularChassis(
 		then Color3.fromRGB(36, 198, 255)
 		elseif tier >= 3 then Color3.fromRGB(246, 118, 24)
 		else Color3.fromRGB(220, 46, 46)
-	local wingSpan = 1.7 + tier * 0.35 + morph.guidanceStabilizers * 0.22
-	local sweepDeg = if tier >= 3 then 24 elseif tier == 0 then -8 else 12
+	-- FP4 row 218: sleek swept fins (was a 10-stud flat plank span at Tier 4);
+	-- FlightFeel.wingSpanFor mirrors this exact formula for ribbons/samples.
+	local wingSpan = 1.15 + tier * 0.2 + morph.guidanceStabilizers * 0.14
+	local sweepDeg = FlightFeel.wingSweepDeg(tier) -- row 218: tier silhouettes -8..32 deg
 	for _, side in { -1, 1 } do
 		addChild(
 			if side < 0 then "WingL" else "WingR",
 			Vector3.new(wingSpan, 0.18, 2.1),
 			finColor,
-			Enum.Material.SmoothPlastic,
+			if tier >= 2 then Enum.Material.Metal else Enum.Material.SmoothPlastic,
 			CFrame.new(side * (fuseDiam * 0.5 + wingSpan * 0.42), -0.08, fuseLen * 0.32)
 				* CFrame.Angles(0, -side * math.rad(sweepDeg), 0)
 		)
+	end
+	-- FP4 row 218: dark metal leading-edge trim + glowing wingtip pods
+	for _, side in { -1, 1 } do
+		addChild(
+			if side < 0 then "WingTrimL" else "WingTrimR",
+			Vector3.new(wingSpan * 0.96, 0.1, 0.28),
+			Color3.fromRGB(38, 44, 58),
+			Enum.Material.Metal,
+			CFrame.new(side * (fuseDiam * 0.5 + wingSpan * 0.42), 0.06, fuseLen * 0.32 - 0.82)
+				* CFrame.Angles(0, -side * math.rad(sweepDeg), 0)
+		)
+		if tier >= 2 or morph.guidanceStabilizers >= 2 then
+			addChild(
+				if side < 0 then "WingTipPodL" else "WingTipPodR",
+				Vector3.new(1.15, 0.42, 0.42),
+				accentColor,
+				Enum.Material.Neon,
+				CFrame.new(side * (fuseDiam * 0.5 + wingSpan * 0.88), -0.08, fuseLen * 0.32 + 0.55)
+					* CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
 	end
 	-- Top & bottom tail stabilizers
 	addChild(
@@ -327,6 +583,33 @@ function RocketVisuals.buildModularChassis(
 				Color3.fromRGB(56, 224, 255),
 				Enum.Material.Metal,
 				CFrame.new(side * (fuseDiam * 0.5 + 0.42), 0, -fuseLen * 0.28)
+					* CFrame.Angles(0, -side * math.rad(18), 0)
+			)
+		end
+	end
+
+	-- FP4 row 170 (Guidance): vectoring flaps at the wingtips and a second
+	-- canard pair on full stabilizer builds.
+	if morph.guidanceVectorVanes then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "VectorFlapL" else "VectorFlapR",
+				Vector3.new(0.7, 0.12, 0.9),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.5 + wingSpan * 0.92), -0.08, fuseLen * 0.32 + 0.8)
+					* CFrame.Angles(0, -side * math.rad(35), side * math.rad(18))
+			)
+		end
+	end
+	if morph.guidanceStabilizers >= 4 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "CanardL2" else "CanardR2",
+				Vector3.new(0.8, 0.12, 0.65),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.5 + 0.3), 0, -fuseLen * 0.38)
 					* CFrame.Angles(0, -side * math.rad(18), 0)
 			)
 		end
@@ -355,9 +638,20 @@ function RocketVisuals.buildModularChassis(
 		auraPe.Speed = NumberRange.new(2, 5)
 		auraPe.LightEmission = 0.85
 		auraPe.Parent = root
+		-- FP4 row 244: faint glowing CONDEMN helix wrapping the fuselage
+		for hi, hoff in FlightFeel.condemnHelixOffsets(16, fuseLen * 0.72, fuseDiam * 0.62) do
+			addChild(
+				"CondemnHelix_" .. tostring(hi),
+				Vector3.new(0.34, 0.34, 0.34),
+				if hi % 2 == 0 then Color3.fromRGB(252, 212, 44) else Color3.fromRGB(190, 120, 255),
+				Enum.Material.Neon,
+				CFrame.new(hoff.x, hoff.y, hoff.z),
+				Enum.PartType.Ball
+			)
+		end
 	end
 
-	return model, root, nose, noseColor
+	return model, root, nose, noseColor, noseTip
 end
 
 -- Applies a world CFrame to the modular rocket model (used by Flight & ViewportFrame)
@@ -376,7 +670,11 @@ end
 function RocketVisuals.create(
 	levels: TrackSystem.TrackLevels?,
 	equippedSkin: string?,
-	condemnLevel: number?
+	condemnLevel: number?,
+	-- FP4 Section 3 (row 63): rival tint for team-colored wingtip trails.
+	wingTint: Color3?,
+	-- FP4 row 196: equipped trail cosmetic drives the center ribbon colors.
+	equippedTrail: string?
 ): RocketRig
 	local safeLevels = levels or TrackSystem.defaultLevels()
 	local morph = TrackSystem.computeMorph(safeLevels)
@@ -387,7 +685,7 @@ function RocketVisuals.create(
 	folder.Name = "ClientFlightRocket"
 	folder.Parent = Workspace
 
-	local model, root, nose, noseColor =
+	local model, root, nose, noseColor, noseTipPart =
 		RocketVisuals.buildModularChassis(folder, morph, skin, condemn)
 	root.CastShadow = true
 
@@ -409,26 +707,75 @@ function RocketVisuals.create(
 		tr.Attachment1 = a1
 		tr.Color = col
 		tr.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.30),
+			NumberSequenceKeypoint.new(0, FlightFeel.RIBBON_TAPER_START),
 			NumberSequenceKeypoint.new(1, 1.0),
 		})
-		tr.Lifetime = 0.42
+		tr.Lifetime = FlightFeel.RIBBON_LIFETIME_SECONDS -- row 239: finite tapered ribbons
 		tr.LightEmission = 0.6
 		tr.Parent = parentPart
 	end
 
-	local wingCol = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(168, 236, 255)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
-	})
+	local wingCol = if wingTint ~= nil
+		then ColorSequence.new({
+			ColorSequenceKeypoint.new(0, wingTint :: Color3),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+		})
+		else ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(168, 236, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
+		})
+	if wingTint ~= nil then
+		for _, child in model:GetChildren() do
+			if child:IsA("Part") and (child.Name == "WingL" or child.Name == "WingR") then
+				child.Color = wingTint :: Color3
+			end
+		end
+	end
 	local centerCol = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 224, 128)),
 		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 118, 24)),
 		ColorSequenceKeypoint.new(1, Color3.fromRGB(232, 54, 68)),
 	})
+	-- FP4 row 196: an equipped trail cosmetic recolors the center ribbon
+	-- (rainbow prism keypoints sweep through the spectrum along its length).
+	local trailVis = CosmeticShop.trailVisual(equippedTrail or "")
+	if trailVis ~= nil and #trailVis.colorsRgb >= 2 then
+		local keys: { ColorSequenceKeypoint } = {}
+		local n = #trailVis.colorsRgb
+		for i, rgb in trailVis.colorsRgb do
+			table.insert(
+				keys,
+				ColorSequenceKeypoint.new(
+					if n > 1 then (i - 1) / (n - 1) else 0,
+					Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+				)
+			)
+		end
+		centerCol = ColorSequence.new(keys)
+	end
 	-- Note: root is rotated +90° around Y, so local X is forward(-Z) and local Z is right(+X)
-	addRibbon(root, Vector3.new(-2.8, 0, -2.4), Vector3.new(-2.8, 0.25, -2.4), wingCol)
-	addRibbon(root, Vector3.new(-2.8, 0, 2.4), Vector3.new(-2.8, 0.25, 2.4), wingCol)
+	-- FP4 row 239: ribbons attach AT the actual wingtips (tier-aware) and
+	-- taper out over their finite lifetime instead of stiff laser beams.
+	local ribbonFuseLen = 6.2 + morph.chassisTier * 0.55
+	local ribbonFuseDiam = (1.65 + morph.chassisTier * 0.14) * math.min(1.25, morph.engineTankScale)
+	local ribbonTip = FlightFeel.wingTipOffsetX(
+		morph.chassisTier,
+		morph.guidanceStabilizers,
+		ribbonFuseDiam
+	) * 0.9
+	local ribbonTailX = -(ribbonFuseLen * 0.34)
+	addRibbon(
+		root,
+		Vector3.new(ribbonTailX, 0, -ribbonTip),
+		Vector3.new(ribbonTailX, 0.28, -ribbonTip),
+		wingCol
+	)
+	addRibbon(
+		root,
+		Vector3.new(ribbonTailX, 0, ribbonTip),
+		Vector3.new(ribbonTailX, 0.28, ribbonTip),
+		wingCol
+	)
 	addRibbon(root, Vector3.new(-3.2, -0.35, 0), Vector3.new(-3.2, 0.35, 0), centerCol)
 
 	-- Ablative Plating cyan nose shield shimmer (Row 224)
@@ -465,6 +812,14 @@ function RocketVisuals.create(
 		Enum.PartType.Cylinder
 	)
 	flameInner.Transparency = 0.15
+
+	-- FP4 row 217: plasma-core light so the nozzle interior glows instead
+	-- of reading as a dark drainpipe from the dorsal chase camera.
+	local flameLight = Instance.new("PointLight")
+	flameLight.Color = Color3.fromRGB(255, 170, 70)
+	flameLight.Range = 11
+	flameLight.Brightness = 1.4
+	flameLight.Parent = flameInner
 
 	local flameOuter = makePart(
 		"ThrusterOuterPlume",
@@ -639,6 +994,19 @@ function RocketVisuals.create(
 	groundDustEmitter.Enabled = false
 	groundDustEmitter.Parent = groundDustPart
 
+	-- FP4 row 237: spark wake layered on the dust at higher skim speeds.
+	local groundSparkEmitter = Instance.new("ParticleEmitter")
+	groundSparkEmitter.Name = "GroundSkimSparks"
+	groundSparkEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 214, 110))
+	groundSparkEmitter.Size = NumberSequence.new(0.3)
+	groundSparkEmitter.Lifetime = NumberRange.new(0.18, 0.34)
+	groundSparkEmitter.Rate = 20
+	groundSparkEmitter.Speed = NumberRange.new(10, 20)
+	groundSparkEmitter.SpreadAngle = Vector2.new(70, 70)
+	groundSparkEmitter.LightEmission = 0.8
+	groundSparkEmitter.Enabled = false
+	groundSparkEmitter.Parent = groundDustPart
+
 	-- Crisp translucent 3D Aiming Reticle projected 45 studs ahead of rocket nose (v2.3 Row 129)
 	local reticlePart = makePart(
 		"AimReticle",
@@ -650,6 +1018,24 @@ function RocketVisuals.create(
 	)
 	reticlePart.Transparency = 0.68
 
+	-- FP4 row 222: crisp cross bars over the reticle disc (surgical aim).
+	local reticleBarH = makePart(
+		"AimReticleBarH",
+		Vector3.new(3.6, 0.2, 0.2),
+		Color3.fromRGB(150, 240, 255),
+		Enum.Material.Neon,
+		folder
+	)
+	reticleBarH.Transparency = 0.5
+	local reticleBarV = makePart(
+		"AimReticleBarV",
+		Vector3.new(0.2, 3.6, 0.2),
+		Color3.fromRGB(150, 240, 255),
+		Enum.Material.Neon,
+		folder
+	)
+	reticleBarV.Transparency = 0.5
+
 	-- Core Lock lock-on bracket indicator (v2.3 Row 173)
 	local coreLockPart = makePart(
 		"CoreLockBracket",
@@ -659,6 +1045,17 @@ function RocketVisuals.create(
 		folder
 	)
 	coreLockPart.Transparency = 1
+
+	-- FP4 row 236: expanding shockwave pulse ring (hidden until fired).
+	local behaviorRing = makePart(
+		"BehaviorPulseRing",
+		Vector3.new(3, 3, 3),
+		Color3.fromRGB(96, 255, 224),
+		Enum.Material.Neon,
+		folder,
+		Enum.PartType.Ball
+	)
+	behaviorRing.Transparency = 1
 
 	-- Soft dark translucent drop-shadow on road below + subtle warning ring only <15 studs (v2.3 Row 128)
 	local shadowPart = makePart(
@@ -690,6 +1087,23 @@ function RocketVisuals.create(
 		folder
 	)
 	boundaryShimmer.Transparency = 1
+	-- FP4 row 247: the contact patch is a localized 4x3 hex-cell grid
+	-- (Landscape.BOUNDARY_HEX_COLS x ROWS), invisible past 15 studs.
+	local boundaryHexCells: { Part } = {}
+	for rowI = 1, Landscape.BOUNDARY_HEX_ROWS do
+		for colI = 1, Landscape.BOUNDARY_HEX_COLS do
+			local cell = makePart(
+				"BoundaryHexCell_" .. tostring(rowI) .. "_" .. tostring(colI),
+				Vector3.new(0.25, 5.2, 5.2),
+				Color3.fromRGB(56, 189, 248),
+				Enum.Material.ForceField,
+				folder,
+				Enum.PartType.Cylinder
+			)
+			cell.Transparency = 1
+			table.insert(boundaryHexCells, cell)
+		end
+	end
 
 	-- Wind-streak speed lines around perimeter when flying >100 m/s (Row 144)
 	local windPart = makePart(
@@ -714,6 +1128,17 @@ function RocketVisuals.create(
 	windEmitter.Speed = NumberRange.new(75, 115)
 	windEmitter.EmissionDirection = Enum.NormalId.Back
 	windEmitter.Parent = windPart
+
+	-- FP4 row 240: brief sonic-boom vapor cone at the nose on Mach crossing.
+	local sonicCone = makePart(
+		"SonicBoomCone",
+		Vector3.new(3.0, 3.4, 3.4),
+		Color3.fromRGB(245, 250, 255),
+		Enum.Material.ForceField,
+		folder,
+		Enum.PartType.Cylinder
+	)
+	sonicCone.Transparency = 1
 
 	return {
 		folder = folder,
@@ -740,8 +1165,22 @@ function RocketVisuals.create(
 		shadowPart = shadowPart,
 		altWarnRing = altWarnRing,
 		boundaryShimmer = boundaryShimmer,
+		boundaryHexCells = boundaryHexCells,
 		windPart = windPart,
 		windEmitter = windEmitter,
+		noseTip = noseTipPart,
+		flameLight = flameLight,
+		groundSparkEmitter = groundSparkEmitter,
+		behaviorRing = behaviorRing,
+		behaviorKind = "",
+		brakeDeploy = 0,
+		sonicTimer = 0,
+		sonicWasMach = false,
+		launchBoostTimer = 0,
+		wrecked = false,
+		reticleBarH = reticleBarH,
+		reticleBarV = reticleBarV,
+		sonicCone = sonicCone,
 		noseGlowTimer = 0,
 		behaviorPulseTimer = 0,
 		destroyed = false,
@@ -752,8 +1191,19 @@ function RocketVisuals.triggerNoseGlow(rig: RocketRig)
 	rig.noseGlowTimer = 1.2
 end
 
-function RocketVisuals.triggerBehaviorPulse(rig: RocketRig)
-	rig.behaviorPulseTimer = 0.65
+function RocketVisuals.triggerBehaviorPulse(rig: RocketRig, kind: string?)
+	-- FP4 row 236: kind selects the flash (ablative cyan nose, shockwave
+	-- ring, ignition orange tip, core-lock bracket snap).
+	rig.behaviorKind = kind or "shockwave"
+	rig.behaviorPulseTimer = FlightFeel.behaviorPulseDuration(rig.behaviorKind)
+end
+
+-- FP4 row 229: launch-pad blast-off boost (flame/smoke surge for 1s).
+function RocketVisuals.setLaunching(rig: RocketRig)
+	if rig.destroyed then
+		return
+	end
+	rig.launchBoostTimer = FlightFeel.LAUNCH_TAKEOFF_SECONDS
 end
 
 function RocketVisuals.update(
@@ -771,7 +1221,9 @@ function RocketVisuals.update(
 	camCFrame: CFrame,
 	glidingEmpty: boolean?,
 	ablativeReady: boolean?,
-	coreLockWorldPos: Vector3?
+	coreLockWorldPos: Vector3?,
+	afterburnerUnlocked: boolean?,
+	fuelRatio: number?
 )
 	if rig.destroyed then
 		return
@@ -779,38 +1231,72 @@ function RocketVisuals.update(
 
 	-- Slight nose-wobble during 0% fuel glide phase (Row 147)
 	local wobblePitch = if glidingEmpty == true
-		then math.sin(os.clock() * 14) * math.rad(4.5)
+		then FlightFeel.glideWobblePitchRad(os.clock())
 		else 0
-	local wobbleRoll = if glidingEmpty == true then math.cos(os.clock() * 11) * math.rad(6.0) else 0
+	local wobbleRoll = if glidingEmpty == true then FlightFeel.glideWobbleRollRad(os.clock()) else 0
 	local rocketCF = CFrame.new(rocketPos)
 		* CFrame.Angles(pitchRad + wobblePitch, yawRad, rollRad + wobbleRoll)
 	RocketVisuals.pivotModularChassis(rig.model, rig.root, rocketCF)
 
+	if rig.launchBoostTimer > 0 then
+		rig.launchBoostTimer = math.max(0, rig.launchBoostTimer - dt)
+	end
+
+	-- FP4 row 230: a wrecked rig only smolders during the crash beat;
+	-- update() must never relight its flame or reticle.
+	if rig.wrecked then
+		rig.flameInner.Transparency = 1
+		rig.flameOuter.Transparency = 1
+		rig.flameLight.Brightness = 0
+		rig.flameEmitter.Enabled = false
+		rig.smokeEmitter.Enabled = false
+		rig.reversePuffEmitter.Enabled = false
+		rig.lightSmokeEmitter.Enabled = false
+		rig.sputterEmitter.Enabled = false
+		rig.sparkEmitter.Enabled = true
+		rig.damageSmokeEmitter.Enabled = true
+		rig.groundDustEmitter.Enabled = false
+		rig.groundSparkEmitter.Enabled = false
+		rig.windEmitter.Enabled = false
+		rig.reticlePart.Transparency = 1
+		rig.reticleBarH.Transparency = 1
+		rig.reticleBarV.Transparency = 1
+		rig.sonicCone.Transparency = 1
+		rig.behaviorRing.Transparency = 1
+		return
+	end
+
 	-- Ablative Plating cyan nose shield shimmer until consumed (Row 224)
 	if ablativeReady == true then
 		rig.ablativeShieldPart.CFrame = rocketCF * CFrame.new(0, 0, -4.0)
-		rig.ablativeShieldPart.Transparency = 0.62 + math.sin(os.clock() * 6) * 0.12
+		rig.ablativeShieldPart.Transparency = PickupJuice.ablativeShimmerTransparency(os.clock()) -- row 303
 	else
 		rig.ablativeShieldPart.Transparency = 1
 	end
 
 	-- Deploying air-brake flaps + blue reverse-thrust puffs (Row 134)
-	local flapAngle = if airBrake then math.rad(54) else math.rad(5)
+	-- FP4 row 228: flaps travel smoothly (0.14s deploy) not a hard snap.
+	rig.brakeDeploy = FlightFeel.brakeDeployStep(rig.brakeDeploy, airBrake, dt)
+	local flapAngle = FlightFeel.brakeFlapAngleRad(rig.brakeDeploy)
 	for _, entry in rig.flaps do
 		local side = entry.side
 		entry.part.CFrame = rocketCF
-			* CFrame.new(side * (1.15 + if airBrake then 0.38 else 0), 0.1, 0.7)
+			* CFrame.new(side * (1.15 + rig.brakeDeploy * 0.38), 0.1, 0.7)
 			* CFrame.Angles(0, -side * flapAngle, 0)
 	end
 	rig.reversePuffEmitter.Enabled = airBrake
 
 	-- Layered Volumetric Thruster Plume & Afterburner Shock Diamonds (Rows 127, 135)
-	local isAfterburner = throttleNorm > 1.15 and not airBrake and glidingEmpty ~= true
+	local isAfterburner = FlightFeel.afterburnerActive(throttleNorm, airBrake, glidingEmpty == true)
+		and afterburnerUnlocked ~= false
 	local flameLen = if glidingEmpty == true
 		then 0.4
 		elseif airBrake then 0.85
 		else 2.2 + math.clamp(throttleNorm, 0, 1.65) * 2.4
 	local flameRad = if airBrake then 0.38 else 0.74 + math.clamp(throttleNorm, 0, 1.65) * 0.16
+	if rig.launchBoostTimer > 0 then
+		flameLen *= 1.3 -- row 229 launch blast surge
+	end
 	if sputterActive and (math.floor(os.clock() * 14) % 2 == 0) then
 		flameLen *= 0.35
 	end
@@ -844,74 +1330,168 @@ function RocketVisuals.update(
 		end
 	end
 
-	rig.flameEmitter.Rate = if glidingEmpty == true
-		then 4
-		elseif airBrake then 10
-		elseif isAfterburner then 68
-		else 40
-	rig.smokeEmitter.Rate = if airBrake then 8 elseif isAfterburner then 36 else 22
+	local launchBoost = rig.launchBoostTimer > 0
+	local baseFlameRate: number
+	if glidingEmpty == true then
+		baseFlameRate = 4
+	elseif airBrake then
+		baseFlameRate = 10
+	elseif isAfterburner then
+		baseFlameRate = 68
+	else
+		baseFlameRate = 40
+	end
+	rig.flameEmitter.Rate = if launchBoost then baseFlameRate * 1.8 else baseFlameRate
+	rig.smokeEmitter.Rate = (if airBrake then 8 elseif isAfterburner then 36 else 22)
+		* (if launchBoost then 2.0 else 1.0)
+	rig.flameLight.Brightness = if glidingEmpty == true
+		then 0.15
+		elseif isAfterburner then 2.2
+		else 1.4
 
 	-- Live cosmetic wear & Tier Behavior glow pulse (Rows 138, 148)
-	rig.lightSmokeEmitter.Enabled = hullRatio < 0.66 and hullRatio >= 0.33
-	rig.sparkEmitter.Enabled = hullRatio < 0.33
-	rig.damageSmokeEmitter.Enabled = hullRatio < 0.33
-	rig.sputterEmitter.Enabled = sputterActive
+	-- FP4 row 233: progressive damage bands from FlightFeel (66/33 hull, 15 fuel).
+	local dmgVis = FlightFeel.damageVisualState(
+		hullRatio,
+		fuelRatio or (if sputterActive then FlightFeel.SPUTTER_FUEL_RATIO else 1)
+	)
+	rig.lightSmokeEmitter.Enabled = dmgVis.whiteSmoke
+	rig.sparkEmitter.Enabled = dmgVis.sparks
+	rig.damageSmokeEmitter.Enabled = dmgVis.darkSmoke
+	rig.sputterEmitter.Enabled = dmgVis.sputterPuffs or sputterActive
 	if rig.behaviorPulseTimer > 0 then
 		rig.behaviorPulseTimer = math.max(0, rig.behaviorPulseTimer - dt)
-		local pAlpha = math.clamp(rig.behaviorPulseTimer / 0.65, 0, 1)
-		rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(96, 255, 224), pAlpha)
+		local pulseDur = math.max(0.05, FlightFeel.behaviorPulseDuration(rig.behaviorKind))
+		local pAlpha = math.clamp(rig.behaviorPulseTimer / pulseDur, 0, 1)
+		local grow = 1 - pAlpha
+		if rig.behaviorKind == "ignition" then
+			-- Row 236: glowing orange tip on Ignition
+			rig.noseTip.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(255, 140, 30), pAlpha)
+			rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(255, 170, 60), pAlpha * 0.7)
+		elseif rig.behaviorKind == "shockwave" then
+			-- Row 236: expanding pulse ring on Shockwave
+			rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(96, 255, 224), pAlpha)
+			local ringSize = 3 + grow * 13
+			rig.behaviorRing.Size = Vector3.new(ringSize, ringSize, ringSize)
+			rig.behaviorRing.CFrame = rocketCF * CFrame.new(0, 0, -5)
+			rig.behaviorRing.Transparency = grow * 0.75
+		elseif rig.behaviorKind == "ablative" then
+			-- Row 236: cyan nose flash + shield shimmer on Ablative absorb
+			rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(96, 255, 224), pAlpha)
+			rig.ablativeShieldPart.CFrame = rocketCF * CFrame.new(0, 0, -4.0)
+			rig.ablativeShieldPart.Transparency = 0.68 - pAlpha * 0.3
+		elseif rig.behaviorKind == "core_lock" then
+			-- Row 236: lock-on snap flash (bracket pops in its step below)
+			rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(80, 255, 170), pAlpha)
+		else
+			rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(96, 255, 224), pAlpha)
+		end
 	elseif rig.noseGlowTimer > 0 then
 		rig.noseGlowTimer = math.max(0, rig.noseGlowTimer - dt)
 		local alpha = math.clamp(rig.noseGlowTimer / 1.2, 0, 1)
 		rig.nose.Color = rig.baseNoseColor:Lerp(Color3.fromRGB(255, 45, 25), alpha)
+		rig.noseTip.Color = rig.baseNoseColor
 	else
 		rig.nose.Color = rig.baseNoseColor
+		rig.noseTip.Color = rig.baseNoseColor
+		rig.behaviorRing.Transparency = 1
 	end
+	-- FP4 row 222: 3D Aiming Reticle 45 studs ahead, aligned with the
+	-- nose flight vector, with crisp cross bars.
+	local reticleCF = rocketCF * CFrame.new(0, 0, -FlightFeel.RETICLE_DISTANCE_STUDS)
+	rig.reticlePart.CFrame = reticleCF * CFrame.Angles(0, math.rad(90), 0)
+	rig.reticleBarH.CFrame = reticleCF
+	rig.reticleBarV.CFrame = reticleCF
 
-	-- 3D Aiming Reticle projected 45 studs ahead of nose (Row 129)
-	rig.reticlePart.CFrame = rocketCF * CFrame.new(0, 0, -45) * CFrame.Angles(0, math.rad(90), 0)
-
-	-- Core Lock target bracket when air-braking near a Core (Row 173)
+	-- Core Lock target bracket; row 236 snap-pops while the pulse lives.
+	local lockSnap = rig.behaviorKind == "core_lock" and rig.behaviorPulseTimer > 0
 	if coreLockWorldPos ~= nil then
 		rig.coreLockPart.CFrame = CFrame.new(coreLockWorldPos)
 			* CFrame.Angles(0, os.clock() * 2.5, 0)
+		if lockSnap then
+			local snapScale = 1.5
+				- (
+						1
+						- math.clamp(
+							rig.behaviorPulseTimer / FlightFeel.behaviorPulseDuration("core_lock"),
+							0,
+							1
+						)
+					)
+					* 0.5
+			local snapSize = 5.5 * snapScale
+			rig.coreLockPart.Size = Vector3.new(snapSize, snapSize, snapSize)
+		else
+			rig.coreLockPart.Size = Vector3.new(5.5, 5.5, 5.5)
+		end
 		rig.coreLockPart.Transparency = 0.35
+	elseif lockSnap then
+		rig.coreLockPart.CFrame = reticleCF
+		rig.coreLockPart.Size = Vector3.new(4.5, 4.5, 4.5)
+		rig.coreLockPart.Transparency = 0.45
 	else
 		rig.coreLockPart.Transparency = 1
 	end
 
-	-- Soft dark drop-shadow on road + thin altitude warning ring ONLY <15 studs (Row 128)
+	-- FP4 row 219: soft drop-shadow; red ring only within 12 studs.
 	local alt = math.max(0, rocketPos.Y)
 	local shadowDiam = math.clamp(4.4 + alt * 0.08, 4.4, 9.0)
 	rig.shadowPart.Size = Vector3.new(0.12, shadowDiam, shadowDiam)
 	rig.shadowPart.CFrame = CFrame.new(rocketPos.X, 0.25, rocketPos.Z)
 		* CFrame.Angles(0, 0, math.rad(90))
 	rig.shadowPart.Transparency = math.clamp(0.46 + alt * 0.008, 0.46, 0.82)
-
-	if alt <= 15 then
-		local warnT = math.clamp(1 - alt / 15, 0, 1)
+	local altWarn = FlightFeel.altWarnState(alt)
+	if altWarn.visible then
 		rig.altWarnRing.CFrame = CFrame.new(rocketPos.X, 0.30, rocketPos.Z)
 			* CFrame.Angles(0, 0, math.rad(90))
-		rig.altWarnRing.Color = if alt <= 7
+		rig.altWarnRing.Color = if altWarn.isRed
 			then Color3.fromRGB(239, 68, 68)
 			else Color3.fromRGB(249, 115, 22)
-		rig.altWarnRing.Transparency = 0.72 - warnT * 0.42
+		rig.altWarnRing.Transparency = altWarn.transparency
 	else
 		rig.altWarnRing.Transparency = 1
 	end
 
-	-- Ground-skim dust wake when within 10 studs of road at high speed (Row 150)
+	-- FP4 row 237: ground-skim dust + spark wake near the road.
 	rig.groundDustPart.CFrame = CFrame.new(rocketPos.X, 0.8, rocketPos.Z + 3)
-	rig.groundDustEmitter.Enabled = (alt <= 10 and speed >= 45)
+	rig.groundDustEmitter.Enabled = FlightFeel.groundSkimActive(alt, speed)
+	rig.groundSparkEmitter.Enabled = FlightFeel.groundSkimSparkActive(alt, speed)
 
-	-- Wind-streak speed lines around perimeter when flying >100 m/s (Row 144)
+	-- FP4 row 240: brief sonic-boom vapor cone crossing Mach 1+
+	-- with Afterburner unlocked (true when the server says so).
+	local machNow = FlightFeel.sonicBoomActive(
+		speed,
+		throttleNorm,
+		airBrake,
+		glidingEmpty == true,
+		afterburnerUnlocked == true
+	)
+	if machNow and not rig.sonicWasMach then
+		rig.sonicTimer = 0.4
+	end
+	rig.sonicWasMach = machNow
+	if rig.sonicTimer > 0 then
+		rig.sonicTimer = math.max(0, rig.sonicTimer - dt)
+		local coneGrow = (0.4 - rig.sonicTimer) / 0.4
+		local coneSize = 2.4 + coneGrow * 3.2
+		rig.sonicCone.Size = Vector3.new(3.0 + coneGrow * 2.0, coneSize, coneSize)
+		rig.sonicCone.CFrame = rocketCF
+			* CFrame.new(0, 0, -(5.2 + coneGrow * 1.5))
+			* CFrame.Angles(0, math.rad(90), 0)
+		rig.sonicCone.Transparency = 0.25 + coneGrow * 0.6
+	else
+		rig.sonicCone.Transparency = 1
+	end
+
+	-- FP4 row 226: wind-streak speed lines only above 100 m/s.
 	rig.windPart.CFrame = camCFrame * CFrame.new(0, 0, -28)
-	rig.windEmitter.Enabled = speed >= 80
+	rig.windEmitter.Enabled = speed >= FlightFeel.SPEED_LINE_MIN_SPEED
 	rig.windEmitter.Rate = math.clamp((speed - 75) * 1.1, 0, 68)
 	rig.windEmitter.Speed = NumberRange.new(speed * 1.15, speed * 1.5)
 end
-
--- Localized reactive boundary shimmer when within 15 studs of flight walls/ceiling (Row 179)
+-- FP4 row 247: localized reactive boundary shimmer -- a hex-grid patch
+-- that fades in only within ~15 studs of the side/ceiling contact point
+-- (zero full-length glass tunnel). Dimensions/transparency from Landscape.
 function RocketVisuals.updateBoundaryShimmer(
 	rig: RocketRig,
 	localX: number,
@@ -923,25 +1503,63 @@ function RocketVisuals.updateBoundaryShimmer(
 	if rig.destroyed then
 		return
 	end
+	local function placeCells(
+		ceiling: boolean,
+		cx: number,
+		cy: number,
+		cz: number,
+		color: Color3,
+		transp: number
+	)
+		for idx, cell in rig.boundaryHexCells do
+			local rowI = math.floor((idx - 1) / Landscape.BOUNDARY_HEX_COLS)
+			local colI = (idx - 1) % Landscape.BOUNDARY_HEX_COLS
+			local offA = (colI - (Landscape.BOUNDARY_HEX_COLS - 1) * 0.5) * 6.5
+			local offB = (rowI - (Landscape.BOUNDARY_HEX_ROWS - 1) * 0.5) * 6.0
+			if ceiling then
+				cell.CFrame = CFrame.new(cx + offA, cy, cz + offB)
+					* CFrame.Angles(0, 0, math.rad(90))
+			else
+				cell.CFrame = CFrame.new(cx, cy + offB, cz + offA)
+			end
+			cell.Color = color
+			cell.Transparency = transp
+		end
+	end
 	local distWall = halfWidth - math.abs(localX)
 	local distCeil = ceilingY - localY
-	if distWall < 15 then
-		local t = math.clamp(1 - distWall / 15, 0, 1)
+	if distWall < Landscape.BOUNDARY_SHIMMER_DISTANCE then
+		local t = FlightFeel.boundaryShimmerT(distWall)
 		local wallSign = if localX >= 0 then 1 else -1
 		local wallWorldX = worldPos.X + (wallSign * halfWidth - localX)
-		rig.boundaryShimmer.Size = Vector3.new(0.25, 18, 26)
+		local shimmerColor = Color3.fromRGB(56, 189, 248):Lerp(Color3.fromRGB(246, 118, 24), t)
 		rig.boundaryShimmer.CFrame = CFrame.new(wallWorldX, worldPos.Y, worldPos.Z)
-		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
-			:Lerp(Color3.fromRGB(246, 118, 24), t)
-		rig.boundaryShimmer.Transparency = 1 - t * 0.58
-	elseif distCeil < 15 then
-		local t = math.clamp(1 - distCeil / 15, 0, 1)
-		rig.boundaryShimmer.Size = Vector3.new(26, 0.25, 26)
+		rig.boundaryShimmer.Transparency = 1
+		placeCells(
+			false,
+			wallWorldX,
+			worldPos.Y,
+			worldPos.Z,
+			shimmerColor,
+			Landscape.boundaryShimmerTransparency(distWall)
+		)
+	elseif distCeil < Landscape.BOUNDARY_SHIMMER_DISTANCE then
+		local t = FlightFeel.boundaryShimmerT(distCeil)
+		local shimmerColor = Color3.fromRGB(56, 189, 248):Lerp(Color3.fromRGB(246, 118, 24), t)
 		rig.boundaryShimmer.CFrame = CFrame.new(worldPos.X, ceilingY, worldPos.Z)
-		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
-			:Lerp(Color3.fromRGB(246, 118, 24), t)
-		rig.boundaryShimmer.Transparency = 1 - t * 0.52
+		rig.boundaryShimmer.Transparency = 1
+		placeCells(
+			true,
+			worldPos.X,
+			ceilingY,
+			worldPos.Z,
+			shimmerColor,
+			Landscape.boundaryShimmerTransparency(distCeil)
+		)
 	else
+		for _, cell in rig.boundaryHexCells do
+			cell.Transparency = 1
+		end
 		rig.boundaryShimmer.Transparency = 1
 	end
 end
@@ -950,6 +1568,8 @@ function RocketVisuals.setWrecked(rig: RocketRig)
 	if rig.destroyed then
 		return
 	end
+	rig.wrecked = true -- FP4 row 230: update() smolders only from here on
+	rig.flameLight.Brightness = 0
 	rig.flameInner.Transparency = 1
 	rig.flameOuter.Transparency = 1
 	for _, ring in rig.shockRings do
@@ -965,9 +1585,17 @@ function RocketVisuals.setWrecked(rig: RocketRig)
 	rig.damageSmokeEmitter.Enabled = true
 	rig.damageSmokeEmitter.Rate = 40
 	rig.reticlePart.Transparency = 1
+	rig.reticleBarH.Transparency = 1
+	rig.reticleBarV.Transparency = 1
+	rig.sonicCone.Transparency = 1
+	rig.behaviorRing.Transparency = 1
+	rig.groundSparkEmitter.Enabled = false
 	rig.coreLockPart.Transparency = 1
 	rig.ablativeShieldPart.Transparency = 1
 	rig.boundaryShimmer.Transparency = 1
+	for _, cell in rig.boundaryHexCells do
+		cell.Transparency = 1
+	end
 	rig.windEmitter.Enabled = false
 end
 

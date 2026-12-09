@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local balance = require(Shared:WaitForChild("balance"))
 local LaneLayout = require(Shared:WaitForChild("LaneLayout"))
 local Version = require(Shared:WaitForChild("Version"))
 
@@ -15,6 +16,7 @@ local AudioController = require(script.Parent.AudioController)
 local EffectsController = require(script.Parent.EffectsController)
 local FlightController = require(script.Parent.FlightController)
 local HudController = require(script.Parent.HudController)
+local UiTheme = require(script.Parent.ui.UiTheme)
 
 local requestStateFn = Remotes:WaitForChild("RequestState") :: RemoteFunction
 local settleRunEv = Remotes:WaitForChild("SettleRun") :: RemoteEvent
@@ -24,12 +26,37 @@ local activeRunId: number? = nil
 local activeCourseIndex = 1
 local activeRunIsCotD = false
 local activeRunIsRace = false
+local raceSpectateRunId: number? = nil
+local lastRaceDistance = 0
 
 AudioController.init()
 FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
-HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
+-- FP4 row 169: Garage bolt-on purchases ring the power-up purchase chime.
+HudController.setBoltOnHook(AudioController.playPurchaseChime)
+-- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
+HudController.setSfxHook(AudioController.toggleSfxMute)
+UiTheme.setButtonClickHook(AudioController.playUiClick)
+HudController.setGraphicsHook(function(low: boolean) -- row 305: LOW DEBRIS everywhere
+	EffectsController.setLowGraphicsMode(low)
+	FlightController.setLowDebrisMode(low)
+end)
+HudController.setPurchaseHook(function(_itemName: string)
+	AudioController.playPurchaseChime()
+end)
+UiTheme.setPurchaseFinishedHook(function(itemId: string, _purchased: boolean)
+	local item = balance.MONETIZATION[itemId]
+	HudController.showPurchaseCelebration(if item ~= nil then item.name else itemId)
+end)
+-- (UiTheme connects PromptGamePassPurchaseFinished and routes it to the hook above.)
+HudController.setRaceLeaveHook(function()
+	if raceSpectateRunId ~= nil then
+		local leaveId = raceSpectateRunId
+		raceSpectateRunId = nil
+		settleRunEv:FireServer({ runId = leaveId, forceSettle = true })
+	end
+end)
 HudController.setAbortRunHook(function()
 	if activeRunId ~= nil then
 		local abortId = activeRunId
@@ -58,6 +85,46 @@ local function pullStateSnapshot()
 	end)
 end
 
+-- Fix Pass 4 rows 4/7: one shared terminal path for FlightTick-ended and
+-- the dedicated RunEnded event (Hull death via ReportImpact). The
+-- activeRunId guard makes duplicate deliveries harmless.
+local function handleRunEnded(payload: any)
+	if type(payload) ~= "table" or payload.ended ~= true or activeRunId == nil then
+		return
+	end
+	local finishedId = activeRunId
+	local awaitingContinue = payload.awaitingContinue == true
+	local wasCotD = if type(payload.isCotD) == "boolean"
+		then payload.isCotD == true
+		else activeRunIsCotD
+	local wasRace = activeRunIsRace or payload.isRace == true
+	activeRunId = nil
+	activeRunIsRace = false
+	AudioController.setInFlight(false)
+	FlightController.onRunCrashBeat(
+		if type(payload.endReason) == "string" then payload.endReason else ""
+	)
+	if wasRace then
+		raceSpectateRunId = finishedId
+	end
+	local curDist = if type(payload.distance) == "number" then payload.distance else 0
+	local curChain = if type(payload.chainMultiplier) == "number"
+		then payload.chainMultiplier
+		else 1
+	local endReason = if type(payload.endReason) == "string" then payload.endReason else ""
+	-- FP4 row 230: the 0.6s crash/spin-out beat plays before any
+	-- Run Complete / Emergency Refuel surface takes over the screen.
+	task.delay(0.6, function()
+		if awaitingContinue and not wasCotD and not wasRace then
+			HudController.showEmergencyRefuel(false, function()
+				settleRunEv:FireServer({ runId = finishedId })
+			end, curDist, curChain, endReason)
+		else
+			settleRunEv:FireServer({ runId = finishedId })
+		end
+	end)
+end
+
 serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	if type(payload) ~= "table" then
 		return
@@ -78,8 +145,17 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			courseIdx,
 			if type(payload.trackLevels) == "table" then payload.trackLevels else nil,
 			if type(payload.equippedSkin) == "string" then payload.equippedSkin else "",
-			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0
+			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0,
+			if type(payload.equippedTrail) == "string" then payload.equippedTrail else ""
 		)
+		-- FP4 rows 197/198: equipped Shatter FX tints comic bursts and the
+		-- equipped horn pack blasts at ignition (trial equips ride along).
+		EffectsController.setEquippedShatterFX(
+			if type(payload.equippedShatterFX) == "string" then payload.equippedShatterFX else ""
+		)
+		if type(payload.equippedAudioFX) == "string" and payload.equippedAudioFX ~= "" then
+			AudioController.playCosmeticPreview(payload.equippedAudioFX)
+		end
 		EffectsController.onRunStarted(courseIdx)
 		if type(payload.ghostWaypoints) == "table" and #payload.ghostWaypoints >= 2 then
 			EffectsController.startGoldenGhost(courseIdx, payload.ghostWaypoints)
@@ -87,7 +163,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.clearGhost()
 		end
 		AudioController.setInFlight(true)
-		HudController.setInFlight(true, payload.isFirstRun == true)
+		HudController.setInFlight(
+			true,
+			payload.isFirstRun == true,
+			payload.isCotD == true,
+			payload.isLoaner == true,
+			payload.isRace == true
+		)
 	elseif kind == "FlightTick" then
 		FlightController.onFlightTick(payload)
 		HudController.onFlightTick(payload)
@@ -95,45 +177,56 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(payload.nextRivalName) == "string" then payload.nextRivalName else nil,
 			if type(payload.nextRivalAhead) == "number" then payload.nextRivalAhead else nil
 		)
-		if type(payload.raceStandings) == "table" then
-			HudController.updateRaceStandings(payload.raceStandings)
+		HudController.updateRaceStandings(payload.raceStandings, payload)
+		if type(payload.raceRivals) == "table" then
+			FlightController.updateRivalRockets(
+				payload.raceRivals,
+				if type(payload.distance) == "number" then payload.distance else lastRaceDistance
+			)
+		end
+		if type(payload.distance) == "number" then
+			lastRaceDistance = payload.distance
+		end
+		if type(payload.raceOrbClaims) == "table" then
+			for _, orbClaim in payload.raceOrbClaims do
+				if type(orbClaim) == "table" then
+					local orbKind = tostring(orbClaim.kind or "fuel")
+					local orbApplied = if type(orbClaim.applied) == "number"
+						then orbClaim.applied
+						else 0
+					AudioController.playPickup(orbKind)
+					HudController.triggerPickupFlash(orbKind, orbApplied)
+				end
+			end
 		end
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
-			false,
+			payload.airBrakeActive == true,
 			payload.sputterActive == true,
-			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1
+			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1,
+			FlightController.getEffectiveThrottle()
 		)
 		if type(payload.themeId) == "string" then
-			EffectsController.setThemeLighting(payload.themeId)
+			-- FP4 rows 252/254: theme + distance drive the lighting tween
+			-- (deep-band sunset arrives from distance alone).
+			EffectsController.setThemeLighting(
+				payload.themeId,
+				if type(payload.distance) == "number" then payload.distance else 0
+			)
 		end
 		if type(payload.distance) == "number" then
 			local rPos = FlightController.getRocketWorldPosition()
 			EffectsController.setRocketPosition(rPos, 14)
 			EffectsController.checkDistanceGates(payload.distance)
-			EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
+			local milestoneText =
+				EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
+			if milestoneText ~= nil then
+				-- Row 99: milestone banner (theme lane) outranks SONIC BOOST!.
+				HudController.showMilestoneToast(milestoneText)
+			end
 		end
-		if payload.ended == true and activeRunId ~= nil then
-			local finishedId = activeRunId
-			local awaitingContinue = payload.awaitingContinue == true
-			local wasCotD = activeRunIsCotD
-			local wasRace = activeRunIsRace
-			activeRunId = nil
-			activeRunIsRace = false
-			AudioController.setInFlight(false)
-			FlightController.onRunCrashBeat()
-			-- 0.5-second dramatic crash/engine-out beat before Run Complete / Refuel prompt
-			-- Strictly disable Emergency Refuel in CotD & all Races (Row 30)
-			local curDist = if type(payload.distance) == "number" then payload.distance else 0
-			task.delay(0.5, function()
-				if awaitingContinue and not wasCotD and not wasRace then
-					HudController.showEmergencyRefuel(false, function()
-						settleRunEv:FireServer({ runId = finishedId })
-					end, curDist)
-				else
-					settleRunEv:FireServer({ runId = finishedId })
-				end
-			end)
+		if payload.ended == true then
+			handleRunEnded(payload)
 		end
 	elseif kind == "ImpactResolved" then
 		if type(payload.outcome) == "table" then
@@ -149,11 +242,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				then payload.rubbleGain
 				else 0
 
+			-- FP4 row 236: outcome carries usedAblative/Shockwave/Ignition/CoreLock.
 			FlightController.onImpactFeedback(
 				matId,
 				isCore,
 				isExplosive,
-				if type(payload.normal) == "table" then payload.normal else nil
+				if type(payload.normal) == "table" then payload.normal else nil,
+				out
 			)
 			AudioController.playImpact(matId, chainMult, isExplosive, isCore)
 			if type(out.hullCost) == "number" and out.hullCost > 0.5 then
@@ -188,11 +283,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		if type(payload.pos) == "table" then
 			EffectsController.spawnWallSpark(payload.pos)
 		end
-		FlightController.onImpactFeedback("steel", false, false, payload.normal)
+		-- FP4 row 238: graze spark (above) + gentle camera nudge.
+		FlightController.onBoundaryGraze(payload.normal)
 	elseif kind == "UpdraftBoost" then
 		if type(payload.pos) == "table" then
 			EffectsController.spawnUpdraftWhoosh(payload.pos)
 		end
+		AudioController.playUpdraftWhoosh() -- row 283 whoosh
 	elseif kind == "ChainDropped" then
 		HudController.triggerChainDrop()
 	elseif kind == "ContractToast" then
@@ -202,17 +299,84 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				if type(payload.reward) == "number" then payload.reward else 0
 			)
 		end
+	elseif kind == "SkyBonusCollected" then
+		-- Row 302: threaded a Sky Bonus Ring — payout popup + score chime.
+		local skyRubble = if type(payload.rubble) == "number" then payload.rubble else 0
+		if type(payload.pos) == "table" then
+			EffectsController.spawnPickupPopup(payload.pos, "score", skyRubble)
+		end
+		AudioController.playPickup("score")
+		HudController.triggerPickupFlash("score", skyRubble)
+	elseif kind == "RunEnded" then
+		handleRunEnded(payload)
+	elseif kind == "PurchaseCompleted" then
+		local itemName = if type(payload.itemName) == "string"
+			then payload.itemName
+			else tostring(payload.itemId or "Item")
+		HudController.showPurchaseCelebration(itemName)
 	elseif kind == "RunSettled" then
 		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()
+		FlightController.clearRivalRockets()
+		raceSpectateRunId = nil
+		if type(payload.racePodium) == "table" and type(payload.racePodium.myRank) == "number" then
+			AudioController.playPodiumFanfare(payload.racePodium.myRank)
+		end
 		HudController.onRunSettled(payload)
 	elseif kind == "SpectateChanged" then
 		HudController.onSpectateChanged(payload)
 	elseif kind == "SpectateTick" then
 		FlightController.onSpectateTick(payload)
 		HudController.onSpectateTick(payload)
+	elseif kind == "RaceClaim" then
+		if payload.kind == "claim" then
+			EffectsController.spawnRivalClaim(payload)
+		elseif payload.kind == "finish" then
+			local finishName = tostring(payload.byName or "Rival")
+			local finishRank = if type(payload.rank) == "number" then payload.rank else 0
+			HudController.showServerCallout(
+				string.format("FINISH! %s took #%d!", finishName, finishRank)
+			)
+		end
+	elseif kind == "RaceSpectate" then
+		-- The leader is drawn by the spectate chase rig below; exclude their
+		-- rival rig so the same rocket is never rendered twice (row 74).
+		local spectateRivals: { any } = {}
+		if type(payload.raceRivals) == "table" then
+			for _, rivalEntry in payload.raceRivals do
+				if type(rivalEntry) ~= "table" or rivalEntry.name ~= payload.leaderName then
+					table.insert(spectateRivals, rivalEntry)
+				end
+			end
+		end
+		FlightController.updateRivalRockets(spectateRivals, lastRaceDistance)
+		if type(payload.leaderPos) == "table" then
+			FlightController.onSpectateTick({
+				pos = payload.leaderPos,
+				courseIndex = activeCourseIndex,
+				speed = payload.leaderSpeed,
+			})
+		end
+		HudController.showRaceSpectate(tostring(payload.leaderName or "Leader"))
+	elseif kind == "RaceQueued" then
+		if type(payload.needed) == "number" and type(payload.consentCount) == "number" then
+			HudController.showServerCallout(
+				string.format(
+					"REMATCH QUEUED - %d/%d racers ready!",
+					math.floor(payload.consentCount),
+					math.floor(payload.needed)
+				)
+			)
+		else
+			HudController.showServerCallout("Queued for a Race - bots backfill in 15s!")
+		end
+		pullStateSnapshot()
 	elseif kind == "OpenHubDrawer" and type(payload.drawer) == "string" then
 		HudController.openHubDrawer(payload.drawer)
+	elseif kind == "OpenGarage" then
+		HudController.openGarage()
+	elseif kind == "OpenCodes" then
+		HudController.openCodesDrawer()
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then
 		HudController.showServerCallout(payload.message)
 	elseif kind == "ActionRejected" and type(payload.reason) == "string" then

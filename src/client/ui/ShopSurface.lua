@@ -1,14 +1,37 @@
 --!strict
 --[[
-	ShopSurface — v2.2 Rocket Garage & 4-Track Upgrades Overhaul (Rows 4, 6, 9-13, 45, 46).
+	ShopSurface — Rocket Garage & 4-Track Upgrades (Fix Pass 4 §6, rows
+	161–190, building on the v2.3 overhaul):
 
-	- Live spinning, interactive 3D ViewportFrame rocket model (kills 2D brown rectangle — Row 45).
-	- Live bolt-on flash + chime on track upgrade purchase (Row 46).
-	- Visual 10-pip segmented level bars on every upgrade line (Row 46).
-	- Visual tier-behavior milestone bar (0/4 -> 4/4) (Row 46).
-	- BUY 1x / BUY MAX toggle (Row 46).
-	- 4 readable stat pills (FUEL, HULL, SPEED, SPLASH) with green +delta previews (Row 46).
-	- Clean Loadout bar (2 free presets + paid Extra Slots) & direct LAUNCH FROM GARAGE button (Row 46).
+	- Row 161/162: 40° FOV Garage camera solved for ~75% rocket fill, studio
+	  3-point lighting and a turntable disc inside the ViewportFrame.
+	- Row 163: the preview model comes from RocketVisuals.buildModularChassis
+	  — the exact builder the in-flight rocket uses (1:1 sync).
+	- Rows 164/165/166: six live stat pills (FUEL, HULL, SPEED, DAMAGE,
+	  TURN, MAGNET) with green +delta previews for the selected upgrade.
+	- Row 167/178: every upgrade line is listed; MAXED lines sink to the
+	  bottom of the scroll list behind a gold shimmer bar.
+	- Row 168: visible scrollbar + bottom fade gradient on the line list.
+	- Row 169: bolt-on flash + "⚡ BOLTED ON!" burst in the viewport and a
+	  power-up chime (HudController bolt hook) on purchase.
+	- Rows 171/172/173: tier-milestone nodes at 10/20/30/40, a "?" modal
+	  listing the track's qualitative behaviors, NEW ABILITY banner.
+	- Row 174: SPECIALIZATION CORE selector (one active core per loadout).
+	- Rows 175/176: BUY +1 / BUY +5 / BUY MAX with level-jump labels and a
+	  single server remote per click.
+	- Row 177: unaffordable buttons dim muted red and route to Rubble Packs.
+	- Row 179: Tier Evolution progress under the chassis name.
+	- Row 180: COSMETICS / EQUIP quick-toggle cycling owned items.
+	- Row 181: SAVE / RENAME / ICON picker for Build Loadout presets.
+	- Row 182/183: tab completion fractions; right panel tinted per track.
+	- Row 184: distinct vector icon per upgrade line (UiTheme.createIcon).
+	- Row 185: "current → next (+delta)" effect string on every card.
+	- Row 186: extra gap between Loadouts and LAUNCH FROM GARAGE!.
+	- Row 187: two-tap RESET / RESPEC (refund minus small fee, server-side).
+	- Row 188: Rubble counter rolls smoothly when spending.
+	- Row 189: BACK TO HUB cross-fades (animated blur-out, no black flash).
+	- Row 190: positions re-apply GuiService:GetGuiInset() on every refresh.
+	All layout math lives in the pure shared GarageLayout module.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,7 +41,9 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
+local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local UiLayout = require(Shared:WaitForChild("UiLayout"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -26,9 +51,15 @@ local UiTheme = require(script.Parent.UiTheme)
 local ShopSurface = {}
 
 export type ShopCallbacks = {
-	onUpgradeLine: (string, boolean?) -> (),
+	onUpgradeLine: (string, boolean?, number?) -> (),
 	onSelectLoadout: (number) -> (),
+	onSelectSpecialization: ((string) -> ())?,
+	onEquipCosmetic: ((string, string) -> ())?,
+	onSaveLoadout: ((number?) -> ())?,
+	onRenameLoadout: ((number?, string?, string?) -> ())?,
+	onRespecTracks: (() -> ())?,
 	onLaunchFromGarage: (() -> ())?,
+	onNeedMoreRubble: (() -> ())?,
 	onClose: () -> (),
 	onNotice: (string) -> (),
 }
@@ -37,6 +68,7 @@ export type ShopHandle = {
 	root: Frame,
 	setVisible: (boolean) -> (),
 	refresh: ({ [string]: any }) -> (),
+	closeFromBack: () -> (),
 }
 
 local TRACK_META: { [string]: { label: string, color: Color3, cardTint: Color3 } } = {
@@ -58,7 +90,25 @@ local TRACK_META: { [string]: { label: string, color: Color3, cardTint: Color3 }
 	},
 }
 
--- Builds the exact same modular Tier 0–4 rocket model as in-flight inside ViewportFrame (v2.3 Row 51/53/54)
+local COSMETIC_SLOTS: { { slot: string, label: string, ownedKey: string, equipKey: string } } = {
+	{ slot = "skin", label = "SKIN", ownedKey = "OwnedSkins", equipKey = "EquippedSkin" },
+	{ slot = "trail", label = "TRAIL", ownedKey = "OwnedTrails", equipKey = "EquippedTrail" },
+	{
+		slot = "shatter_fx",
+		label = "FX",
+		ownedKey = "OwnedShatterFX",
+		equipKey = "EquippedShatterFX",
+	},
+	{
+		slot = "audio_fx",
+		label = "HORN",
+		ownedKey = "OwnedAudioFX",
+		equipKey = "EquippedAudioFX",
+	},
+}
+
+-- Builds the exact same modular rocket as in-flight (row 163) plus the
+-- studio turntable disc and 3-point light rig (row 162).
 local function build3DRocketInWorld(
 	world: WorldModel,
 	morph: TrackSystem.MorphDescriptor,
@@ -68,24 +118,73 @@ local function build3DRocketInWorld(
 	for _, child in world:GetChildren() do
 		child:Destroy()
 	end
-	-- Subtle studio pedestal floor
-	local ped = Instance.new("Part")
-	ped.Name = "StudioPedestal"
-	ped.Anchored = true
-	ped.CanCollide = false
-	ped.Shape = Enum.PartType.Cylinder
-	ped.Size = Vector3.new(0.4, 7.0, 7.0)
-	ped.CFrame = CFrame.new(0, -4.6, 0) * CFrame.Angles(0, 0, math.rad(90))
-	ped.Color = Color3.fromRGB(36, 48, 72)
-	ped.Material = Enum.Material.Metal
-	ped.Parent = world
+
+	-- Turntable disc + neon rim under the upright rocket (row 162).
+	local discY = GarageLayout.turntableDiscY(morph.chassisTier)
+	local rim = Instance.new("Part")
+	rim.Name = "TurntableRim"
+	rim.Anchored = true
+	rim.CanCollide = false
+	rim.CanQuery = false
+	rim.CanTouch = false
+	rim.Shape = Enum.PartType.Cylinder
+	rim.Size = Vector3.new(
+		GarageLayout.TURNTABLE_DISC_THICKNESS * 0.6,
+		GarageLayout.TURNTABLE_RIM_DIAMETER,
+		GarageLayout.TURNTABLE_RIM_DIAMETER
+	)
+	rim.CFrame = CFrame.new(0, discY - GarageLayout.TURNTABLE_DISC_THICKNESS * 0.4, 0)
+		* CFrame.Angles(0, 0, math.rad(90))
+	rim.Color = Color3.fromRGB(56, 224, 255)
+	rim.Material = Enum.Material.Neon
+	rim.Parent = world
+
+	local disc = Instance.new("Part")
+	disc.Name = "TurntableDisc"
+	disc.Anchored = true
+	disc.CanCollide = false
+	disc.CanQuery = false
+	disc.CanTouch = false
+	disc.Shape = Enum.PartType.Cylinder
+	disc.Size = Vector3.new(
+		GarageLayout.TURNTABLE_DISC_THICKNESS,
+		GarageLayout.TURNTABLE_DISC_DIAMETER,
+		GarageLayout.TURNTABLE_DISC_DIAMETER
+	)
+	disc.CFrame = CFrame.new(0, discY, 0) * CFrame.Angles(0, 0, math.rad(90))
+	disc.Color = Color3.fromRGB(36, 48, 72)
+	disc.Material = Enum.Material.Metal
+	disc.Parent = world
+
+	-- Studio 3-point lighting: visible bulb + PointLight per rig light.
+	for _, light in GarageLayout.STUDIO_LIGHTS do
+		local host = Instance.new("Part")
+		host.Name = light.name .. "Host"
+		host.Anchored = true
+		host.CanCollide = false
+		host.CanQuery = false
+		host.CanTouch = false
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.35, 0.35, 0.35)
+		host.CFrame = CFrame.new(light.x, light.y, light.z)
+		host.Color = Color3.fromRGB(light.r, light.g, light.b)
+		host.Material = Enum.Material.Neon
+		host.Transparency = 0.25
+		host.Parent = world
+		local pl = Instance.new("PointLight")
+		pl.Name = light.name
+		pl.Color = Color3.fromRGB(light.r, light.g, light.b)
+		pl.Brightness = light.brightness
+		pl.Range = light.rangeStuds
+		pl.Parent = host
+	end
 
 	local model, root = RocketVisuals.buildModularChassis(world, morph, skin, condemnLevel)
 	-- Stand nose-up upright on the Garage turntable (pitch +90° around X)
 	RocketVisuals.pivotModularChassis(
 		model,
 		root,
-		CFrame.new(0, 0.2, 0) * CFrame.Angles(math.rad(90), 0, 0)
+		CFrame.new(0, GarageLayout.ROCKET_CENTER_Y, 0) * CFrame.Angles(math.rad(90), 0, 0)
 	)
 	return model, root
 end
@@ -151,7 +250,7 @@ end
 function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHandle
 	local C = UiTheme.COLORS
 	local selectedTrack = "engine"
-	local buyMaxMode = false
+	local buyMode = "single"
 	local lastState: { [string]: any }? = nil
 	local spinAngle = 0
 	local draggingSpin = false
@@ -160,6 +259,18 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	local previewRoot: Part? = nil
 	local prevUnlockedBehaviors: { [string]: boolean } = {}
 	local knownBehaviorInit = false
+	local selectedLineId: string? = nil
+	local previewStats: any = nil
+	local previewLevels: TrackSystem.TrackLevels? = nil
+	local previewSpec = ""
+	local previewCondemn = 0
+	local displayedRubble: number? = nil
+	local rubbleAnimFrom = 0
+	local rubbleAnimTo = 0
+	local rubbleAnimElapsed = 0
+	local rubbleAnimActive = false
+	local respecArmed = false
+	local closeToken = 0
 
 	local topInset = UiTheme.getSafeTopInset()
 	local headerTop = topInset + 6
@@ -175,7 +286,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	root.ZIndex = 8
 	root.Parent = parent
 
-	-- Header Bar (Row 4 inset-safe + BUY 1x / BUY MAX toggle Row 46)
+	-- Header Bar (Row 4 inset-safe + BUY 1x / +5 / MAX toggle)
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.Size = UDim2.new(1, -36, 0, 54)
@@ -204,7 +315,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	buyModeBtn.Size = UDim2.fromOffset(102, 36)
 	buyModeBtn.Position = UDim2.new(1, -450, 0.5, -18)
 	buyModeBtn.Font = UiTheme.FONT_DISPLAY
-	buyModeBtn.Text = "BUY 1x"
+	buyModeBtn.Text = GarageLayout.buyModeButtonText(buyMode)
 	buyModeBtn.TextColor3 = C.TEXT_WHITE
 	buyModeBtn.TextSize = 13
 	buyModeBtn.ZIndex = 10
@@ -217,7 +328,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	rubblePill.Position = UDim2.new(1, -338, 0.5, -18)
 	rubblePill.BackgroundColor3 = C.BG_DARK
 	rubblePill.Font = UiTheme.FONT_DISPLAY
-	rubblePill.Text = "RUBBLE: 0"
+	rubblePill.Text = "0 RBL"
 	rubblePill.TextColor3 = C.GOLD
 	rubblePill.TextSize = 15
 	rubblePill.ZIndex = 10
@@ -237,12 +348,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	closeBtn.ZIndex = 10
 	closeBtn.Parent = header
 	UiTheme.styleButton(closeBtn, C.BLUE, Color3.fromRGB(150, 206, 255), 10)
-	closeBtn.Activated:Connect(function()
-		root.Visible = false
-		callbacks.onClose()
-	end)
 
-	-- Left Column: Live 3D ViewportFrame Rocket + 4 Stat Pills + Loadouts + LAUNCH FROM GARAGE
+	-- Left Column: 3D preview + 6 stat pills + cosmetics/spec/utility rows
+	-- + loadouts + LAUNCH. Bottom-up stack (offsets from the bottom edge):
+	-- launch 10..58 | gap 16 | loadouts 74..132 | utility 138..168 |
+	-- spec 174..208 | cosmetics 214..246 | stats 252..337 (grid top -337)
+	-- viewport bottom sits 10px above the stats grid (bottom edge -347).
 	local leftCol = Instance.new("Frame")
 	leftCol.Name = "MorphPanel"
 	leftCol.Size = UDim2.new(0.35, 0, 1, -(bodyTop + 12))
@@ -267,7 +378,6 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	morphSub.ZIndex = 10
 	morphSub.Parent = leftCol
 
-	-- Small TIER PROGRESS bar under rocket name (v2.3 Row 69)
 	local tierEvoBg = Instance.new("Frame")
 	tierEvoBg.Name = "TierEvolutionProgressBg"
 	tierEvoBg.Size = UDim2.new(1, -24, 0, 7)
@@ -287,11 +397,26 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tierEvoFill.Parent = tierEvoBg
 	UiTheme.addCorner(tierEvoFill, 4)
 
-	-- Zoomed, studio-lit 3D ViewportFrame filling ~70% height + drag-to-rotate (v2.3 Rows 51, 52, 53)
+	-- Row 179: Tier Evolution label under the chassis name.
+	local tierEvoLabel = Instance.new("TextLabel")
+	tierEvoLabel.Name = "TierEvolutionLabel"
+	tierEvoLabel.Size = UDim2.new(1, -24, 0, 11)
+	tierEvoLabel.Position = UDim2.fromOffset(12, 35)
+	tierEvoLabel.BackgroundTransparency = 1
+	tierEvoLabel.Font = UiTheme.FONT_BOLD
+	tierEvoLabel.Text = "TIER EVOLUTION T0▸T1▸T2▸T3▸T4"
+	tierEvoLabel.TextColor3 = C.TEXT_MUTED
+	tierEvoLabel.TextSize = 9
+	tierEvoLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	tierEvoLabel.TextXAlignment = Enum.TextXAlignment.Left
+	tierEvoLabel.ZIndex = 10
+	tierEvoLabel.Parent = leftCol
+
+	-- Studio-lit 3D ViewportFrame (rows 161/162) + drag-to-rotate.
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Rocket3DViewport"
-	viewport.Size = UDim2.new(1, -24, 1, -246)
-	viewport.Position = UDim2.fromOffset(12, 38)
+	viewport.Size = UDim2.new(1, -24, 1, -395)
+	viewport.Position = UDim2.fromOffset(12, 48)
 	viewport.BackgroundColor3 = Color3.fromRGB(18, 28, 48)
 	viewport.BackgroundTransparency = 0.14
 	viewport.Ambient = Color3.fromRGB(196, 212, 236)
@@ -306,18 +431,24 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	vpWorld.Parent = viewport
 
 	local vpCam = Instance.new("Camera")
-	vpCam.FieldOfView = 50
-	vpCam.CFrame = CFrame.lookAt(Vector3.new(0, 0.8, 9.6), Vector3.new(0, 0.2, 0))
+	vpCam.FieldOfView = GarageLayout.VIEWPORT_FOV
+	local camSpec0 = GarageLayout.garageCamera(0)
+	vpCam.CFrame = CFrame.lookAt(
+		Vector3.new(0, camSpec0.camY, camSpec0.distance),
+		Vector3.new(0, camSpec0.lookY, 0)
+	)
 	vpCam.Parent = viewport
 	viewport.CurrentCamera = vpCam
 
 	local dragHint = Instance.new("TextLabel")
 	dragHint.Name = "DragSpinHint"
-	dragHint.Size = UDim2.new(1, -12, 0, 16)
-	dragHint.Position = UDim2.new(0, 6, 1, -20)
+	dragHint.Size = UDim2.fromOffset(UiLayout.DRAG_HINT_WIDTH, UiLayout.DRAG_HINT_HEIGHT)
+	dragHint.AnchorPoint = Vector2.new(1, 1)
+	dragHint.Position = UDim2.new(1, -UiLayout.DRAG_HINT_MARGIN, 1, -UiLayout.DRAG_HINT_MARGIN)
 	dragHint.BackgroundTransparency = 1
 	dragHint.Font = UiTheme.FONT_BOLD
-	dragHint.Text = "⟳ Drag to spin"
+	dragHint.Text = UiLayout.DRAG_HINT_TEXT
+	dragHint.TextXAlignment = Enum.TextXAlignment.Right
 	dragHint.TextColor3 = C.TEXT_MUTED
 	dragHint.TextSize = 10
 	dragHint.ZIndex = 12
@@ -354,7 +485,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		end
 	end)
 
-	-- Bolt-on flash overlay inside 3D viewport (Row 46)
+	-- Bolt-on flash + burst label inside the 3D viewport (row 169).
 	local boltFlash = Instance.new("Frame")
 	boltFlash.Name = "BoltOnFlash"
 	boltFlash.Size = UDim2.fromScale(1, 1)
@@ -364,20 +495,58 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	boltFlash.Parent = viewport
 	UiTheme.addCorner(boltFlash, 12)
 
+	local boltLabel = Instance.new("TextLabel")
+	boltLabel.Name = "BoltOnLabel"
+	boltLabel.Size = UDim2.fromOffset(190, 30)
+	boltLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	boltLabel.Position = UDim2.fromScale(0.5, 0.16)
+	boltLabel.BackgroundTransparency = 1
+	boltLabel.Font = UiTheme.FONT_ARCADE
+	boltLabel.Text = "⚡ BOLTED ON!"
+	boltLabel.TextColor3 = C.GOLD
+	boltLabel.TextSize = 20
+	boltLabel.TextTransparency = 1
+	boltLabel.ZIndex = 13
+	boltLabel.Parent = viewport
+	UiTheme.addTextStroke(boltLabel, 2.5)
+	local boltScale = Instance.new("UIScale")
+	boltScale.Scale = 0.6
+	boltScale.Parent = boltLabel
+
 	local function triggerBoltOnFlash()
 		boltFlash.BackgroundTransparency = 0.45
 		TweenService:Create(
 			boltFlash,
-			TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			TweenInfo.new(
+				GarageLayout.BOLT_ON_FLASH_SECONDS,
+				Enum.EasingStyle.Quad,
+				Enum.EasingDirection.Out
+			),
 			{ BackgroundTransparency = 1 }
+		):Play()
+		boltLabel.TextTransparency = 0
+		boltScale.Scale = 0.6
+		TweenService:Create(
+			boltScale,
+			TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Scale = 1.15 }
+		):Play()
+		TweenService:Create(
+			boltLabel,
+			TweenInfo.new(
+				GarageLayout.BOLT_ON_BURST_SECONDS,
+				Enum.EasingStyle.Quad,
+				Enum.EasingDirection.Out
+			),
+			{ TextTransparency = 1 }
 		):Play()
 	end
 
-	-- 4 Readable Stat Pills with green +delta previews (Row 46)
+	-- Row 165: six core stat pills in a compact 2×3 grid.
 	local statsGridFrame = Instance.new("Frame")
 	statsGridFrame.Name = "StatPills"
-	statsGridFrame.Size = UDim2.new(1, -24, 0, 56)
-	statsGridFrame.Position = UDim2.new(0, 12, 1, -192)
+	statsGridFrame.Size = UDim2.new(1, -24, 0, 85)
+	statsGridFrame.Position = UDim2.new(0, 12, 1, -337)
 	statsGridFrame.BackgroundTransparency = 1
 	statsGridFrame.ZIndex = 10
 	statsGridFrame.Parent = leftCol
@@ -387,31 +556,258 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	statsGrid.CellPadding = UDim2.fromOffset(6, 5)
 	statsGrid.Parent = statsGridFrame
 
-	local function makeStatPill(label: string, accent: Color3): TextLabel
+	local STAT_ACCENTS: { [string]: Color3 } = {
+		fuel = C.ORANGE,
+		hull = C.CYAN,
+		speed = C.GOLD,
+		damage = C.RED_TRACK,
+		turn = C.GREEN,
+		magnet = C.GREEN,
+	}
+	local statPillById: { [string]: TextLabel } = {}
+	for _, id in GarageLayout.STAT_PILL_IDS do
 		local pill = Instance.new("TextLabel")
+		pill.Name = "StatPill_" .. id
 		pill.BackgroundColor3 = C.CARD_ROW
 		pill.Font = UiTheme.FONT_BOLD
-		pill.Text = label
-		pill.TextColor3 = accent
+		pill.Text = GarageLayout.STAT_PILL_LABELS[id]
+		pill.TextColor3 = STAT_ACCENTS[id] or C.TEXT_WHITE
 		pill.TextSize = 11
 		pill.TextTruncate = Enum.TextTruncate.AtEnd
 		pill.ZIndex = 11
 		pill.Parent = statsGridFrame
 		UiTheme.addCorner(pill, 6)
-		UiTheme.addStroke(pill, accent, 1)
-		return pill
+		UiTheme.addStroke(pill, STAT_ACCENTS[id] or C.BORDER_SUBTLE, 1)
+		statPillById[id] = pill
 	end
 
-	local statFuelPill = makeStatPill("FUEL: 100", C.ORANGE)
-	local statHullPill = makeStatPill("HULL: 100", C.CYAN)
-	local statSpeedPill = makeStatPill("SPEED: 56", C.GOLD)
-	local statSplashPill = makeStatPill("SPLASH: 0", C.RED_TRACK)
+	local function resetStatPills()
+		if previewStats == nil then
+			return
+		end
+		for _, id in GarageLayout.STAT_PILL_IDS do
+			local pill = statPillById[id]
+			pill.Text = GarageLayout.formatStatPill(id, previewStats)
+			pill.TextColor3 = STAT_ACCENTS[id] or C.TEXT_WHITE
+		end
+	end
 
-	-- Build Loadouts Bar with clear vertical gap above LAUNCH FROM GARAGE (v2.3 Row 73)
+	-- Row 180: COSMETICS / EQUIP quick-toggle row (cycles owned items).
+	local cosmeticsRow = Instance.new("Frame")
+	cosmeticsRow.Name = "CosmeticsRow"
+	cosmeticsRow.Size = UDim2.new(1, -24, 0, 32)
+	cosmeticsRow.Position = UDim2.new(0, 12, 1, -246)
+	cosmeticsRow.BackgroundTransparency = 1
+	cosmeticsRow.ZIndex = 10
+	cosmeticsRow.Parent = leftCol
+	local cosGrid = Instance.new("UIGridLayout")
+	cosGrid.CellSize = UDim2.new(0.235, 0, 0, 32)
+	cosGrid.CellPadding = UDim2.fromOffset(6, 0)
+	cosGrid.Parent = cosmeticsRow
+
+	local cosButtons: { [string]: TextButton? } = {}
+	for _, def in COSMETIC_SLOTS do
+		local btn = Instance.new("TextButton")
+		btn.Name = "CosmeticToggle_" .. def.slot
+		btn.Font = UiTheme.FONT_BOLD
+		btn.Text = def.label
+		btn.TextColor3 = C.TEXT_WHITE
+		btn.TextSize = 10
+		btn.TextTruncate = Enum.TextTruncate.AtEnd
+		btn.ZIndex = 11
+		btn.Parent = cosmeticsRow
+		UiTheme.styleButton(btn, C.CARD_ROW, C.CYAN, 6)
+		btn.Activated:Connect(function()
+			if callbacks.onEquipCosmetic == nil or lastState == nil then
+				return
+			end
+			local profile = lastState.profile
+			if type(profile) ~= "table" then
+				return
+			end
+			local owned = profile[def.ownedKey]
+			local current = profile[def.equipKey]
+			local nextId = GarageLayout.nextCosmeticInCycle(
+				owned,
+				if type(current) == "string" then current else ""
+			)
+			callbacks.onEquipCosmetic(def.slot, nextId)
+		end)
+		cosButtons[def.slot] = btn
+	end
+
+	-- Row 174: SPECIALIZATION CORE selector slot (1 active per loadout).
+	local specRow = Instance.new("Frame")
+	specRow.Name = "SpecializationRow"
+	specRow.Size = UDim2.new(1, -24, 0, 34)
+	specRow.Position = UDim2.new(0, 12, 1, -208)
+	specRow.BackgroundTransparency = 1
+	specRow.ZIndex = 10
+	specRow.Parent = leftCol
+	local specGrid = Instance.new("UIGridLayout")
+	specGrid.CellSize = UDim2.new(0.235, 0, 0, 34)
+	specGrid.CellPadding = UDim2.fromOffset(6, 0)
+	specGrid.Parent = specRow
+
+	local specButtons: { [string]: TextButton } = {}
+	for _, def in balance.SPECIALIZATIONS do
+		local btn = Instance.new("TextButton")
+		btn.Name = "SpecCore_" .. def.id
+		btn.Font = UiTheme.FONT_BOLD
+		btn.Text = string.upper(def.build)
+		btn.TextColor3 = C.TEXT_WHITE
+		btn.TextSize = 10
+		btn.TextTruncate = Enum.TextTruncate.AtEnd
+		btn.ZIndex = 11
+		btn.Parent = specRow
+		UiTheme.styleButton(btn, C.CARD_ROW, C.BORDER_SUBTLE, 6)
+		btn.Activated:Connect(function()
+			if callbacks.onSelectSpecialization == nil then
+				return
+			end
+			local isActive = lastState ~= nil
+				and type(lastState.profile) == "table"
+				and lastState.profile.ActiveSpecialization == def.id
+			callbacks.onSelectSpecialization(if isActive then "" else def.id)
+			callbacks.onNotice(
+				string.format("%s CORE: %s", string.upper(def.name), def.description)
+			)
+		end)
+		specButtons[def.id] = btn
+	end
+
+	-- Row 181/187: SAVE BUILD / RENAME / ICON / RESPEC utility row.
+	local utilityRow = Instance.new("Frame")
+	utilityRow.Name = "LoadoutUtilityRow"
+	utilityRow.Size = UDim2.new(1, -24, 0, 30)
+	utilityRow.Position = UDim2.new(0, 12, 1, -168)
+	utilityRow.BackgroundTransparency = 1
+	utilityRow.ZIndex = 10
+	utilityRow.Parent = leftCol
+	local utilGrid = Instance.new("UIGridLayout")
+	utilGrid.CellSize = UDim2.new(0.235, 0, 0, 30)
+	utilGrid.CellPadding = UDim2.fromOffset(6, 0)
+	utilGrid.Parent = utilityRow
+
+	local function activeLoadoutSlotAndRecord(): (number, { [string]: any }?)
+		if lastState == nil or type(lastState.profile) ~= "table" then
+			return 1, nil
+		end
+		local profile = lastState.profile
+		local slot = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+		if slot < 1 then
+			slot = 1
+		end
+		local record: { [string]: any }? = nil
+		if type(profile.BuildLoadouts) == "table" then
+			local lo = profile.BuildLoadouts[slot]
+			if type(lo) == "table" then
+				record = lo
+			end
+		end
+		return slot, record
+	end
+
+	local saveBtn = Instance.new("TextButton")
+	saveBtn.Name = "SaveBuildButton"
+	saveBtn.Font = UiTheme.FONT_BOLD
+	saveBtn.Text = "SAVE BUILD"
+	saveBtn.TextColor3 = C.TEXT_WHITE
+	saveBtn.TextSize = 10
+	saveBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	saveBtn.ZIndex = 11
+	saveBtn.Parent = utilityRow
+	UiTheme.styleButton(saveBtn, C.CARD_ROW, C.BLUE, 6)
+	saveBtn.Activated:Connect(function()
+		if callbacks.onSaveLoadout ~= nil then
+			local slot = activeLoadoutSlotAndRecord()
+			callbacks.onSaveLoadout(slot)
+		end
+	end)
+
+	local renameBtn = Instance.new("TextButton")
+	renameBtn.Name = "RenameLoadoutButton"
+	renameBtn.Font = UiTheme.FONT_BOLD
+	renameBtn.Text = "RENAME"
+	renameBtn.TextColor3 = C.TEXT_WHITE
+	renameBtn.TextSize = 10
+	renameBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	renameBtn.ZIndex = 11
+	renameBtn.Parent = utilityRow
+	UiTheme.styleButton(renameBtn, C.CARD_ROW, C.BLUE, 6)
+	renameBtn.Activated:Connect(function()
+		if callbacks.onRenameLoadout == nil then
+			return
+		end
+		local slot, record = activeLoadoutSlotAndRecord()
+		local currentName = if record ~= nil and type(record.name) == "string"
+			then record.name
+			else ""
+		local nextName = GarageLayout.nextLoadoutNamePreset(currentName)
+		callbacks.onRenameLoadout(slot, nextName, nil)
+		callbacks.onNotice("Loadout renamed: " .. nextName)
+	end)
+
+	local iconBtn = Instance.new("TextButton")
+	iconBtn.Name = "LoadoutIconButton"
+	iconBtn.Font = UiTheme.FONT_BOLD
+	iconBtn.Text = "ICON"
+	iconBtn.TextColor3 = C.TEXT_WHITE
+	iconBtn.TextSize = 10
+	iconBtn.ZIndex = 11
+	iconBtn.Parent = utilityRow
+	UiTheme.styleButton(iconBtn, C.CARD_ROW, C.BLUE, 6)
+	iconBtn.Activated:Connect(function()
+		if callbacks.onRenameLoadout == nil then
+			return
+		end
+		local slot, record = activeLoadoutSlotAndRecord()
+		local currentIcon = if record ~= nil and type(record.icon) == "string"
+			then record.icon
+			else ""
+		local nextIcon = GarageLayout.nextLoadoutIcon(currentIcon)
+		callbacks.onRenameLoadout(slot, nil, nextIcon)
+		callbacks.onNotice("Loadout icon: " .. nextIcon)
+	end)
+
+	local respecBtn = Instance.new("TextButton")
+	respecBtn.Name = "RespecButton"
+	respecBtn.Font = UiTheme.FONT_BOLD
+	respecBtn.Text = "RESPEC"
+	respecBtn.TextColor3 = C.TEXT_WHITE
+	respecBtn.TextSize = 10
+	respecBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	respecBtn.ZIndex = 11
+	respecBtn.Parent = utilityRow
+	UiTheme.styleButton(respecBtn, C.CARD_ROW, C.RED_TRACK, 6)
+	respecBtn.Activated:Connect(function()
+		if callbacks.onRespecTracks == nil then
+			return
+		end
+		if not respecArmed then
+			respecArmed = true
+			respecBtn.Text = "TAP AGAIN?"
+			task.delay(4, function()
+				if respecArmed then
+					respecArmed = false
+					respecBtn.Text = "RESPEC"
+				end
+			end)
+			callbacks.onNotice(
+				"RESPEC refunds your Rubble minus a small fee. Tap RESPEC again to confirm!"
+			)
+			return
+		end
+		respecArmed = false
+		respecBtn.Text = "RESPEC"
+		callbacks.onRespecTracks()
+	end)
+
+	-- Build Loadouts Bar (row 186: 16px clear gap above LAUNCH FROM GARAGE).
 	local loadoutsBar = Instance.new("Frame")
 	loadoutsBar.Name = "LoadoutsBar"
 	loadoutsBar.Size = UDim2.new(1, -24, 0, 58)
-	loadoutsBar.Position = UDim2.new(0, 12, 1, -134)
+	loadoutsBar.Position = UDim2.new(0, 12, 1, -(58 + GarageLayout.LAUNCH_LOADOUT_GAP_PX + 58))
 	loadoutsBar.BackgroundTransparency = 1
 	loadoutsBar.ZIndex = 10
 	loadoutsBar.Parent = leftCol
@@ -422,7 +818,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	loadoutsGrid.SortOrder = Enum.SortOrder.LayoutOrder
 	loadoutsGrid.Parent = loadoutsBar
 
-	-- Direct LAUNCH FROM GARAGE button (Row 46)
+	-- Direct LAUNCH FROM GARAGE button.
 	local launchGarageBtn = Instance.new("TextButton")
 	launchGarageBtn.Name = "LaunchFromGarageButton"
 	launchGarageBtn.Size = UDim2.new(1, -24, 0, 48)
@@ -444,19 +840,36 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		end
 	end)
 
-	-- Right Column: Tabs + Tier Behavior Milestone Bar (0/4 -> 4/4) + Upgrade Lines
+	-- Row 189: BACK TO HUB — show the hub + ease the blur first, then hide
+	-- the Garage after the fade window so no black frame ever flashes.
+	closeBtn.Activated:Connect(function()
+		closeToken += 1
+		local myToken = closeToken
+		callbacks.onClose()
+		task.delay(GarageLayout.BACK_TO_HUB_FADE_SECONDS, function()
+			if closeToken == myToken then
+				root.Visible = false
+			end
+		end)
+	end)
+
+	-- Right Column: Tabs + Tier Behavior Milestone Bar + Upgrade Lines.
+	-- Row 183: the panel background tints to the active track color.
 	local rightCol = Instance.new("Frame")
 	rightCol.Name = "TracksPanel"
 	rightCol.Size = UDim2.new(0.65, -48, 1, -(bodyTop + 12))
 	rightCol.Position = UDim2.new(0.35, 30, 0, bodyTop)
-	rightCol.BackgroundTransparency = 1
+	rightCol.BackgroundColor3 = C.CARD_DARK
+	rightCol.BackgroundTransparency = 0.05
 	rightCol.ClipsDescendants = true
 	rightCol.ZIndex = 9
 	rightCol.Parent = root
+	UiTheme.styleCard(rightCol, C.BORDER_SUBTLE, 14, 1.5)
 
 	local tabsBar = Instance.new("Frame")
 	tabsBar.Name = "TrackTabs"
-	tabsBar.Size = UDim2.new(1, 0, 0, 46)
+	tabsBar.Size = UDim2.new(1, -16, 0, 46)
+	tabsBar.Position = UDim2.fromOffset(8, 8)
 	tabsBar.BackgroundTransparency = 1
 	tabsBar.ZIndex = 10
 	tabsBar.Parent = rightCol
@@ -464,11 +877,13 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	local tabButtons: { [string]: TextButton } = {}
 	local refreshUI: () -> () = function() end
 
-	-- v2.3 Row 64: BUY MAX uses Cyan/Gold (never Purple Robux color!)
 	buyModeBtn.Activated:Connect(function()
-		buyMaxMode = not buyMaxMode
-		buyModeBtn.Text = if buyMaxMode then "BUY MAX ✓" else "BUY 1x"
-		buyModeBtn.BackgroundColor3 = if buyMaxMode then C.CYAN_DARK else C.ORANGE
+		buyMode = GarageLayout.nextBuyMode(buyMode)
+		buyModeBtn.Text = GarageLayout.buyModeButtonText(buyMode)
+		buyModeBtn.BackgroundColor3 = if buyMode == "max"
+			then C.CYAN_DARK
+			elseif buyMode == "five" then C.BLUE
+			else C.ORANGE
 		refreshUI()
 	end)
 
@@ -487,16 +902,17 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		UiTheme.styleButton(btn, C.CARD_DARK, meta.color, 10)
 		btn.Activated:Connect(function()
 			selectedTrack = trackId
+			selectedLineId = nil
 			refreshUI()
 		end)
 		tabButtons[trackId] = btn
 	end
 
-	-- Visual Tier Behavior Milestone Bar (0/4 -> 4/4, Row 46)
+	-- Visual Tier Behavior Milestone Bar with nodes at 10/20/30/40 (row 171).
 	local tierBanner = Instance.new("Frame")
 	tierBanner.Name = "TierBehaviorBanner"
-	tierBanner.Size = UDim2.new(1, 0, 0, 68)
-	tierBanner.Position = UDim2.fromOffset(0, 54)
+	tierBanner.Size = UDim2.new(1, -16, 0, 68)
+	tierBanner.Position = UDim2.fromOffset(8, 62)
 	tierBanner.BackgroundColor3 = C.ORANGE_DARK
 	tierBanner.ZIndex = 10
 	tierBanner.Parent = rightCol
@@ -515,7 +931,87 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tierHead.ZIndex = 11
 	tierHead.Parent = tierBanner
 
-	-- VIEW ALL TIER BEHAVIORS info tooltip (?) button (v2.3 Row 74)
+	-- Row 172: "?" opens the per-track qualitative-behaviors modal.
+	local tierInfoModal = Instance.new("Frame")
+	tierInfoModal.Name = "TierInfoModal"
+	tierInfoModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	tierInfoModal.Position = UDim2.fromScale(0.5, 0.46)
+	tierInfoModal.Size = UDim2.fromScale(0.72, 0.58)
+	tierInfoModal.BackgroundColor3 = C.PANEL_NAVY
+	tierInfoModal.Visible = false
+	tierInfoModal.ZIndex = 40
+	tierInfoModal.Parent = root
+	UiTheme.styleCard(tierInfoModal, C.GOLD, 14, 2)
+
+	local tierInfoTitle = Instance.new("TextLabel")
+	tierInfoTitle.Name = "Title"
+	tierInfoTitle.Size = UDim2.new(1, -24, 0, 26)
+	tierInfoTitle.Position = UDim2.fromOffset(12, 10)
+	tierInfoTitle.BackgroundTransparency = 1
+	tierInfoTitle.Font = UiTheme.FONT_DISPLAY
+	tierInfoTitle.Text = "TIER BEHAVIORS"
+	tierInfoTitle.TextColor3 = C.GOLD
+	tierInfoTitle.TextSize = 18
+	tierInfoTitle.TextXAlignment = Enum.TextXAlignment.Left
+	tierInfoTitle.ZIndex = 41
+	tierInfoTitle.Parent = tierInfoModal
+	UiTheme.addTextStroke(tierInfoTitle, 2)
+
+	local tierInfoBody = Instance.new("TextLabel")
+	tierInfoBody.Name = "Body"
+	tierInfoBody.Size = UDim2.new(1, -24, 1, -92)
+	tierInfoBody.Position = UDim2.fromOffset(12, 42)
+	tierInfoBody.BackgroundTransparency = 1
+	tierInfoBody.Font = UiTheme.FONT_BOLD
+	tierInfoBody.Text = ""
+	tierInfoBody.TextColor3 = C.TEXT_WHITE
+	tierInfoBody.TextSize = 13
+	tierInfoBody.TextWrapped = true
+	tierInfoBody.TextXAlignment = Enum.TextXAlignment.Left
+	tierInfoBody.TextYAlignment = Enum.TextYAlignment.Top
+	tierInfoBody.ZIndex = 41
+	tierInfoBody.Parent = tierInfoModal
+
+	local tierInfoClose = Instance.new("TextButton")
+	tierInfoClose.Name = "Close"
+	tierInfoClose.Size = UDim2.fromOffset(130, 36)
+	tierInfoClose.AnchorPoint = Vector2.new(1, 1)
+	tierInfoClose.Position = UDim2.new(1, -12, 1, -12)
+	tierInfoClose.Font = UiTheme.FONT_DISPLAY
+	tierInfoClose.Text = "CLOSE ✓"
+	tierInfoClose.TextColor3 = C.TEXT_WHITE
+	tierInfoClose.TextSize = 14
+	tierInfoClose.ZIndex = 42
+	tierInfoClose.Parent = tierInfoModal
+	UiTheme.styleButton(tierInfoClose, C.BLUE, Color3.fromRGB(150, 206, 255), 10)
+	tierInfoClose.Activated:Connect(function()
+		tierInfoModal.Visible = false
+	end)
+
+	local function openTierInfoModal()
+		if lastState == nil or type(lastState.profile) ~= "table" then
+			return
+		end
+		local profile = lastState.profile
+		local levels = if type(profile.TrackLevels) == "table"
+			then profile.TrackLevels
+			else TrackSystem.defaultLevels()
+		local sums = TrackSystem.getTrackSums(levels)
+		local trackSum = if selectedTrack == "engine"
+			then sums.engine
+			elseif selectedTrack == "hull" then sums.hull
+			elseif selectedTrack == "warhead" then sums.warhead
+			else sums.guidance
+		local meta = TRACK_META[selectedTrack]
+		tierInfoTitle.Text = string.format("%s TIER BEHAVIORS", meta.label)
+		local lines: { string } = {}
+		for _, entry in GarageLayout.tierBehaviorLines(selectedTrack, trackSum) do
+			table.insert(lines, entry.line)
+		end
+		tierInfoBody.Text = table.concat(lines, "\n\n")
+		tierInfoModal.Visible = true
+	end
+
 	local infoBtn = Instance.new("TextButton")
 	infoBtn.Name = "TierInfoButton"
 	infoBtn.Size = UDim2.fromOffset(26, 26)
@@ -527,16 +1023,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	infoBtn.ZIndex = 12
 	infoBtn.Parent = tierBanner
 	UiTheme.styleButton(infoBtn, C.PANEL_NAVY, C.GOLD, 13)
-	infoBtn.Activated:Connect(function()
-		local lines: { string } = {}
-		for _, def in balance.TIER_BEHAVIORS do
-			table.insert(
-				lines,
-				string.format("%s (%d): %s", def.name, def.requiredTrackLevelSum, def.description)
-			)
-		end
-		callbacks.onNotice(table.concat(lines, "  |  "))
-	end)
+	infoBtn.Activated:Connect(openTierInfoModal)
 
 	local tierDesc = Instance.new("TextLabel")
 	tierDesc.Size = UDim2.new(1, -24, 0, 18)
@@ -570,14 +1057,43 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	milestoneFill.Parent = milestoneTrack
 	UiTheme.addCorner(milestoneFill, 5)
 
-	-- Scrollable Upgrade Line List
+	-- Row 171: clickable milestone nodes over the progress track.
+	local milestoneNodes: { TextButton } = {}
+	for _, nodeLevel in GarageLayout.MILESTONE_NODE_LEVELS do
+		local node = Instance.new("TextButton")
+		node.Name = "MilestoneNode" .. tostring(nodeLevel)
+		node.AnchorPoint = Vector2.new(0.5, 0.5)
+		node.Position = UDim2.fromScale(0, 0.5)
+		node.Size = UDim2.fromOffset(18, 18)
+		node.Font = UiTheme.FONT_BOLD
+		node.Text = tostring(nodeLevel)
+		node.TextColor3 = C.GOLD
+		node.TextSize = 8
+		node.ZIndex = 13
+		node.Parent = milestoneTrack
+		node.BackgroundTransparency = 1
+		local nodeDot = Instance.new("Frame")
+		nodeDot.Name = "Dot"
+		nodeDot.Size = UDim2.fromScale(0.55, 0.35)
+		nodeDot.AnchorPoint = Vector2.new(0.5, 0.5)
+		nodeDot.Position = UDim2.fromScale(0.5, 0.82)
+		nodeDot.BackgroundColor3 = C.GOLD
+		nodeDot.BorderSizePixel = 0
+		nodeDot.ZIndex = 13
+		nodeDot.Parent = node
+		UiTheme.addCorner(nodeDot, 3)
+		node.Activated:Connect(openTierInfoModal)
+		table.insert(milestoneNodes, node)
+	end
+
+	-- Scrollable Upgrade Line List (row 168: visible scrollbar + fade).
 	local linesScroll = Instance.new("ScrollingFrame")
 	linesScroll.Name = "LinesList"
-	linesScroll.Size = UDim2.new(1, 0, 1, -132)
-	linesScroll.Position = UDim2.fromOffset(0, 130)
+	linesScroll.Size = UDim2.new(1, -16, 1, -146)
+	linesScroll.Position = UDim2.fromOffset(8, 138)
 	linesScroll.BackgroundTransparency = 1
 	linesScroll.BorderSizePixel = 0
-	linesScroll.ScrollBarThickness = 6
+	linesScroll.ScrollBarThickness = 7
 	linesScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	linesScroll.CanvasSize = UDim2.fromOffset(0, 0)
 	linesScroll.ClipsDescendants = true
@@ -590,19 +1106,95 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	linesLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	linesLayout.Parent = linesScroll
 
-	-- Continuous 3D rocket idle turntable + drag spin in ViewportFrame (v2.3 Row 52)
+	-- Row 168: subtle bottom fade gradient so the list reads as scrollable.
+	local scrollFade = Instance.new("Frame")
+	scrollFade.Name = "ScrollFadeBottom"
+	scrollFade.Size = UDim2.new(1, -16, 0, 26)
+	scrollFade.Position = UDim2.new(0, 8, 1, -26)
+	scrollFade.BackgroundColor3 = C.CARD_DARK
+	scrollFade.BorderSizePixel = 0
+	scrollFade.Active = false
+	scrollFade.ZIndex = 15
+	scrollFade.Parent = rightCol
+	local fadeGrad = Instance.new("UIGradient")
+	fadeGrad.Rotation = 90
+	fadeGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(1, 0.25),
+	})
+	fadeGrad.Parent = scrollFade
+
+	local rowStrokeByLine: { [string]: UIStroke? } = {}
+	local rowMaxedByLine: { [string]: boolean } = {}
+
+	-- Row 166: selecting a card (tap on mobile, hover on desktop) fills the
+	-- six pills with live green +delta previews for the next level.
+	local function selectLine(lineId: string)
+		selectedLineId = lineId
+		local line = balance.UPGRADE_LINES_BY_ID[lineId]
+		local meta = TRACK_META[selectedTrack]
+		for id, stroke in rowStrokeByLine do
+			if stroke == nil then
+				continue
+			end
+			if id == lineId then
+				stroke.Color = meta.color
+				stroke.Thickness = 3
+			else
+				stroke.Color = if rowMaxedByLine[id] then C.GOLD else C.BORDER_SUBTLE
+				stroke.Thickness = if rowMaxedByLine[id] then 2 else 1.5
+			end
+		end
+		if line == nil or previewStats == nil or previewLevels == nil then
+			resetStatPills()
+			return
+		end
+		local curLvl = previewLevels[line.id] or 0
+		if curLvl >= line.maxLevel then
+			resetStatPills()
+			return
+		end
+		local nextLevels = TrackSystem.cloneLevels(previewLevels, previewCondemn)
+		nextLevels[line.id] = curLvl + 1
+		local nextStats = TrackSystem.computeStats(nextLevels, previewSpec, previewCondemn)
+		for _, pillId in GarageLayout.STAT_PILL_IDS do
+			local pill = statPillById[pillId]
+			local deltaText = GarageLayout.formatStatDelta(pillId, previewStats, nextStats)
+			pill.Text = deltaText
+			-- Row 166: a pill carrying a "+delta" preview turns green.
+			pill.TextColor3 = if deltaText ~= GarageLayout.formatStatPill(pillId, previewStats)
+				then C.GREEN
+				else STAT_ACCENTS[pillId] or C.TEXT_WHITE
+		end
+	end
+
+	-- Turntable spin + drag + animated Rubble counter (rows 162/188).
 	RunService.RenderStepped:Connect(function(dt: number)
-		if root.Visible and previewModel ~= nil and previewRoot ~= nil then
+		if not root.Visible then
+			return
+		end
+		if previewModel ~= nil and previewRoot ~= nil then
 			if not draggingSpin then
-				spinAngle += dt * 0.65
+				spinAngle += dt * GarageLayout.TURNTABLE_SPIN_RADIANS_PER_SEC
 			end
 			RocketVisuals.pivotModularChassis(
 				previewModel,
 				previewRoot,
-				CFrame.new(0, 0.2, 0)
+				CFrame.new(0, GarageLayout.ROCKET_CENTER_Y, 0)
 					* CFrame.Angles(0, spinAngle, 0)
 					* CFrame.Angles(math.rad(90), 0, 0)
 			)
+		end
+		if rubbleAnimActive then
+			rubbleAnimElapsed += dt
+			local val =
+				GarageLayout.animatedRubbleValue(rubbleAnimFrom, rubbleAnimTo, rubbleAnimElapsed)
+			rubblePill.Text = UiTheme.formatRubble(val)
+			if rubbleAnimElapsed >= GarageLayout.RUBBLE_ANIM_SECONDS then
+				rubbleAnimActive = false
+				displayedRubble = rubbleAnimTo
+				rubblePill.Text = UiTheme.formatRubble(rubbleAnimTo)
+			end
 		end
 	end)
 
@@ -615,10 +1207,16 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			then profile.TrackLevels
 			else TrackSystem.defaultLevels()
 		local rubble = if type(profile.Rubble) == "number" then profile.Rubble else 0
-		-- v2.3 Row 6/58: Prefer server-calculated stats, falling back to TrackSystem.computeStats
+		local condemnLevel = math.floor((profile.CondemnLevel :: number?) or 0)
+		local specId =
+			TrackSystem.normalizeSpecializationId(profile.ActiveSpecialization :: string?)
+		previewSpec = specId
+		previewCondemn = condemnLevel
+		previewLevels = levels
 		local stats = if type(lastState.stats) == "table"
 			then lastState.stats
-			else TrackSystem.computeStats(levels)
+			else TrackSystem.computeStats(levels, specId, condemnLevel)
+		previewStats = stats
 		local morph = TrackSystem.computeMorph(levels)
 		local sums = stats.trackSums or TrackSystem.getTrackSums(levels)
 		local totalLvl = (sums.engine or 0)
@@ -626,15 +1224,27 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			+ (sums.warhead or 0)
 			+ (sums.guidance or 0)
 
-		-- v2.3 Row 60: Celebratory callout when a new Qualitative Tier Behavior unlocks
+		-- Row 190: re-apply the GuiService safe inset every refresh so the
+		-- Garage header never slides under the Roblox topbar when the
+		-- window/inset changes (rotation, shorter screens).
+		local insetNow = UiTheme.getSafeTopInset()
+		local headerTopNow = insetNow + 6
+		local bodyTopNow = headerTopNow + 62
+		header.Position = UDim2.fromOffset(18, headerTopNow)
+		leftCol.Position = UDim2.fromOffset(18, bodyTopNow)
+		leftCol.Size = UDim2.new(0.35, 0, 1, -(bodyTopNow + 12))
+		rightCol.Position = UDim2.new(0.35, 30, 0, bodyTopNow)
+		rightCol.Size = UDim2.new(0.65, -48, 1, -(bodyTopNow + 12))
+
+		-- Row 173: celebratory NEW ABILITY banner on a tier-threshold cross.
 		local curBehaviors = TrackSystem.getUnlockedBehaviors(levels)
 		if knownBehaviorInit then
 			for _, def in balance.TIER_BEHAVIORS do
 				if curBehaviors[def.id] and not prevUnlockedBehaviors[def.id] then
 					callbacks.onNotice(
 						string.format(
-							"★ TIER UNLOCKED: %s — %s",
-							string.upper(def.name),
+							"%s %s",
+							GarageLayout.newAbilityText(def.name),
 							def.description
 						)
 					)
@@ -644,36 +1254,69 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		prevUnlockedBehaviors = curBehaviors
 		knownBehaviorInit = true
 
-		rubblePill.Text = string.format("RUBBLE: %s", UiTheme.formatNumber(rubble))
+		-- Row 188: Rubble counter rolls toward the new balance.
+		if displayedRubble == nil then
+			displayedRubble = rubble
+			rubblePill.Text = UiTheme.formatRubble(rubble)
+		elseif displayedRubble ~= rubble then
+			rubbleAnimFrom = displayedRubble
+			rubbleAnimTo = rubble
+			rubbleAnimElapsed = 0
+			rubbleAnimActive = true
+		end
 		morphSub.Text = string.format("%s (Tier %d)", morph.chassisName, morph.chassisTier)
-		local nextTierGoal = if totalLvl < 4
-			then 4
-			elseif totalLvl < 16 then 16
-			elseif totalLvl < 38 then 38
-			else 65
-		tierEvoFill.Size = UDim2.fromScale(math.clamp(totalLvl / nextTierGoal, 0, 1), 1)
 
-		local function resetStatPills()
-			statFuelPill.Text = string.format("FUEL: %d", math.floor(stats.fuelCapacity + 0.5))
-			statHullPill.Text = string.format("HULL: %d", math.floor(stats.maxIntegrity + 0.5))
-			if selectedTrack == "guidance" then
-				statSpeedPill.Text = string.format("TURN: %.0f", stats.turnRate)
-				statSplashPill.Text = string.format("MAGNET: %.1f", stats.magnetRadius)
-			else
-				statSpeedPill.Text = string.format("SPEED: %d", math.floor(stats.cruiseSpeed + 0.5))
-				statSplashPill.Text = string.format("SPLASH: %.1f", stats.splashRadius)
+		local trackMaxTotals = TrackSystem.getTrackMaxSums(condemnLevel)
+		local totalMaxLvl = trackMaxTotals.engine
+			+ trackMaxTotals.hull
+			+ trackMaxTotals.warhead
+			+ trackMaxTotals.guidance
+		tierEvoFill.Size = UDim2.fromScale(math.clamp(totalLvl / math.max(1, totalMaxLvl), 0, 1), 1)
+		tierEvoLabel.Text = GarageLayout.tierEvolutionText(totalLvl, totalMaxLvl, morph.chassisTier)
+
+		-- Rows 164/165/166: reset pills to live values, then re-apply the
+		-- selected card's +delta preview when one is selected.
+		resetStatPills()
+		if selectedLineId ~= nil then
+			selectLine(selectedLineId)
+		end
+
+		-- Row 180: cosmetics quick-toggle faces show the equipped picks.
+		for _, def in COSMETIC_SLOTS do
+			local btn = cosButtons[def.slot]
+			if btn ~= nil then
+				local cur = profile[def.equipKey]
+				btn.Text = GarageLayout.cosmeticButtonText(
+					def.label,
+					if type(cur) == "string" then cur else ""
+				)
 			end
 		end
-		resetStatPills()
 
-		previewModel, previewRoot = build3DRocketInWorld(
-			vpWorld,
-			morph,
-			tostring(profile.EquippedSkin or ""),
-			math.floor((profile.CondemnLevel :: number?) or 0)
+		-- Row 174: highlight the active Specialization Core.
+		for id2, btn in specButtons do
+			btn.BackgroundColor3 = if id2 == specId
+				then TRACK_META[balance.SPECIALIZATIONS_BY_ID[id2].trackId].color
+				else C.CARD_ROW
+		end
+
+		-- Row 187: RESPEC button returns to its idle face between arms.
+		if not respecArmed then
+			respecBtn.Text = "RESPEC"
+		end
+
+		previewModel, previewRoot =
+			build3DRocketInWorld(vpWorld, morph, tostring(profile.EquippedSkin or ""), condemnLevel)
+		-- Row 161: solve the camera from the actual chassis height.
+		local camSpec = GarageLayout.garageCamera(morph.chassisTier)
+		vpCam.FieldOfView = camSpec.fov
+		vpCam.CFrame = CFrame.lookAt(
+			Vector3.new(0, camSpec.camY, camSpec.distance),
+			Vector3.new(0, camSpec.lookY, 0)
 		)
 
-		-- Rebuild Loadout Buttons with clean spacing "1 • LOADOUT 1" & active checkmark (v2.3 Rows 19, 62, 63)
+		-- Rebuild Loadout Buttons (row 105 BUILD labels; row 181 custom
+		-- name/icon faces once a preset has been renamed).
 		for _, child in loadoutsBar:GetChildren() do
 			if child:IsA("GuiObject") then
 				child:Destroy()
@@ -690,20 +1333,20 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 
 		for slot = 1, math.min(maxSlots, 6) do
 			local lo = savedLoadouts[slot]
-			local loName = if type(lo) == "table" and type(lo.name) == "string"
-				then lo.name
-				else ("LOADOUT " .. tostring(slot))
+			local loName = if type(lo) == "table" and type(lo.name) == "string" then lo.name else ""
+			local loIcon = if type(lo) == "table" and type(lo.icon) == "string" then lo.icon else ""
 			local isAct = slot == activeSlot
 			local btn = Instance.new("TextButton")
 			btn.Name = "Loadout_" .. tostring(slot)
 			btn.LayoutOrder = slot
 			btn.Font = UiTheme.FONT_BOLD
-			btn.Text = string.format(
-				"%s%d • %s",
-				if isAct then "✓ " else "",
-				slot,
-				string.upper(loName)
-			)
+			local cleanName = GarageLayout.sanitizeLoadoutName(loName)
+			local isDefaultName = cleanName == ""
+				or cleanName == ("LOADOUT " .. tostring(slot))
+				or cleanName == ("BUILD " .. tostring(slot))
+			btn.Text = if isDefaultName
+				then UiLayout.loadoutButtonLabel(slot, isAct)
+				else GarageLayout.loadoutButtonText(slot, isAct, loName, loIcon)
 			btn.TextColor3 = C.TEXT_WHITE
 			btn.TextSize = 11
 			btn.TextTruncate = Enum.TextTruncate.AtEnd
@@ -725,20 +1368,20 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			extraBtn.Name = "ExtraSlotsPass"
 			extraBtn.LayoutOrder = 99
 			extraBtn.Font = UiTheme.FONT_BOLD
-			extraBtn.Text =
-				string.format("+4 (%d R$)", balance.MONETIZATION.pass_extra_loadouts.priceRobux)
+			extraBtn.Text = "+4 LOADOUTS • "
+				.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("pass_extra_loadouts"))
 			extraBtn.TextColor3 = C.GOLD
 			extraBtn.TextSize = 10
 			extraBtn.ZIndex = 11
 			extraBtn.Parent = loadoutsBar
-			UiTheme.styleButton(extraBtn, C.PURPLE_DARK, C.GOLD, 6)
+			UiTheme.styleRobuxButton(extraBtn, 6)
 			extraBtn.Activated:Connect(function()
-				UiTheme.promptMonetizationItem("pass_extra_loadouts", callbacks.onNotice)
+				UiTheme.promptMonetizationItem("pass_extra_loadouts", callbacks.onNotice, extraBtn)
 			end)
 		end
 
-		-- Update Track Tabs with track-level completion badges (v2.3 Row 71)
-		local trackMaxSums = { engine = 40, hull = 48, warhead = 50, guidance = 40 }
+		-- Row 182: track tabs carry exact live completion fractions.
+		local trackMaxSums = TrackSystem.getTrackMaxSums(condemnLevel)
 		for trackId, btn in tabButtons do
 			local meta = TRACK_META[trackId]
 			local sVal = if trackId == "engine"
@@ -747,29 +1390,41 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				elseif trackId == "warhead" then sums.warhead
 				else sums.guidance
 			local maxS = trackMaxSums[trackId] or 40
-			btn.Text = if sVal >= maxS
-				then (meta.label .. " ✓")
-				else string.format("%s %d/%d", meta.label, sVal, maxS)
+			btn.Text = GarageLayout.trackTabText(meta.label, sVal, maxS)
+			btn.TextColor3 = if sVal >= maxS then C.GOLD else C.TEXT_WHITE
 			btn.BackgroundColor3 = if trackId == selectedTrack then meta.color else C.CARD_DARK
 		end
 
-		-- Update Tier Behavior Milestone Bar with exact math (v2.3 Row 5 & 59: never snaps back to 4/4!)
+		-- Row 183: tint the right panel to the active track (amber/cyan/
+		-- crimson/emerald), blended softly into the card base.
+		local tint = GarageLayout.trackTint(selectedTrack)
+		rightCol.BackgroundColor3 = Color3.fromRGB(
+			math.floor(15 + (tint[1] - 15) * 0.30),
+			math.floor(24 + (tint[2] - 24) * 0.30),
+			math.floor(40 + (tint[3] - 40) * 0.30)
+		)
+
+		-- Tier Behavior Milestone Bar (rows 31/171): the fill fraction is
+		-- trackSum/trackMax so the clickable 10/20/30/40 nodes sit on the
+		-- same scale as the fill — never a fake-full 12/12. The head text
+		-- still names the next behavior's threshold in actual levels.
 		local trackSum = if selectedTrack == "engine"
 			then sums.engine
 			elseif selectedTrack == "hull" then sums.hull
 			elseif selectedTrack == "warhead" then sums.warhead
 			else sums.guidance
+		local trackMax = if selectedTrack == "engine"
+			then trackMaxSums.engine
+			elseif selectedTrack == "hull" then trackMaxSums.hull
+			elseif selectedTrack == "warhead" then trackMaxSums.warhead
+			else trackMaxSums.guidance
 		local activeMeta = TRACK_META[selectedTrack]
 		tierStroke.Color = activeMeta.color
 
 		local nextBehavior: balance.TierBehaviorDef? = nil
 		local unlockedBehavior: balance.TierBehaviorDef? = nil
-		local highestReq = 12
 		for _, def in balance.TIER_BEHAVIORS do
 			if def.trackId == selectedTrack then
-				if def.requiredTrackLevelSum > highestReq then
-					highestReq = def.requiredTrackLevelSum
-				end
 				if trackSum >= def.requiredTrackLevelSum then
 					unlockedBehavior = def
 				elseif nextBehavior == nil then
@@ -787,179 +1442,240 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				req
 			)
 			tierDesc.Text = nextBehavior.description
-			milestoneFill.Size = UDim2.fromScale(math.clamp(trackSum / req, 0, 1), 1)
+			milestoneFill.Size =
+				UDim2.fromScale(GarageLayout.milestoneFraction(trackSum, trackMax), 1)
 		elseif unlockedBehavior ~= nil then
 			tierHead.Text = string.format(
 				"ALL TIERS UNLOCKED: %s (%d / %d ★)",
 				string.upper(unlockedBehavior.name),
-				math.min(trackSum, highestReq),
-				highestReq
+				trackSum,
+				trackMax
 			)
 			tierDesc.Text = unlockedBehavior.description
-			milestoneFill.Size = UDim2.fromScale(1, 1)
+			milestoneFill.Size =
+				UDim2.fromScale(GarageLayout.milestoneFraction(trackSum, trackMax), 1)
 		end
 
-		-- Rebuild Upgrade Lines with category tint, MAXED gold border, +delta hover, BUY +N (Rows 57, 65, 66, 67, 72)
+		-- Row 171: position the 10/20/30/40 nodes over the true track max.
+		local nodeFractions = GarageLayout.milestoneNodeFractions(trackMax)
+		for i, node in milestoneNodes do
+			local entry = nodeFractions[i]
+			if entry ~= nil then
+				node.Visible = true
+				node.Position = UDim2.fromScale(entry.fraction, 0.5)
+			else
+				node.Visible = false
+			end
+		end
+
+		if tierInfoModal.Visible then
+			openTierInfoModal()
+		end
+
+		-- Rebuild Upgrade Lines: all lines exposed (row 167), maxed sink to
+		-- the bottom (row 178), next-level arrow on every card (row 185),
+		-- BUY +1/+5/MAX level-jump labels (rows 175/176).
 		for _, child in linesScroll:GetChildren() do
 			if child:IsA("GuiObject") then
 				child:Destroy()
 			end
 		end
+		table.clear(rowStrokeByLine)
+		table.clear(rowMaxedByLine)
 
 		local order = 0
-		for _, line in balance.UPGRADE_LINES do
-			if line.trackId == selectedTrack then
-				order += 1
-				local curLvl = levels[line.id] or 0
-				local cost = TrackSystem.getUpgradeCost(line.id, curLvl)
-				local isMaxed = cost == nil
-				local maxPreview = TrackSystem.computeBuyMaxPreview(profile, line.id)
+		for _, line in GarageLayout.sortedDisplayLines(selectedTrack, levels) do
+			order += 1
+			local curLvl = levels[line.id] or 0
+			local cost = TrackSystem.getUpgradeCost(line.id, curLvl, condemnLevel)
+			local isMaxed = cost == nil
+			rowMaxedByLine[line.id] = isMaxed
 
-				local row = Instance.new("Frame")
-				row.Name = "Line_" .. line.id
-				row.LayoutOrder = order
-				row.Size = UDim2.new(1, -8, 0, 76)
-				row.BackgroundColor3 = activeMeta.cardTint
-				row.ClipsDescendants = true
-				row.ZIndex = 11
-				row.Parent = linesScroll
-				UiTheme.styleCard(
-					row,
-					if isMaxed then C.GOLD else C.BORDER_SUBTLE,
-					12,
-					if isMaxed then 2 else 1.5
+			local modePreview = TrackSystem.computeBuyMaxPreview(profile, line.id)
+			if buyMode == "five" then
+				modePreview =
+					TrackSystem.computeBuyCountPreview(profile, line.id, GarageLayout.BUY_STEP)
+			end
+			local affordLevels = if buyMode == "single"
+				then (if cost ~= nil and rubble >= cost then 1 else 0)
+				else modePreview.levelsToBuy
+			local affordCost = if buyMode == "single" then (cost or 0) else modePreview.totalCost
+			local canAfford = affordLevels > 0
+
+			local row = Instance.new("Frame")
+			row.Name = "Line_" .. line.id
+			row.LayoutOrder = order
+			row.Size = UDim2.new(1, -8, 0, 84)
+			row.BackgroundColor3 = activeMeta.cardTint
+			row.ClipsDescendants = true
+			row.ZIndex = 11
+			row.Parent = linesScroll
+			UiTheme.styleCard(
+				row,
+				if isMaxed then C.GOLD else C.BORDER_SUBTLE,
+				12,
+				if isMaxed then 2 else 1.5
+			)
+			local rowStroke = row:FindFirstChildOfClass("UIStroke")
+			if rowStroke ~= nil then
+				rowStrokeByLine[line.id] = rowStroke
+			end
+
+			if isMaxed then
+				local shimmer = Instance.new("Frame")
+				shimmer.Name = "MaxedShimmerBar"
+				shimmer.Size = UDim2.new(1, 0, 0, 4)
+				shimmer.BackgroundColor3 = C.GOLD
+				shimmer.BackgroundTransparency = 0.25
+				shimmer.BorderSizePixel = 0
+				shimmer.ZIndex = 12
+				shimmer.Parent = row
+			end
+
+			-- Row 166: tap/hover anywhere on the card selects it and fills
+			-- the stat pills with the next-level delta preview.
+			local rowTap = Instance.new("TextButton")
+			rowTap.Name = "SelectCard"
+			rowTap.Size = UDim2.fromScale(0.68, 1)
+			rowTap.BackgroundTransparency = 1
+			rowTap.Text = ""
+			rowTap.ZIndex = 13
+			rowTap.Parent = row
+			rowTap.Activated:Connect(function()
+				selectLine(line.id)
+			end)
+			rowTap.MouseEnter:Connect(function()
+				selectLine(line.id)
+			end)
+
+			local rowIcon = UiTheme.createIcon(row, line.id, 34)
+			rowIcon.Position = UDim2.fromOffset(10, 24)
+
+			local nameLbl = Instance.new("TextLabel")
+			nameLbl.Size = UDim2.new(0.60, 0, 0, 24)
+			nameLbl.Position = UDim2.fromOffset(52, 6)
+			nameLbl.BackgroundTransparency = 1
+			nameLbl.Font = UiTheme.FONT_DISPLAY
+			nameLbl.Text = if isMaxed then ("★ " .. line.name) else line.name
+			nameLbl.TextColor3 = if isMaxed then C.GOLD else C.TEXT_WHITE
+			nameLbl.TextSize = 15
+			nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+			nameLbl.ZIndex = 12
+			nameLbl.Parent = row
+
+			-- Row 185: NEXT LEVEL EFFECT arrow, e.g.
+			-- "320 Fuel → 342 Fuel (+22)" / "0.0 Stud Splash → 1.4 Stud Splash".
+			local statText = describeLineStat(line, curLvl, stats)
+			if not isMaxed then
+				local nextLevels = TrackSystem.cloneLevels(levels, condemnLevel)
+				nextLevels[line.id] = curLvl + 1
+				local nextStats = TrackSystem.computeStats(nextLevels, specId, condemnLevel)
+				statText = GarageLayout.nextLevelArrowText(
+					statText,
+					describeLineStat(line, curLvl + 1, nextStats)
 				)
+			end
+			local statLbl = Instance.new("TextLabel")
+			statLbl.Size = UDim2.new(0.60, 0, 0, 18)
+			statLbl.Position = UDim2.fromOffset(52, 30)
+			statLbl.BackgroundTransparency = 1
+			statLbl.Font = UiTheme.FONT_BOLD
+			statLbl.Text = statText
+			statLbl.TextColor3 = C.GREEN
+			statLbl.TextSize = 11
+			statLbl.TextScaled = true
+			statLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			statLbl.TextXAlignment = Enum.TextXAlignment.Left
+			statLbl.ZIndex = 12
+			statLbl.Parent = row
+			local statConstraint = Instance.new("UITextSizeConstraint")
+			statConstraint.MaxTextSize = 11
+			statConstraint.MinTextSize = 7
+			statConstraint.Parent = statLbl
 
-				-- Live green +delta preview on hover (v2.3 Row 57)
-				row.MouseEnter:Connect(function()
-					if isMaxed then
-						return
-					end
-					if line.id == "tank_capacity" then
-						statFuelPill.Text = string.format(
-							"FUEL: %d (+%d)",
-							math.floor(stats.fuelCapacity + 0.5),
-							math.floor(line.perLevelDelta)
-						)
-					elseif line.id == "max_integrity" then
-						statHullPill.Text = string.format(
-							"HULL: %d (+%d)",
-							math.floor(stats.maxIntegrity + 0.5),
-							math.floor(line.perLevelDelta)
-						)
-					elseif line.id == "throttle_power" then
-						statSpeedPill.Text = string.format(
-							"SPEED: %d (+%d)",
-							math.floor(stats.cruiseSpeed + 0.5),
-							math.floor(line.perLevelDelta)
-						)
-					elseif line.id == "splash_radius" then
-						statSplashPill.Text = string.format(
-							"SPLASH: %.1f (+%.1f)",
-							stats.splashRadius,
-							line.perLevelDelta
-						)
+			local pipBar = Instance.new("Frame")
+			pipBar.Name = "SegmentedPips"
+			pipBar.Size = UDim2.new(0.56, 0, 0, 10)
+			pipBar.Position = UDim2.fromOffset(52, 58)
+			pipBar.BackgroundTransparency = 1
+			pipBar.ZIndex = 12
+			pipBar.Parent = row
+
+			local pipLayout = Instance.new("UIListLayout")
+			pipLayout.FillDirection = Enum.FillDirection.Horizontal
+			pipLayout.Padding = UDim.new(0, 3)
+			pipLayout.Parent = pipBar
+
+			local totalPips = math.min(10, math.max(1, line.maxLevel))
+			local filledPips = math.floor((curLvl / math.max(1, line.maxLevel)) * totalPips + 0.001)
+			for p = 1, totalPips do
+				local pip = Instance.new("Frame")
+				pip.Size = UDim2.new(1 / totalPips, -3, 1, 0)
+				pip.BackgroundColor3 = if p <= filledPips then activeMeta.color else C.BG_DARK
+				pip.BorderSizePixel = 0
+				pip.ZIndex = 13
+				pip.Parent = pipBar
+				UiTheme.addCorner(pip, 3)
+			end
+
+			local buyBtn = Instance.new("TextButton")
+			buyBtn.Name = "BuyButton"
+			buyBtn.Size = UDim2.new(0.26, 0, 0, 54)
+			buyBtn.Position = UDim2.new(0.72, 0, 0.5, -27)
+			buyBtn.Font = UiTheme.FONT_DISPLAY
+			buyBtn.TextSize = 13
+			buyBtn.TextScaled = true
+			buyBtn.ZIndex = 14
+			buyBtn.Parent = row
+
+			if isMaxed then
+				buyBtn.BackgroundColor3 = Color3.fromRGB(72, 54, 14)
+				buyBtn.Text = "★ MAXED"
+				buyBtn.TextColor3 = C.GOLD
+				buyBtn.Active = false
+				UiTheme.addCorner(buyBtn, 10)
+				UiTheme.addStroke(buyBtn, C.GOLD, 1.5)
+				UiTheme.attachPressBounce(buyBtn)
+			elseif canAfford then
+				buyBtn.Text = GarageLayout.buyButtonText(buyMode, affordLevels, affordCost)
+				buyBtn.TextColor3 = C.TEXT_WHITE
+				UiTheme.styleButton(buyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+				UiTheme.addTextStroke(buyBtn, 2)
+				buyBtn.Activated:Connect(function()
+					selectLine(line.id)
+					triggerBoltOnFlash()
+					callbacks.onUpgradeLine(
+						line.id,
+						buyMode == "max",
+						if buyMode == "five" then GarageLayout.BUY_STEP else nil
+					)
+				end)
+			else
+				-- Row 177: dim unaffordable buys (muted gray-red + red price);
+				-- tapping routes to the scaled Rubble Packs tab (row 21).
+				buyBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+				buyBtn.Text = string.format("🔒 %s", UiTheme.formatRubble(cost or 0))
+				buyBtn.TextColor3 = Color3.fromRGB(255, 118, 128)
+				UiTheme.addCorner(buyBtn, 10)
+				UiTheme.addStroke(buyBtn, Color3.fromRGB(120, 48, 56), 1.5)
+				UiTheme.attachPressBounce(buyBtn)
+				buyBtn.Activated:Connect(function()
+					if callbacks.onNeedMoreRubble ~= nil then
+						callbacks.onNeedMoreRubble()
+					else
+						callbacks.onNotice("Need more Rubble? Open SHOP → RUBBLE PACKS!")
 					end
 				end)
-				row.MouseLeave:Connect(resetStatPills)
+			end
+		end
 
-				local rowIcon = UiTheme.createIcon(row, line.id, 34)
-				rowIcon.Position = UDim2.fromOffset(10, 20)
-
-				local nameLbl = Instance.new("TextLabel")
-				nameLbl.Size = UDim2.new(0.46, 0, 0, 24)
-				nameLbl.Position = UDim2.fromOffset(52, 6)
-				nameLbl.BackgroundTransparency = 1
-				nameLbl.Font = UiTheme.FONT_DISPLAY
-				nameLbl.Text = if isMaxed then ("★ " .. line.name) else line.name
-				nameLbl.TextColor3 = if isMaxed then C.GOLD else C.TEXT_WHITE
-				nameLbl.TextSize = 15
-				nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
-				nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-				nameLbl.ZIndex = 12
-				nameLbl.Parent = row
-
-				local statLbl = Instance.new("TextLabel")
-				statLbl.Size = UDim2.new(0.46, 0, 0, 18)
-				statLbl.Position = UDim2.fromOffset(52, 30)
-				statLbl.BackgroundTransparency = 1
-				statLbl.Font = UiTheme.FONT_BOLD
-				statLbl.Text = describeLineStat(line, curLvl, stats)
-				statLbl.TextColor3 = C.GREEN
-				statLbl.TextSize = 11
-				statLbl.TextTruncate = Enum.TextTruncate.AtEnd
-				statLbl.TextXAlignment = Enum.TextXAlignment.Left
-				statLbl.ZIndex = 12
-				statLbl.Parent = row
-
-				local pipBar = Instance.new("Frame")
-				pipBar.Name = "SegmentedPips"
-				pipBar.Size = UDim2.new(0.56, 0, 0, 10)
-				pipBar.Position = UDim2.fromOffset(52, 54)
-				pipBar.BackgroundTransparency = 1
-				pipBar.ZIndex = 12
-				pipBar.Parent = row
-
-				local pipLayout = Instance.new("UIListLayout")
-				pipLayout.FillDirection = Enum.FillDirection.Horizontal
-				pipLayout.Padding = UDim.new(0, 3)
-				pipLayout.Parent = pipBar
-
-				local totalPips = math.min(10, math.max(1, line.maxLevel))
-				local filledPips =
-					math.floor((curLvl / math.max(1, line.maxLevel)) * totalPips + 0.001)
-				for p = 1, totalPips do
-					local pip = Instance.new("Frame")
-					pip.Size = UDim2.new(1 / totalPips, -3, 1, 0)
-					pip.BackgroundColor3 = if p <= filledPips then activeMeta.color else C.BG_DARK
-					pip.BorderSizePixel = 0
-					pip.ZIndex = 13
-					pip.Parent = pipBar
-					UiTheme.addCorner(pip, 3)
-				end
-
-				local buyBtn = Instance.new("TextButton")
-				buyBtn.Name = "BuyButton"
-				buyBtn.Size = UDim2.new(0.26, 0, 0, 50)
-				buyBtn.Position = UDim2.new(0.72, 0, 0.5, -25)
-				buyBtn.Font = UiTheme.FONT_DISPLAY
-				buyBtn.TextSize = 13
-				buyBtn.TextScaled = true
-				buyBtn.ZIndex = 12
-				buyBtn.Parent = row
-
-				if cost == nil then
-					buyBtn.BackgroundColor3 = Color3.fromRGB(72, 54, 14)
-					buyBtn.Text = "★ MAXED"
-					buyBtn.TextColor3 = C.GOLD
-					buyBtn.Active = false
-					UiTheme.addCorner(buyBtn, 10)
-					UiTheme.addStroke(buyBtn, C.GOLD, 1.5)
-				elseif rubble >= cost then
-					if buyMaxMode and maxPreview.levelsToBuy > 0 then
-						buyBtn.Text = string.format(
-							"BUY +%d • %s R",
-							maxPreview.levelsToBuy,
-							UiTheme.formatNumber(maxPreview.totalCost)
-						)
-					else
-						buyBtn.Text = string.format("BUY %s R", UiTheme.formatNumber(cost))
-					end
-					buyBtn.TextColor3 = C.TEXT_WHITE
-					UiTheme.styleButton(buyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
-					UiTheme.addTextStroke(buyBtn, 2)
-					buyBtn.Activated:Connect(function()
-						triggerBoltOnFlash()
-						callbacks.onUpgradeLine(line.id, buyMaxMode)
-					end)
-				else
-					-- v2.3 Row 66: Dim unaffordable buttons with clear red price tag
-					buyBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
-					buyBtn.Text = string.format("🔒 %s R", UiTheme.formatNumber(cost))
-					buyBtn.TextColor3 = Color3.fromRGB(255, 118, 128)
-					UiTheme.addCorner(buyBtn, 10)
-					UiTheme.addStroke(buyBtn, Color3.fromRGB(120, 48, 56), 1.5)
-				end
+		-- Re-apply the selected card highlight after the rebuild.
+		if selectedLineId ~= nil then
+			local selStroke = rowStrokeByLine[selectedLineId]
+			if selStroke ~= nil then
+				selStroke.Color = activeMeta.color
+				selStroke.Thickness = 3
 			end
 		end
 	end
@@ -967,15 +1683,28 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	return {
 		root = root,
 		setVisible = function(visible: boolean)
+			closeToken += 1
 			root.Visible = visible
 			if visible then
 				refreshUI()
+			else
+				tierInfoModal.Visible = false
 			end
 		end,
 		refresh = function(state: { [string]: any })
 			lastState = state
 			if root.Visible then
 				refreshUI()
+			end
+		end,
+		closeFromBack = function()
+			if tierInfoModal.Visible then
+				tierInfoModal.Visible = false
+				return
+			end
+			if root.Visible then
+				root.Visible = false
+				callbacks.onClose()
 			end
 		end,
 	}

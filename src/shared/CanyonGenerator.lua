@@ -26,6 +26,8 @@
 
 local balance = require("./balance")
 local DamageModel = require("./DamageModel")
+local Landscape = require("./Landscape")
+local PickupJuice = require("./PickupJuice")
 
 type FieldPartSpec = DamageModel.FieldPartSpec
 
@@ -61,6 +63,8 @@ export type SegmentPlan = {
 	parts: { FieldPartSpec },
 	pickups: { PickupSlotSpec },
 	updrafts: { UpdraftSpec },
+	-- FP4 row 302: high-altitude Sky Bonus Ring spec (nil except every 4th segment).
+	skyBonusRing: PickupJuice.SkyRingSpec?,
 	structureCount: number,
 }
 
@@ -197,6 +201,12 @@ local function makePart(
 	local mat = balance.MATERIALS[materialId] or balance.MATERIALS.wood
 	local volScale = math.clamp((size[1] * size[2] * size[3]) / 160, 0.65, 2.2)
 	local maxHp = math.floor(mat.baseHealth * volScale + 0.5)
+	-- FP4 row 35: hazard props are thin-walled (see DamageModel brittle rule)
+	if kind == "explosive" then
+		maxHp = 25
+	elseif kind == "tanker" or kind == "depot" then
+		maxHp = 35
+	end
 	local coreScale = if isCore then math.max(0.35, coreValueMult or 0.35) else 1.0
 	local baseVal = math.floor(mat.baseHealth * (if isCore then 1.25 * coreScale else 0.9) + 0.5)
 	return {
@@ -300,6 +310,25 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 			nil
 		)
 	)
+	-- Row 258: the side glass panel rests on two visible posts.
+	for _, postSide in { "postL", "postR" } do
+		table.insert(
+			parts,
+			makePart(
+				prefix .. "glass_left_" .. postSide,
+				"support",
+				"glass",
+				{ if postSide == "postL" then -22.5 else -13.5, 10, zMid - 16 },
+				{ 2.2, 20, 2.2 },
+				true,
+				false,
+				false,
+				{},
+				1,
+				nil
+			)
+		)
+	end
 	table.insert(
 		parts,
 		makePart(
@@ -311,7 +340,7 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 			false,
 			false,
 			false,
-			{},
+			{ prefix .. "glass_left_postL", prefix .. "glass_left_postR" },
 			1,
 			nil
 		)
@@ -329,6 +358,25 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 	-- On segment 2 of teaching stretch, place one soft wood frame off to the right
 	-- showing integrity cost without forcing a lethal ground-level dive
 	if segmentIndex == 2 then
+		-- Row 258: the soft wood frame likewise rests on two visible posts.
+		for _, postSide in { "postL", "postR" } do
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "wood_frame_" .. postSide,
+					"support",
+					"wood",
+					{ if postSide == "postL" then 10 else 18, 10, zMid - 8 },
+					{ 2.2, 20, 2.5 },
+					true,
+					false,
+					false,
+					{},
+					2,
+					nil
+				)
+			)
+		end
 		table.insert(
 			parts,
 			makePart(
@@ -340,7 +388,7 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 				false,
 				true,
 				false,
-				{},
+				{ prefix .. "wood_frame_postL", prefix .. "wood_frame_postR" },
 				2,
 				nil
 			)
@@ -379,7 +427,7 @@ function CanyonGenerator.generateSegment(
 	segmentIndex: number,
 	isFirstRun: boolean?
 ): SegmentPlan
-	if isFirstRun and segmentIndex <= 2 then
+	if isFirstRun and segmentIndex <= Landscape.TEACHING_SEGMENTS then
 		return CanyonGenerator.generateTeachingSegment(seed, segmentIndex)
 	end
 
@@ -398,6 +446,28 @@ function CanyonGenerator.generateSegment(
 	local updrafts: { UpdraftSpec } = {}
 	local prefix = string.format("seg_%d_", segmentIndex)
 	local structureCount = 0
+
+	-- Row 266: a candidate box (centre + half-extents) must not penetrate
+	-- any already-placed part, so props never clip into buildings.
+	local function boxPenetrates(
+		px: number,
+		py: number,
+		pz: number,
+		hx: number,
+		hy: number,
+		hz: number
+	): boolean
+		for _, q in parts do
+			if
+				math.abs(px - q.position[1]) < hx + q.size[1] * 0.5
+				and math.abs(py - q.position[2]) < hy + q.size[2] * 0.5
+				and math.abs(pz - q.position[3]) < hz + q.size[3] * 0.5
+			then
+				return true
+			end
+		end
+		return false
+	end
 
 	local halfW = balance.FLIGHT.CANYON_HALF_WIDTH - 10
 	local safeMinY = balance.FLIGHT.GROUND_LETHAL_Y + 6.5 -- reachable legal geometry above ground
@@ -835,8 +905,10 @@ function CanyonGenerator.generateSegment(
 		baseUnits = math.min(5, baseUnits + 1)
 	end
 
-	-- Landmark set-pieces every ~300-400m (every 5th segment) or landmark_setpiece (#58)
-	local isLandmarkSeg = (archetypeId == "landmark_setpiece") or (segmentIndex % 5 == 0)
+	-- Row 262: landmark set-pieces every ~400m (every 5th 68-stud segment,
+	-- plus the landmark_setpiece archetype); breather gaps stay clear (row 263).
+	local isLandmarkSeg = Landscape.isLandmarkSegment(segmentIndex, archetypeId)
+	local landmarkVariant = Landscape.landmarkVariantFor(segmentIndex)
 
 	for i = 1, baseUnits do
 		local fracZ = (i - 0.5) / baseUnits
@@ -856,10 +928,21 @@ function CanyonGenerator.generateSegment(
 			or (archetypeId == "tower_cluster" and i == baseUnits)
 			or (i == baseUnits and CanyonGenerator.nextFloat(rng) < 0.35)
 
-		if (archetypeId == "skyway_arch" or archetypeId == "bridge_span") and i == 1 then
+		-- Overhead bridges: skyway/bridge_span openers, plus the last
+		-- street-row unit as an aerial catwalk over the low shops (row 264).
+		if
+			((archetypeId == "skyway_arch" or archetypeId == "bridge_span") and i == 1)
+			or (archetypeId == "street_row" and i == baseUnits and baseUnits >= 3)
+		then
 			addOverheadBridge(i, cz, matId, hasCore)
 		elseif isLandmarkSeg and i == 1 then
-			if (segmentIndex % 2) == 0 then
+			-- Row 262: the rotating landmark variants (water tower, tower,
+			-- suspension bridge, clocktower, refinery tank farm).
+			if landmarkVariant == "suspension_bridge" then
+				addOverheadBridge(i, cz, matId, true)
+			elseif landmarkVariant == "clocktower" then
+				addMultiStoryTower(i, 0, cz, matId, 5, true)
+			elseif landmarkVariant == "water_tower" or landmarkVariant == "refinery_tank_farm" then
 				addWaterTowerOrBillboard(i, 0, cz, matId, true)
 			else
 				addMultiStoryTower(i, 0, cz, matId, 4, true)
@@ -887,22 +970,53 @@ function CanyonGenerator.generateSegment(
 	then
 		local ex = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.75)
 		local ez = zStart - segLen * 0.45
-		table.insert(
-			parts,
-			makePart(
-				prefix .. "propane_1",
-				"explosive",
-				"wood",
-				{ ex, safeMinY + 2, ez },
-				{ 4, 4, 4 },
-				false,
-				true,
-				false,
-				{},
-				1,
-				nil
+		if archetypeId == "breather_gap" then
+			ex = if ex >= 0 then 24 else -24 -- row 263: props hug the edges
+		end
+		for _try = 1, 7 do
+			if not boxPenetrates(ex, safeMinY + 2, ez, 2.6, 2.6, 2.6) then
+				break
+			end
+			if _try < 7 then
+				ex = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.8)
+				if archetypeId == "breather_gap" then
+					ex = if ex >= 0 then 24 else -24
+				end
+				ez = zStart - (12 + CanyonGenerator.nextFloat(rng) * (segLen - 24))
+			end
+		end
+		local propaneFree = not boxPenetrates(ex, safeMinY + 2, ez, 2.6, 2.6, 2.6)
+		if not propaneFree then
+			for _, candX in { -28, 28 } do
+				for _, candZ in { zStart - 14, zStart - 34, zStart - 54 } do
+					if not boxPenetrates(candX, safeMinY + 2, candZ, 2.6, 2.6, 2.6) then
+						ex, ez, propaneFree = candX, candZ, true
+						break
+					end
+				end
+				if propaneFree then
+					break
+				end
+			end
+		end
+		if propaneFree then
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "propane_1",
+					"explosive",
+					"wood",
+					{ ex, safeMinY + 2, ez },
+					{ 4, 4, 4 },
+					false,
+					true,
+					false,
+					{},
+					1,
+					nil
+				)
 			)
-		)
+		end
 	end
 
 	-- Destructible resource props: fuel tanker & shield depot (BRIEF §6.4c)
@@ -911,44 +1025,106 @@ function CanyonGenerator.generateSegment(
 	if tankerRoll < band.tankerChance then
 		local tx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.8)
 		local tz = zStart - segLen * 0.62
-		table.insert(
-			parts,
-			makePart(
-				prefix .. "fuel_tanker",
-				"tanker",
-				"wood",
-				{ tx, safeMinY + 3, tz },
-				{ 6, 4.5, 10 },
-				false,
-				true,
-				false,
-				{},
-				2,
-				nil
+		if archetypeId == "breather_gap" then
+			tx = if tx >= 0 then 24 else -24
+		end
+		for _try = 1, 7 do
+			if not boxPenetrates(tx, safeMinY + 3, tz, 3.8, 3.0, 5.8) then
+				break
+			end
+			if _try < 7 then
+				tx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.85)
+				if archetypeId == "breather_gap" then
+					tx = if tx >= 0 then 24 else -24
+				end
+				tz = zStart - (12 + CanyonGenerator.nextFloat(rng) * (segLen - 24))
+			end
+		end
+		local tankerFree = not boxPenetrates(tx, safeMinY + 3, tz, 3.8, 3.0, 5.8)
+		if not tankerFree then
+			for _, candX in { -28, 28 } do
+				for _, candZ in { zStart - 14, zStart - 34, zStart - 54 } do
+					if not boxPenetrates(candX, safeMinY + 3, candZ, 3.8, 3.0, 5.8) then
+						tx, tz, tankerFree = candX, candZ, true
+						break
+					end
+				end
+				if tankerFree then
+					break
+				end
+			end
+		end
+		if tankerFree then
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "fuel_tanker",
+					"tanker",
+					"wood",
+					{ tx, safeMinY + 3, tz },
+					{ 6, 4.5, 10 },
+					false,
+					true,
+					false,
+					{},
+					2,
+					nil
+				)
 			)
-		)
+		end
 	end
 
 	local depotRoll = CanyonGenerator.nextFloat(rng)
 	if depotRoll < band.depotChance then
 		local dx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.8)
 		local dz = zStart - segLen * 0.74
-		table.insert(
-			parts,
-			makePart(
-				prefix .. "shield_depot",
-				"depot",
-				"wood",
-				{ dx, safeMinY + 3, dz },
-				{ 6, 4.5, 6 },
-				false,
-				true,
-				false,
-				{},
-				2,
-				nil
+		if archetypeId == "breather_gap" then
+			dx = if dx >= 0 then 24 else -24
+		end
+		for _try = 1, 7 do
+			if not boxPenetrates(dx, safeMinY + 3, dz, 3.8, 3.0, 3.8) then
+				break
+			end
+			if _try < 7 then
+				dx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.85)
+				if archetypeId == "breather_gap" then
+					dx = if dx >= 0 then 24 else -24
+				end
+				dz = zStart - (12 + CanyonGenerator.nextFloat(rng) * (segLen - 24))
+			end
+		end
+		local depotFree = not boxPenetrates(dx, safeMinY + 3, dz, 3.8, 3.0, 3.8)
+		if not depotFree then
+			for _, candX in { -28, 28 } do
+				for _, candZ in { zStart - 14, zStart - 34, zStart - 54 } do
+					if not boxPenetrates(candX, safeMinY + 3, candZ, 3.8, 3.0, 3.8) then
+						dx, dz, depotFree = candX, candZ, true
+						break
+					end
+				end
+				if depotFree then
+					break
+				end
+			end
+		end
+		if depotFree then
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "shield_depot",
+					"depot",
+					"wood",
+					{ dx, safeMinY + 3, dz },
+					{ 6, 4.5, 6 },
+					false,
+					true,
+					false,
+					{},
+					2,
+					nil
+				)
 			)
-		)
+		end
 	end
 
 	-- Pickup slot on a plausible reachable flight line (BRIEF §6.4c)
@@ -979,20 +1155,79 @@ function CanyonGenerator.generateSegment(
 			val = math.floor(balance.PICKUPS.SCORE_CELL_BASE_RUBBLE * band.coreValueMult + 0.5)
 		end
 
-		-- Risk-priced pocket: place a destructible glass barrier in front of risk pickups (#60)
+		-- Row 263: risk pockets in a breather segment hug the side detour
+		-- line so the centre clearing stays open.
+		if archetypeId == "breather_gap" and lineType == "risk" then
+			px = if px >= 0 then 24 else -24
+		end
+
+		-- Risk-priced pocket (row 265): a destructible glass barrier on
+		-- grounded posts in front of risk pickups, spot-free vs buildings
+		-- (row 266) so the pocket reads as one authored structure.
 		if lineType == "risk" and slotKind ~= "empty" then
+			local barrierY = math.max(safeMinY + 2, py)
+			local barrierZ = pz + 6.5
+			local chosenPx = px
+			local chosenShift = 0
+			for _, cand in
+				{
+					{ px, 0 },
+					{ -px, 0 },
+					{ 24, 0 },
+					{ -24, 0 },
+					{ px, -8 },
+					{ -px, -8 },
+					{ 24, -8 },
+					{ -24, -8 },
+				}
+			do
+				if not boxPenetrates(cand[1], barrierY, barrierZ + cand[2], 5.6, 5.1, 1.6) then
+					chosenPx = cand[1]
+					chosenShift = cand[2]
+					break
+				end
+			end
+			px = chosenPx
+			pz += chosenShift
+			barrierZ += chosenShift
+			local postH = math.max(2, barrierY - 4.5)
+			local postL = prefix .. "risk_glass_postL"
+			local postR = prefix .. "risk_glass_postR"
+			for _, postSpec in
+				{
+					{ id = postL, x = px - 4.5 },
+					{ id = postR, x = px + 4.5 },
+				}
+			do
+				table.insert(
+					parts,
+					makePart(
+						postSpec.id,
+						"support",
+						"glass",
+						{ postSpec.x, postH * 0.5, barrierZ },
+						{ 2.2, postH, 2.2 },
+						true,
+						false,
+						false,
+						{},
+						1,
+						nil
+					)
+				)
+			end
 			table.insert(
 				parts,
 				makePart(
 					prefix .. "risk_glass",
 					"wall",
 					"glass",
-					{ px, math.max(safeMinY + 2, py), pz + 6.5 },
+					{ px, barrierY, barrierZ },
 					{ 10, 9, 2.0 },
 					false,
 					false,
 					false,
-					{},
+					{ postL, postR },
 					1,
 					nil
 				)
@@ -1048,6 +1283,7 @@ function CanyonGenerator.generateSegment(
 		parts = parts,
 		pickups = pickups,
 		updrafts = updrafts,
+		skyBonusRing = PickupJuice.skyRingForSegment(segmentIndex, distStart),
 		structureCount = structureCount,
 	}
 end

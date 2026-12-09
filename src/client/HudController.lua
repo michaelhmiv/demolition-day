@@ -9,17 +9,23 @@
 	- Coordinates RunHudSurface, RunEndSurface, ShopSurface, HubSurface, and Modal Blur (Row 14).
 ]]
 
+local ContextActionService = game:GetService("ContextActionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
+local EffectsController = require(script.Parent.EffectsController)
+local AudioController = require(script.Parent.AudioController)
 local FlightController = require(script.Parent.FlightController)
 local HubSurface = require(script.Parent.ui.HubSurface)
 local RunEndSurface = require(script.Parent.ui.RunEndSurface)
 local RunHudSurface = require(script.Parent.ui.RunHudSurface)
 local ShopSurface = require(script.Parent.ui.ShopSurface)
 local UiTheme = require(script.Parent.ui.UiTheme)
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local Workspace = game:GetService("Workspace")
 
 local HudController = {}
 
@@ -38,6 +44,11 @@ local hub: HubSurface.HubHandle? = nil
 local latestState: { [string]: any }? = nil
 local isFlying = false
 local isSpectating = false
+local currentSpectateUserId: number? = nil
+local spectateTargetEvRef: RemoteEvent? = nil
+local yourPadArrow: Part? = nil
+local yourPadTween: Tween? = nil
+local lastCourseIndex = 0
 local isRunEndVisible = false
 local lowGraphicsMode = false
 local minimalHudMode = false
@@ -46,29 +57,66 @@ local settingsGearRef: TextButton? = nil
 local settingsPopoverRef: Frame? = nil
 local abortRunBtnRef: TextButton? = nil
 local onMusicMuteToggle: (() -> boolean)? = nil
+local onSfxMuteToggle: (() -> boolean)? = nil
+local settingsBackdropRef: Frame? = nil
+local sensitivityLevel = "MEDIUM"
+local currentIsRace = false
+-- Forward-declared: assigned in init() once the settings modal exists.
+local setSettingsOpen: (boolean) -> () = function(_open: boolean) end
+
+-- Row 124: world BillboardGuis hide under Run Complete / Settings.
+local function updateWorldTagsHidden()
+	local hidden = isRunEndVisible
+		or (settingsPopoverRef ~= nil and settingsPopoverRef.Visible == true)
+	EffectsController.setWorldTagsHidden(hidden)
+	FlightController.setWorldTagsHidden(hidden)
+end
 local onOdometerTickCb: (() -> ())? = nil
+local onBoltOnChimeCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
 local onAbortRunCb: (() -> ())? = nil
+local onPurchaseHookCb: ((string) -> ())? = nil
+local onRaceLeaveCb: (() -> ())? = nil
+local screenGuiRef: ScreenGui? = nil
 
 function HudController.setAbortRunHook(onAbort: () -> ())
 	onAbortRunCb = onAbort
+end
+
+-- FP4 row 74: LEAVE TO HUB from the race spectate-remaining bar.
+function HudController.setRaceLeaveHook(onLeave: () -> ())
+	onRaceLeaveCb = onLeave
+end
+
+function HudController.setPurchaseHook(onPurchase: (string) -> ())
+	onPurchaseHookCb = onPurchase
 end
 
 local function updateSettingsVisibility(visible: boolean)
 	if settingsGearRef ~= nil then
 		settingsGearRef.Visible = visible
 	end
-	if not visible and settingsPopoverRef ~= nil then
-		settingsPopoverRef.Visible = false
+	if not visible then
+		setSettingsOpen(false)
 	end
 	if abortRunBtnRef ~= nil then
 		abortRunBtnRef.Visible = isFlying
 	end
 end
 
+-- Row 116: separate SFX mute hook (AudioController.toggleSfxMute).
+function HudController.setSfxHook(toggleSfx: () -> boolean)
+	onSfxMuteToggle = toggleSfx
+end
+
 function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
 	onMusicMuteToggle = toggleMute
 	onOdometerTickCb = odometerTick
+end
+
+-- FP4 row 169: bolt-on power-up chime fired on a successful Garage purchase.
+function HudController.setBoltOnHook(onChime: () -> ())
+	onBoltOnChimeCb = onChime
 end
 
 function HudController.setGraphicsHook(onToggle: (boolean) -> ())
@@ -91,7 +139,7 @@ function HudController.showServerCallout(message: string)
 	end
 	local topInset = UiTheme.getSafeTopInset()
 	-- Slim non-blocking toast anchored strictly BELOW Fuel/Hull/Score capsules (topInset + 56)
-	local targetY = topInset + 56
+	local targetY = topInset + UiLayout.CALLOUT_OFFSET_FROM_INSET
 	banner.Position = UDim2.new(0.5, 0, 0, targetY - 10)
 	calloutNonce += 1
 	local myNonce = calloutNonce
@@ -120,6 +168,7 @@ function HudController.init()
 	screen.Name = "DemolitionDayHUD"
 	screen.ResetOnSpawn = false
 	screen.IgnoreGuiInset = true
+	screenGuiRef = screen
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
 
@@ -133,6 +182,7 @@ function HudController.init()
 	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
 	local redeemCodeFn = remotes:WaitForChild("RedeemCode") :: RemoteFunction
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
+	spectateTargetEvRef = spectateTargetEv
 
 	-- Slim, non-blocking Server Callout toast anchored BELOW the HUD (Rows 1, 4)
 	local topInset = UiTheme.getSafeTopInset()
@@ -141,7 +191,7 @@ function HudController.init()
 	banner.Name = "ServerCalloutBanner"
 	banner.Size = UDim2.new(0.54, 0, 0, 30)
 	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.Position = UDim2.new(0.5, 0, 0, topInset + 56)
+	banner.Position = UDim2.new(0.5, 0, 0, topInset + UiLayout.CALLOUT_OFFSET_FROM_INSET)
 	banner.BackgroundColor3 = Color3.fromRGB(118, 46, 14)
 	banner.BackgroundTransparency = 0.10
 	banner.Visible = false
@@ -179,10 +229,31 @@ function HudController.init()
 	UiTheme.styleButton(settingsGearBtn, C.PANEL_NAVY, C.BORDER_SUBTLE, 18)
 	settingsGearRef = settingsGearBtn
 
+	-- Row 109: subtle dim backdrop behind the centered Settings modal.
+	local settingsBackdrop = Instance.new("Frame")
+	settingsBackdrop.Name = "SettingsBackdrop"
+	settingsBackdrop.Size = UDim2.fromScale(1, 1)
+	settingsBackdrop.BackgroundColor3 = C.BG_DARK
+	settingsBackdrop.BackgroundTransparency = UiLayout.SETTINGS_BACKDROP_TRANSPARENCY
+	settingsBackdrop.Visible = false
+	settingsBackdrop.ZIndex = 27
+	settingsBackdrop.Parent = screen
+	settingsBackdropRef = settingsBackdrop
+	local backdropDismissBtn = Instance.new("TextButton")
+	backdropDismissBtn.Name = "SettingsBackdropDismiss"
+	backdropDismissBtn.Size = UDim2.fromScale(1, 1)
+	backdropDismissBtn.BackgroundTransparency = 1
+	backdropDismissBtn.Text = ""
+	backdropDismissBtn.ZIndex = 27
+	backdropDismissBtn.Parent = settingsBackdrop
+
+	-- Row 95: centered modal (never a dropdown over THROTTLE / AIR-BRAKE).
 	local settingsPopover = Instance.new("Frame")
 	settingsPopover.Name = "SettingsPopover"
-	settingsPopover.Size = UDim2.fromOffset(204, 240)
-	settingsPopover.Position = UDim2.new(1, -214, 0, topInset + 48)
+	settingsPopover.Size =
+		UDim2.fromOffset(UiLayout.SETTINGS_MODAL_WIDTH, UiLayout.SETTINGS_MODAL_HEIGHT)
+	settingsPopover.AnchorPoint = Vector2.new(0.5, 0.5)
+	settingsPopover.Position = UDim2.fromScale(0.5, 0.5)
 	settingsPopover.BackgroundColor3 = C.PANEL_NAVY
 	settingsPopover.Visible = false
 	settingsPopover.ZIndex = 28
@@ -194,7 +265,22 @@ function HudController.init()
 	popLayout.Padding = UDim.new(0, 8)
 	popLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	popLayout.Parent = settingsPopover
-	UiTheme.addPadding(settingsPopover, 10, 10, 10, 10)
+	UiTheme.addPadding(settingsPopover, 6, 10, 6, 10)
+
+	-- Row 95: in races the run cannot pause, so say so instead of lying.
+	local settingsWarning = Instance.new("TextLabel")
+	settingsWarning.Name = "SettingsRaceWarning"
+	settingsWarning.LayoutOrder = 0
+	settingsWarning.Size = UDim2.new(1, 0, 0, UiLayout.SETTINGS_WARNING_HEIGHT)
+	settingsWarning.BackgroundTransparency = 1
+	settingsWarning.Font = UiTheme.FONT_BOLD
+	settingsWarning.Text = ""
+	settingsWarning.TextColor3 = C.GOLD
+	settingsWarning.TextSize = 11
+	settingsWarning.TextScaled = true
+	settingsWarning.Visible = false
+	settingsWarning.ZIndex = 29
+	settingsWarning.Parent = settingsPopover
 
 	local function makeSettingToggle(
 		name: string,
@@ -227,14 +313,23 @@ function HudController.init()
 		end
 	end)
 
-	makeSettingToggle("InvertYToggle", 2, "INVERT-Y: OFF", function(btn)
+	-- Row 116: SFX ON/OFF, fully separate from MUSIC above.
+	makeSettingToggle("SfxToggle", 2, "SFX: ON", function(btn)
+		if onSfxMuteToggle ~= nil then
+			local muted = onSfxMuteToggle()
+			btn.Text = if muted then "SFX: OFF" else "SFX: ON"
+			btn.BackgroundColor3 = if muted then C.CARD_DARK else C.GREEN_DARK
+		end
+	end)
+
+	makeSettingToggle("InvertYToggle", 3, "INVERT-Y: OFF", function(btn)
 		local nextVal = not FlightController.getInvertY()
 		FlightController.setInvertY(nextVal)
 		btn.Text = if nextVal then "INVERT-Y: ON" else "INVERT-Y: OFF"
 		btn.BackgroundColor3 = if nextVal then C.ORANGE_DARK else C.CARD_ROW
 	end)
 
-	makeSettingToggle("GraphicsQualityToggle", 3, "GRAPHICS: HIGH", function(btn)
+	makeSettingToggle("GraphicsQualityToggle", 4, "GRAPHICS: HIGH", function(btn)
 		lowGraphicsMode = not lowGraphicsMode
 		Lighting.GlobalShadows = not lowGraphicsMode
 		btn.Text = if lowGraphicsMode then "GRAPHICS: LOW" else "GRAPHICS: HIGH"
@@ -244,8 +339,23 @@ function HudController.init()
 		end
 	end)
 
+	-- Row 117: thumbstick sensitivity Low / Medium / High.
+	makeSettingToggle(
+		"SensitivityToggle",
+		5,
+		UiLayout.sensitivityButtonText(sensitivityLevel),
+		function(btn)
+			sensitivityLevel = UiLayout.nextSensitivityLevel(sensitivityLevel)
+			FlightController.setSteerSensitivity(sensitivityLevel)
+			btn.Text = UiLayout.sensitivityButtonText(sensitivityLevel)
+			btn.BackgroundColor3 = if sensitivityLevel == "MEDIUM"
+				then C.CARD_ROW
+				else C.ORANGE_DARK
+		end
+	)
+
 	-- v2.3 Row 122: Minimal HUD opacity toggle
-	makeSettingToggle("MinimalHudToggle", 4, "MINIMAL HUD: OFF", function(btn)
+	makeSettingToggle("MinimalHudToggle", 6, "MINIMAL HUD: OFF", function(btn)
 		minimalHudMode = not minimalHudMode
 		btn.Text = if minimalHudMode then "MINIMAL HUD: ON" else "MINIMAL HUD: OFF"
 		btn.BackgroundColor3 = if minimalHudMode then C.CYAN_DARK else C.CARD_ROW
@@ -255,8 +365,8 @@ function HudController.init()
 	end)
 
 	-- v2.3 Row 124: Abort Run button (visible only during active flight)
-	local abortBtn = makeSettingToggle("AbortRunButton", 5, "ABORT RUN → HUB", function()
-		settingsPopover.Visible = false
+	local abortBtn = makeSettingToggle("AbortRunButton", 7, "ABORT RUN → HUB", function()
+		setSettingsOpen(false)
 		if onAbortRunCb ~= nil then
 			onAbortRunCb()
 		end
@@ -265,12 +375,68 @@ function HudController.init()
 	abortBtn.Visible = false
 	abortRunBtnRef = abortBtn
 
+	setSettingsOpen = function(open: boolean)
+		if settingsPopoverRef ~= nil then
+			settingsPopoverRef.Visible = open
+		end
+		if settingsBackdropRef ~= nil then
+			settingsBackdropRef.Visible = open
+		end
+		if open then
+			settingsWarning.Visible = currentIsRace
+			settingsWarning.Text = UiLayout.settingsRaceWarning(currentIsRace)
+		end
+		-- Solo runs pause (intent halted); races/spectate keep flying warned.
+		local paused = open and isFlying and UiLayout.settingsPausesRun(currentIsRace, isSpectating)
+		FlightController.setPausedBySettings(paused)
+		updateWorldTagsHidden()
+	end
+	backdropDismissBtn.Activated:Connect(function()
+		setSettingsOpen(false)
+	end)
+
 	settingsGearBtn.Activated:Connect(function()
 		if abortRunBtnRef ~= nil then
 			abortRunBtnRef.Visible = isFlying
 		end
-		settingsPopover.Visible = not settingsPopover.Visible
+		setSettingsOpen(not settingsPopover.Visible)
 	end)
+
+	-- Row 110: BACK / ESC / Android back closes the topmost modal only.
+	local function handleBackNav(): boolean
+		local action = UiLayout.topModalAction({
+			frenzyOpen = hub ~= nil and hub.isFrenzyOpen(),
+			settingsOpen = settingsPopover.Visible,
+			shopVisible = shop ~= nil and shop.root.Visible,
+			hubDrawerOpen = hub ~= nil and hub.isDrawerOpen(),
+		})
+		if action == "close_frenzy" or action == "close_hub_drawer" then
+			if hub ~= nil then
+				hub.closeTopModal()
+			end
+		elseif action == "close_settings" then
+			setSettingsOpen(false)
+		elseif action == "close_shop" then
+			if shop ~= nil then
+				shop.closeFromBack()
+			end
+		else
+			return false
+		end
+		return true
+	end
+	ContextActionService:BindAction(
+		"DemolitionBackNav",
+		function(_actionName: string, inputState: Enum.UserInputState, _inputObject: InputObject)
+			if inputState == Enum.UserInputState.Begin and handleBackNav() then
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end,
+		false,
+		Enum.KeyCode.Escape,
+		Enum.KeyCode.ButtonB
+	)
 
 	-- Surface 1: Flight Run HUD + Phone Touch Controls
 	runHud = RunHudSurface.create(screen, {
@@ -283,8 +449,20 @@ function HudController.init()
 		onTouchAirBrake = function(active: boolean)
 			FlightController.setTouchAirBrake(active)
 		end,
+		onLeaveRaceSpectate = function()
+			if onRaceLeaveCb ~= nil then
+				onRaceLeaveCb()
+			end
+		end,
+		onSpectatePrev = function()
+			HudController.spectateStep(-1)
+		end,
+		onSpectateNext = function()
+			HudController.spectateStep(1)
+		end,
 		onExitSpectate = function()
 			isSpectating = false
+			currentSpectateUserId = nil
 			FlightController.stopSpectating()
 			spectateTargetEv:FireServer({ targetUserId = nil })
 			if runHud ~= nil then
@@ -305,7 +483,11 @@ function HudController.init()
 		onGoHubUpgrades = function()
 			isRunEndVisible = false
 			FlightController.onReturnToHub()
-			if latestState ~= nil and latestState.hasAffordableUpgrade == true then
+			if
+				latestState ~= nil
+				and latestState.hasAffordableUpgrade == true
+				and latestState.allUpgradesMaxed ~= true
+			then
 				updateSettingsVisibility(false)
 				if hub ~= nil then
 					hub.setVisible(false)
@@ -335,11 +517,25 @@ function HudController.init()
 				onOdometerTickCb()
 			end
 		end,
+		onRaceRematch = function()
+			isRunEndVisible = false
+			startRunEv:FireServer({ raceRematch = true })
+		end,
+		onRaceEmote = function(emote: string)
+			task.spawn(function()
+				local okEmote, resEmote = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "race_emote", emote = emote })
+				end)
+				if okEmote and type(resEmote) == "table" and resEmote.ok then
+					HudController.showServerCallout(emote)
+				end
+			end)
+		end,
 	})
 
 	-- Surface 3: 4-Track Upgrade Shop (v2.3 Row 7/25: single-call BuyMax + silent debounce, zero rate_limited banner)
 	shop = ShopSurface.create(screen, {
-		onUpgradeLine = function(lineId: string, buyMax: boolean?)
+		onUpgradeLine = function(lineId: string, buyMax: boolean?, buyCount: number?)
 			if upgradeInFlight then
 				return
 			end
@@ -349,6 +545,7 @@ function HudController.init()
 					return upgradeLineFn:InvokeServer({
 						lineId = lineId,
 						buyMax = buyMax == true,
+						buyCount = buyCount,
 					})
 				end)
 				upgradeInFlight = false
@@ -361,8 +558,97 @@ function HudController.init()
 					end
 					return
 				end
-				if onOdometerTickCb ~= nil then
+				-- FP4 row 169: celebratory bolt-on chime on a confirmed purchase.
+				if onBoltOnChimeCb ~= nil then
+					onBoltOnChimeCb()
+				elseif onOdometerTickCb ~= nil then
 					onOdometerTickCb()
+				end
+			end)
+		end,
+		-- FP4 row 174: SPECIALIZATION CORE selector (one active core/loadout).
+		onSelectSpecialization = function(specializationId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "select_specialization",
+						specializationId = specializationId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Specialization Core updated!")
+				else
+					HudController.showServerCallout("Could not change Specialization Core.")
+				end
+			end)
+		end,
+		-- FP4 row 180: in-Garage COSMETICS / EQUIP quick-toggle.
+		onEquipCosmetic = function(slot: string, cosmeticId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "equip_cosmetic",
+						slot = slot,
+						cosmeticId = cosmeticId,
+					})
+				end)
+				if not (ok and type(res) == "table" and res.ok) then
+					HudController.showServerCallout("Could not equip that cosmetic.")
+				end
+			end)
+		end,
+		-- FP4 row 181: SAVE / RENAME / ICON for Build Loadout presets.
+		onSaveLoadout = function(slotIndex: number?)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "save_loadout",
+						slotIndex = slotIndex,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Build saved to loadout!")
+				else
+					HudController.showServerCallout("Could not save build.")
+				end
+			end)
+		end,
+		onRenameLoadout = function(slotIndex: number?, name: string?, icon: string?)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					local payload: { [string]: any } = {
+						action = "rename_loadout",
+						slotIndex = slotIndex,
+					}
+					if name ~= nil then
+						payload.name = name
+					end
+					if icon ~= nil then
+						payload.icon = icon
+					end
+					return redeemCodeFn:InvokeServer(payload)
+				end)
+				if not (ok and type(res) == "table" and res.ok) then
+					HudController.showServerCallout("Could not rename loadout.")
+				end
+			end)
+		end,
+		-- FP4 row 187: Garage RESET / RESPEC (two-tap confirm lives in ShopSurface).
+		onRespecTracks = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "respec_tracks" })
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					local refund = math.floor((res.data.refund :: number?) or 0)
+					local fee = math.floor((res.data.fee :: number?) or 0)
+					HudController.showServerCallout(
+						string.format("RESPEC! +%d RBL refunded (fee %d RBL)", refund, fee)
+					)
+				else
+					HudController.showServerCallout(
+						"RESPEC needs more Rubble for the fee — fly a run first!"
+					)
 				end
 			end)
 		end,
@@ -370,6 +656,20 @@ function HudController.init()
 			UiTheme.setModalBlur(false)
 			updateSettingsVisibility(true)
 			startRunEv:FireServer({ isCotD = false })
+		end,
+		-- Fix Pass 4 row 21: unaffordable Garage taps land on RUBBLE PACKS.
+		onNeedMoreRubble = function()
+			if shop ~= nil then
+				shop.setVisible(false)
+			end
+			updateSettingsVisibility(true)
+			if hub ~= nil then
+				hub.setVisible(true)
+				if latestState ~= nil then
+					hub.refresh(latestState)
+				end
+				hub.openShopPacks()
+			end
 		end,
 		onSelectLoadout = function(slotIndex: number)
 			task.spawn(function()
@@ -386,7 +686,8 @@ function HudController.init()
 			end)
 		end,
 		onClose = function()
-			UiTheme.setModalBlur(false)
+			-- FP4 row 189: ease the backdrop blur away (no black flash).
+			UiTheme.setModalBlurAnimated(false)
 			updateSettingsVisibility(true)
 			if hub ~= nil and not isFlying then
 				hub.setVisible(true)
@@ -403,15 +704,15 @@ function HudController.init()
 	-- Surface 4: Hub Surface
 	hub = HubSurface.create(screen, {
 		onLaunchNormal = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			startRunEv:FireServer({ isCotD = false })
 		end,
 		onLaunchCotD = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			startRunEv:FireServer({ isCotD = true })
 		end,
 		onOpenShop = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			updateSettingsVisibility(false)
 			if hub ~= nil then
 				hub.setVisible(false)
@@ -444,7 +745,7 @@ function HudController.init()
 			end)
 		end,
 		onSpectate = function(targetUserId: number)
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			spectateTargetEv:FireServer({ targetUserId = targetUserId })
 		end,
 		onRedeemCode = function(code: string)
@@ -457,7 +758,10 @@ function HudController.init()
 						then tostring(res.data.rubbleGranted or 0)
 						else "0"
 					HudController.showServerCallout(
-						string.format("CODE REDEEMED! +%s RUBBLE!", grant)
+						string.format(
+							"Code Redeemed: %s!",
+							UiTheme.formatRubbleDelta(tonumber(grant) or 0)
+						)
 					)
 				else
 					local reason = if type(res) == "table" then tostring(res.reason) else "invalid"
@@ -473,9 +777,9 @@ function HudController.init()
 				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
 					HudController.showServerCallout(
 						string.format(
-							"DAY %d REWARD CLAIMED! +%s RUBBLE!",
+							"DAY %d REWARD CLAIMED! %s!",
 							math.floor((res.data.day :: number?) or 1),
-							UiTheme.formatNumber((res.data.rubble :: number?) or 0)
+							UiTheme.formatRubbleDelta((res.data.rubble :: number?) or 0)
 						)
 					)
 				else
@@ -512,18 +816,119 @@ function HudController.init()
 				end
 			end)
 		end,
-		onQueueRace = function(mode: string, openBuilds: boolean)
-			settingsPopover.Visible = false
+		onPlayCosmeticSound = function(cosmeticId: string)
+			AudioController.playCosmeticPreview(cosmeticId)
+		end,
+		onStartCosmeticTrial = function(itemId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "start_cosmetic_trial",
+						itemId = itemId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					local cid = ""
+					if type(res.data) == "table" then
+						cid = tostring(res.data.cosmeticId or "")
+					end
+					HudController.showServerCallout(
+						"FREE TRIAL EQUIPPED FOR 1 RUN: " .. cid .. " - hit LAUNCH!"
+					)
+				else
+					local reason = if type(res) == "table"
+						then tostring(res.reason)
+						else "unavailable"
+					HudController.showServerCallout("Trial unavailable: " .. reason)
+				end
+			end)
+		end,
+		onBuyRubbleSink = function(sinkId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "buy_rubble_sink",
+						sinkId = sinkId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					HudController.showServerCallout(
+						string.format(
+							"MASTER COSMETIC UNLOCKED: %s!",
+							tostring(res.data.cosmeticId or "cosmetic")
+						)
+					)
+				else
+					local reason = if type(res) == "table" then tostring(res.reason) else "failed"
+					if reason == "insufficient_rubble" then
+						HudController.showServerCallout(
+							"Not enough Rubble yet — keep demolishing!"
+						)
+					elseif reason == "already_owned" or reason == "all_owned" then
+						HudController.showServerCallout("You already own that Master cosmetic!")
+					else
+						HudController.showServerCallout("Sink purchase failed: " .. reason)
+					end
+				end
+			end)
+		end,
+		onQueueRace = function(
+			mode: string,
+			openBuilds: boolean,
+			autoBackfill: boolean?,
+			raceKind: string?
+		)
+			setSettingsOpen(false)
 			startRunEv:FireServer({
 				isCotD = false,
 				raceMode = mode,
 				openBuilds = openBuilds,
+				autoBackfill = autoBackfill == true,
+				raceKind = raceKind or "sprint",
 			})
+		end,
+		onRaceReady = function(ready: boolean)
+			task.spawn(function()
+				local okReady, resReady = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "race_ready", ready = ready })
+				end)
+				if okReady and type(resReady) == "table" and resReady.ok then
+					HudController.showServerCallout(if ready then "READY!" else "Not ready")
+				end
+			end)
+		end,
+		onInviteRacer = function(targetUserId: number)
+			task.spawn(function()
+				local okInv, resInv = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "invite_racer",
+						targetUserId = targetUserId,
+					})
+				end)
+				if okInv and type(resInv) == "table" and resInv.ok then
+					HudController.showServerCallout("Race invite sent!")
+				else
+					HudController.showServerCallout("Could not send that invite.")
+				end
+			end)
 		end,
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
 		end,
 	})
+
+	-- Fix Pass 4 row 23: pull live Robux prices in the background; refresh
+	-- surfaces when any price arrives so labels update without a restart.
+	UiTheme.refreshLivePrices(function()
+		if latestState ~= nil then
+			if hub ~= nil then
+				hub.refresh(latestState)
+			end
+			if shop ~= nil then
+				shop.refresh(latestState)
+			end
+		end
+	end)
 end
 
 function HudController.openHubDrawer(drawerName: string)
@@ -535,6 +940,21 @@ end
 
 function HudController.onStateSync(state: { [string]: any })
 	latestState = state
+	if type(state.courseIndex) == "number" then
+		HudController.updateYourPadMarker(math.floor(state.courseIndex :: number))
+	end
+	-- Row 147: the shared-world chest "!" hides for players who already
+	-- claimed today (LocalTransparencyModifier is client-local).
+	local claimedToday = state.dailyLoginAvailable ~= true
+	local hubFolder = Workspace:FindFirstChild("Hub")
+	if hubFolder ~= nil then
+		for _, partName in { "DailyExclaimBar", "DailyExclaimDot" } do
+			local exclaim = hubFolder:FindFirstChild(partName, true)
+			if exclaim ~= nil and exclaim:IsA("BasePart") then
+				(exclaim :: BasePart).LocalTransparencyModifier = if claimedToday then 1 else 0
+			end
+		end
+	end
 	if hub ~= nil then
 		hub.refresh(state)
 	end
@@ -543,8 +963,25 @@ function HudController.onStateSync(state: { [string]: any })
 	end
 end
 
-function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
+function HudController.setInFlight(
+	inFlight: boolean,
+	isFirstRun: boolean?,
+	isCotD: boolean?,
+	isLoaner: boolean?,
+	isRace: boolean?
+)
 	isFlying = inFlight
+	currentIsRace = inFlight and isRace == true
+	if inFlight then
+		if yourPadTween ~= nil then
+			yourPadTween:Cancel()
+		end
+		if yourPadArrow ~= nil then
+			yourPadArrow.Transparency = 1
+		end
+	elseif lastCourseIndex > 0 then
+		HudController.updateYourPadMarker(lastCourseIndex)
+	end
 	if inFlight then
 		isSpectating = false
 		isRunEndVisible = false
@@ -553,6 +990,7 @@ function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
+			runHud.setModePill(isCotD == true, isLoaner, isRace == true)
 			runHud.showIgnitionBeat(isFirstRun)
 		end
 		if hub ~= nil then
@@ -564,6 +1002,7 @@ function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
 		if runEnd ~= nil then
 			runEnd.hide()
 		end
+		updateWorldTagsHidden()
 	else
 		if runHud ~= nil then
 			runHud.setVisible(false)
@@ -595,31 +1034,99 @@ function HudController.showContractToast(label: string, reward: number)
 	end
 end
 
+-- Row 99: milestone banners ride the theme lane and outrank sonic callouts.
+function HudController.showMilestoneToast(text: string)
+	if runHud ~= nil then
+		runHud.showMilestoneToast(text)
+	end
+end
+
 function HudController.showGateToast(gateText: string)
 	if runHud ~= nil then
 		runHud.showGateToast(gateText)
 	end
 end
 
-function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> (), curDist: number?)
+function HudController.showEmergencyRefuel(
+	isCotD: boolean,
+	onDone: () -> (),
+	curDist: number?,
+	curChain: number?,
+	endReason: string?
+)
 	-- v2.3 Row 23/24: Hide flight HUD and Settings gear behind Emergency Refuel modal
 	if runHud ~= nil then
 		runHud.setVisible(false)
 	end
 	updateSettingsVisibility(false)
+	EffectsController.setWorldTagsHidden(true)
+	FlightController.setWorldTagsHidden(true)
 	if runEnd ~= nil then
 		local bestDist = if latestState ~= nil
 				and type(latestState.profile) == "table"
 				and type(latestState.profile.BestDistance) == "number"
 			then latestState.profile.BestDistance
 			else 0
-		runEnd.showEmergencyRefuel(isCotD, onDone, curDist, bestDist)
+		runEnd.showEmergencyRefuel(isCotD, onDone, curDist, bestDist, curChain, endReason)
 	else
 		onDone()
 	end
 end
 
+-- Fix Pass 4 row 25: celebratory purchase VFX (gold confetti burst) + chime
+-- hook (registered by ClientBootstrap) whenever a Robux purchase completes.
+function HudController.showPurchaseCelebration(itemName: string)
+	if onPurchaseHookCb ~= nil then
+		onPurchaseHookCb(itemName)
+	end
+	HudController.showServerCallout("PURCHASE COMPLETE! " .. itemName)
+	local screen = screenGuiRef
+	if screen == nil then
+		return
+	end
+	local C = UiTheme.COLORS
+	local burst = Instance.new("Frame")
+	burst.Name = "PurchaseCelebrationBurst"
+	burst.Size = UDim2.fromOffset(280, 110)
+	burst.AnchorPoint = Vector2.new(0.5, 0)
+	burst.Position = UDim2.new(0.5, 0, 0, UiTheme.getSafeTopInset() + 96)
+	burst.BackgroundTransparency = 1
+	burst.ZIndex = 40
+	burst.Parent = screen
+	for i = 1, 14 do
+		local piece = Instance.new("Frame")
+		piece.Name = "Confetti_" .. tostring(i)
+		piece.Size = UDim2.fromOffset(8, 12)
+		piece.Position = UDim2.fromOffset(128 + (i - 7) * 16, 18)
+		piece.Rotation = (i * 37) % 70 - 35
+		piece.BackgroundColor3 = if i % 3 == 0
+			then C.GOLD
+			elseif i % 3 == 1 then C.CYAN
+			else C.ORANGE
+		piece.BorderSizePixel = 0
+		piece.ZIndex = 41
+		piece.Parent = burst
+		UiTheme.addCorner(piece, 2)
+		TweenService:Create(
+			piece,
+			TweenInfo.new(0.9 + (i % 4) * 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{
+				Position = UDim2.fromOffset(128 + (i - 7) * 34, 78 + (i % 3) * 10),
+				BackgroundTransparency = 1,
+			}
+		):Play()
+	end
+	task.delay(1.6, function()
+		if burst.Parent ~= nil then
+			burst:Destroy()
+		end
+	end)
+end
+
 function HudController.onFlightTick(state: { [string]: any })
+	if type(state.isRace) == "boolean" then
+		currentIsRace = state.isRace
+	end
 	if runHud ~= nil then
 		runHud.updateTick(state)
 	end
@@ -631,11 +1138,28 @@ function HudController.updateRivalPin(rivalName: string?, metersAhead: number?)
 	end
 end
 
-function HudController.updateRaceStandings(
-	standings: { { name: string, score: number, rank: number } }?
-)
+function HudController.updateRaceStandings(standings: any, raceState: any?)
+	if type(raceState) == "table" then
+		local localPlayer = Players.LocalPlayer
+		if localPlayer ~= nil then
+			raceState.myUserId = localPlayer.UserId
+		end
+	end
 	if runHud ~= nil then
-		runHud.updateRaceStandings(standings)
+		runHud.updateRaceStandings(standings, raceState)
+	end
+end
+
+-- FP4 row 74: spectate the remaining field after your race run ended early.
+function HudController.showRaceSpectate(leaderName: string)
+	if runHud ~= nil then
+		runHud.showRaceSpectate(leaderName)
+	end
+end
+
+function HudController.hideRaceSpectate()
+	if runHud ~= nil then
+		runHud.hideRaceSpectate()
 	end
 end
 
@@ -644,6 +1168,7 @@ function HudController.onRunSettled(res: { [string]: any })
 	isRunEndVisible = true
 	-- v2.3 Row 23: Hide Settings gear while full-screen RUN COMPLETE modal is open
 	updateSettingsVisibility(false)
+	updateWorldTagsHidden()
 	if calloutBanner ~= nil then
 		calloutBanner.Visible = false
 	end
@@ -664,6 +1189,7 @@ end
 function HudController.onSpectateChanged(payload: { [string]: any })
 	if payload.targetUserId == nil then
 		isSpectating = false
+		currentSpectateUserId = nil
 		FlightController.stopSpectating()
 		if runHud ~= nil then
 			runHud.hideSpectate()
@@ -673,6 +1199,9 @@ function HudController.onSpectateChanged(payload: { [string]: any })
 		end
 	else
 		isSpectating = true
+		if type(payload.targetUserId) == "number" then
+			currentSpectateUserId = math.floor(payload.targetUserId :: number)
+		end
 		if hub ~= nil then
 			hub.setVisible(false)
 		end
@@ -696,6 +1225,97 @@ function HudController.onSpectateTick(payload: { [string]: any })
 			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1
 		)
 	end
+end
+
+-- FP4 row 150: PREV/NEXT stepping through the live flyer list.
+function HudController.spectateStep(direction: number)
+	local ids: { number } = {}
+	if latestState ~= nil and type(latestState.activeFlyers) == "table" then
+		for _, f in latestState.activeFlyers do
+			if type(f) == "table" and type(f.userId) == "number" then
+				table.insert(ids, f.userId)
+			end
+		end
+	end
+	local target = HubLayout.spectateStepTarget(ids, currentSpectateUserId, direction)
+	if target == nil then
+		HudController.showServerCallout("No other flyers to spectate right now.")
+		return
+	end
+	if spectateTargetEvRef ~= nil then
+		spectateTargetEvRef:FireServer({ targetUserId = target })
+	end
+end
+
+-- FP4 row 143: hangar bay prompt opens the Rocket Garage surface.
+function HudController.openGarage()
+	if shop == nil or isFlying then
+		return
+	end
+	setSettingsOpen(false)
+	updateSettingsVisibility(false)
+	if hub ~= nil then
+		hub.setVisible(false)
+	end
+	UiTheme.setModalBlur(true, 10)
+	shop.setVisible(true)
+	if latestState ~= nil then
+		shop.refresh(latestState)
+	end
+end
+
+-- FP4 row 148: codes kiosk opens the shop drawer on DAILY/CODES.
+function HudController.openCodesDrawer()
+	if hub == nil or isFlying then
+		return
+	end
+	hub.setVisible(true)
+	if hub.openCodes ~= nil then
+		hub.openCodes()
+	end
+end
+
+-- FP4 row 156: floating YOU arrow bobbing over your assigned launch pad.
+function HudController.updateYourPadMarker(courseIndex: number)
+	lastCourseIndex = courseIndex
+	if isFlying then
+		return
+	end
+	local hubFolder = Workspace:FindFirstChild("Hub")
+	local pads = if hubFolder ~= nil then hubFolder:FindFirstChild("RocketPads") else nil
+	local pad = if pads ~= nil then pads:FindFirstChild("Pad_" .. tostring(courseIndex)) else nil
+	if pad == nil or not pad:IsA("BasePart") then
+		return
+	end
+	local padPart = pad :: BasePart
+	if yourPadArrow == nil or yourPadArrow.Parent == nil then
+		local arrow = Instance.new("Part")
+		arrow.Name = "YourPadArrow"
+		arrow.Anchored = true
+		arrow.CanCollide = false
+		arrow.CanQuery = false
+		arrow.CanTouch = false
+		arrow.CastShadow = false
+		arrow.Size = Vector3.new(2.2, 2.2, 2.2)
+		arrow.Material = Enum.Material.Neon
+		arrow.Color = Color3.fromRGB(255, 205, 60)
+		arrow.Parent = Workspace
+		yourPadArrow = arrow
+	end
+	local arrow = yourPadArrow :: Part
+	arrow.Transparency = 0
+	local basePos = padPart.Position + Vector3.new(0, 15, 0)
+	arrow.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(45))
+	if yourPadTween ~= nil then
+		yourPadTween:Cancel()
+	end
+	local bobTween = TweenService:Create(
+		arrow,
+		TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Position = basePos + Vector3.new(0, 2.2, 0) }
+	)
+	yourPadTween = bobTween
+	bobTween:Play()
 end
 
 return HudController

@@ -9,6 +9,9 @@
 ]]
 
 local SoundService = game:GetService("SoundService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local AudioController = {}
 
@@ -23,20 +26,33 @@ AudioController.SOUND_IDS = {
 	explosion = "rbxasset://sounds/impact_explosion_03.mp3",
 	sputter = "rbxasset://sounds/action_footsteps_plastic.mp3",
 	pickup = "rbxasset://sounds/electronicpingshort.wav",
+	-- FP4 rows 295/283: distinct pickup-chime rows + updraft whoosh.
+	pickupLow = "rbxasset://sounds/impact_generic.mp3",
+	pickupHigh = "rbxasset://sounds/electronicpingshort.wav",
+	updraftWhoosh = "rbxasset://sounds/Rocket whoosh 01.wav",
 	gateChime = "rbxasset://sounds/victory.wav",
 	odometerTick = "rbxasset://sounds/button.wav",
 	bgmLoop = "rbxasset://sounds/music_loop.mp3",
+	-- FP4 row 198: horn/thruster packs reuse built-in rows with distinct
+	-- pitch/volume shaping until Creator Hub audio IDs land (row 13b).
+	hornJet = "rbxasset://sounds/Rocket whoosh 01.wav",
+	hornPlasma = "rbxasset://sounds/electronicpingshort.wav",
+	hornAirhorn = "rbxasset://sounds/victory.wav",
+	hornTrain = "rbxasset://sounds/electronicpingshort.wav",
 }
 
--- Pentatonic pitch ratios for Destruction Chain escalation (#88)
-local CHAIN_PITCH_SCALE = { 1.0, 1.122, 1.26, 1.498, 1.682, 2.0 }
+-- Row 296: pentatonic chain pitch lives in PickupJuice.chainPitch.
 
 local audioFolder: Folder? = nil
 local thrusterSound: Sound? = nil
 local windSound: Sound? = nil
 local sputterSound: Sound? = nil
 local bgmSound: Sound? = nil
+local hubHumSound: Sound? = nil
 local musicMuted = false
+-- Fix Pass 4 row 116: SFX mute is independent of the music mute. One-shots
+-- and the thruster/wind/sputter loops all honour it; BGM does not.
+local sfxMuted = false
 local duckUntil = 0
 local inFlight = false
 
@@ -67,6 +83,11 @@ function AudioController.init()
 	windSound = makeSound("WindLoop", AudioController.SOUND_IDS.windLoop, true, 0)
 	sputterSound = makeSound("SputterLoop", AudioController.SOUND_IDS.sputter, true, 0)
 	bgmSound = makeSound("ArcadeBGM", AudioController.SOUND_IDS.bgmLoop, true, 0.22)
+	-- Row 153: low hydraulic hum under the hub ambience.
+	hubHumSound = makeSound("HubHumLoop", AudioController.SOUND_IDS.thrusterLoop, true, 0)
+	if hubHumSound ~= nil then
+		hubHumSound.PlaybackSpeed = 0.42
+	end
 
 	if bgmSound ~= nil and not musicMuted then
 		pcall(function()
@@ -78,7 +99,15 @@ function AudioController.init()
 	task.spawn(function()
 		while true do
 			task.wait(11)
-			if not inFlight and not musicMuted then
+			if not inFlight and not musicMuted and not sfxMuted then
+				if hubHumSound ~= nil then
+					hubHumSound.Volume = 0.035
+					if not hubHumSound.IsPlaying then
+						pcall(function()
+							hubHumSound:Play()
+						end)
+					end
+				end
 				if windSound ~= nil then
 					windSound.Volume = 0.04
 					windSound.PlaybackSpeed = 0.65
@@ -116,10 +145,67 @@ function AudioController.toggleMusicMute(): boolean
 	return musicMuted
 end
 
+-- Fix Pass 4 row 116: SEPARATE SFX toggle (settings menu).
+function AudioController.toggleSfxMute(): boolean
+	sfxMuted = not sfxMuted
+	if sfxMuted then
+		if hubHumSound ~= nil then
+			hubHumSound.Volume = 0
+		end
+		if thrusterSound ~= nil then
+			thrusterSound.Volume = 0
+		end
+		if windSound ~= nil then
+			windSound.Volume = 0
+		end
+		if sputterSound ~= nil then
+			sputterSound.Volume = 0
+		end
+	else
+		if not inFlight and hubHumSound ~= nil and not hubHumSound.IsPlaying then
+			hubHumSound.Volume = 0.035
+			pcall(function()
+				hubHumSound:Play()
+			end)
+		end
+		-- Unmuting restores the flight loops when a run is live.
+		if inFlight and thrusterSound ~= nil and not thrusterSound.IsPlaying then
+			thrusterSound.Volume = 0.28
+			pcall(function()
+				thrusterSound:Play()
+			end)
+		end
+		if inFlight and windSound ~= nil and not windSound.IsPlaying then
+			windSound.Volume = 0.14
+			pcall(function()
+				windSound:Play()
+			end)
+		end
+	end
+	return sfxMuted
+end
+
+function AudioController.setSfxMuted(muted: boolean)
+	if muted ~= sfxMuted then
+		AudioController.toggleSfxMute()
+	end
+end
+
+function AudioController.isMusicMuted(): boolean
+	return musicMuted
+end
+
+function AudioController.isSfxMuted(): boolean
+	return sfxMuted
+end
+
 function AudioController.setInFlight(flying: boolean)
 	inFlight = flying
 	if flying then
-		if thrusterSound ~= nil then
+		if hubHumSound ~= nil then
+			hubHumSound.Volume = 0
+		end
+		if thrusterSound ~= nil and not sfxMuted then
 			thrusterSound.Volume = 0.28
 			thrusterSound.PlaybackSpeed = 1.0
 			if not thrusterSound.IsPlaying then
@@ -128,7 +214,7 @@ function AudioController.setInFlight(flying: boolean)
 				end)
 			end
 		end
-		if windSound ~= nil then
+		if windSound ~= nil and not sfxMuted then
 			windSound.Volume = 0.14
 			windSound.PlaybackSpeed = 0.9
 			if not windSound.IsPlaying then
@@ -138,6 +224,12 @@ function AudioController.setInFlight(flying: boolean)
 			end
 		end
 	else
+		if not sfxMuted and hubHumSound ~= nil and not hubHumSound.IsPlaying then
+			hubHumSound.Volume = 0.035
+			pcall(function()
+				hubHumSound:Play()
+			end)
+		end
 		if thrusterSound ~= nil then
 			thrusterSound.Volume = 0
 		end
@@ -155,25 +247,33 @@ function AudioController.updateFlight(
 	speed: number,
 	airBrake: boolean,
 	sputterActive: boolean,
-	chainMult: number
+	chainMult: number,
+	throttleNorm: number?
 )
-	if not inFlight then
+	if not inFlight or sfxMuted then
 		return
 	end
 	local speedNorm = math.clamp((speed - 25) / 85, 0, 1.3)
+	-- FP4 row 227: holding high throttle adds a turbine pitch rise on
+	-- top of the speed-based pitch (afterburner whine).
+	local afterburnerBoost = 0
+	if throttleNorm ~= nil and throttleNorm > 1.15 and not airBrake then
+		afterburnerBoost = 0.28
+	end
 	if thrusterSound ~= nil then
 		if airBrake then
 			thrusterSound.Volume = 0.10
-			thrusterSound.PlaybackSpeed = 0.62
 		else
-			thrusterSound.Volume = 0.22 + speedNorm * 0.28
-			thrusterSound.PlaybackSpeed = 0.85 + speedNorm * 0.65
+			thrusterSound.Volume = 0.22 + speedNorm * 0.28 + afterburnerBoost * 0.3
 		end
+		-- Row 298: pitch tracks throttle speed, drops sharply on air-brake.
+		thrusterSound.PlaybackSpeed = PickupJuice.thrusterPitch(speedNorm, airBrake)
+			+ if airBrake then 0 else afterburnerBoost
 	end
 
 	if windSound ~= nil then
 		windSound.Volume = math.clamp(speedNorm * 0.28, 0.04, 0.36)
-		windSound.PlaybackSpeed = 0.75 + speedNorm * 0.6
+		windSound.PlaybackSpeed = PickupJuice.windPitch(speedNorm, airBrake)
 	end
 
 	if sputterSound ~= nil then
@@ -200,6 +300,9 @@ function AudioController.updateFlight(
 end
 
 local function playOneShot(id: string, volume: number, pitch: number)
+	if sfxMuted then
+		return
+	end
 	local s = makeSound("OneShot", id, false, volume)
 	s.PlaybackSpeed = pitch
 	pcall(function()
@@ -215,6 +318,14 @@ local function playOneShot(id: string, volume: number, pitch: number)
 	end)
 end
 
+-- Fix Pass 4 row 112: crisp UI click fired by UiTheme's press-bounce hook.
+function AudioController.playUiClick()
+	if sfxMuted then
+		return
+	end
+	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.3, 1.25)
+end
+
 -- Material-specific impact SFX (#87) + pentatonic chain pitch escalation (#88)
 function AudioController.playImpact(
 	materialId: string,
@@ -222,41 +333,107 @@ function AudioController.playImpact(
 	isExplosive: boolean,
 	isCore: boolean
 )
-	local idx = math.clamp(math.floor(chainMult), 1, #CHAIN_PITCH_SCALE)
-	local pitchMult = CHAIN_PITCH_SCALE[idx]
+	-- Rows 296/297: pentatonic chain pitch x distinct per-material base.
+	local pitchMult = PickupJuice.chainPitch(chainMult)
 	if isExplosive then
 		duckUntil = os.clock() + 0.9
 		playOneShot(AudioController.SOUND_IDS.explosion, 0.72, 0.85)
 		return
 	end
-	if materialId == "glass" then
-		playOneShot(AudioController.SOUND_IDS.glassImpact, 0.45, 1.35 * pitchMult)
-	elseif materialId == "wood" then
-		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.55, 1.05 * pitchMult)
-	elseif materialId == "stone" then
-		playOneShot(AudioController.SOUND_IDS.stoneImpact, 0.65, 0.75 * pitchMult)
-	elseif materialId == "steel" then
-		playOneShot(AudioController.SOUND_IDS.steelImpact, 0.62, 0.95 * pitchMult)
-	else
-		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.5, pitchMult)
+	local matAudio = PickupJuice.materialAudio(materialId)
+	local soundId = AudioController.SOUND_IDS[matAudio.soundKey]
+	if type(soundId) ~= "string" then
+		soundId = AudioController.SOUND_IDS.woodImpact
 	end
+	playOneShot(soundId, matAudio.volume, matAudio.basePitch * pitchMult)
 	if isCore then
 		duckUntil = os.clock() + 0.6
 		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.1)
 	end
 end
 
+-- Row 295: distinct musical chimes — fuel glugs, shield hums crystalline,
+-- score rings bright (two-note Juice patterns).
 function AudioController.playPickup(kind: string)
-	local pitch = if kind == "fuel" then 1.15 elseif kind == "shield" then 1.35 else 1.55
-	playOneShot(AudioController.SOUND_IDS.pickup, 0.45, pitch)
+	for _, note in PickupJuice.pickupChimePattern(kind) do
+		local soundId = AudioController.SOUND_IDS[note.soundKey]
+		if type(soundId) ~= "string" then
+			soundId = AudioController.SOUND_IDS.pickup
+		end
+		if note.delaySeconds <= 0.01 then
+			playOneShot(soundId, note.volume, note.pitch)
+		else
+			task.delay(note.delaySeconds, function()
+				playOneShot(soundId, note.volume, note.pitch)
+			end)
+		end
+	end
+end
+
+-- Row 283: wind-whoosh when entering an updraft column.
+function AudioController.playUpdraftWhoosh()
+	playOneShot(AudioController.SOUND_IDS.updraftWhoosh, 0.5, PickupJuice.UPDRAFT_WHOOSH_PITCH)
 end
 
 function AudioController.playGateShatter()
 	playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.2)
 end
 
+-- Fix Pass 4 row 25: celebratory purchase chime (bright gate chime + pickup).
+function AudioController.playPurchaseChime()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.45)
+	playOneShot(AudioController.SOUND_IDS.pickup, 0.45, 1.6)
+end
+
 function AudioController.playOdometerTick()
 	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.25, 1.4)
+end
+
+-- FP4 row 89: podium fanfare -- trumpet-style blast for 1st place, a punchy
+-- upbeat chord for 2nd/3rd.
+function AudioController.playPodiumFanfare(rank: number?)
+	if rank == 1 then
+		playOneShot(AudioController.SOUND_IDS.gateChime, 0.7, 1.8)
+		playOneShot(AudioController.SOUND_IDS.pickup, 0.55, 1.9)
+		task.delay(0.12, function()
+			playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 2.1)
+		end)
+	elseif rank == 2 or rank == 3 then
+		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.35)
+		playOneShot(AudioController.SOUND_IDS.pickup, 0.5, 1.55)
+	end
+end
+
+-- FP4 rows 193/198: PLAY SOUND for a horn/thruster cosmetic preview (and
+-- the equipped-pack ignition blast). Respects the SFX mute like every
+-- other one-shot; multi-pulse packs repeat on a short delay.
+function AudioController.playCosmeticPreview(cosmeticId: string)
+	if sfxMuted then
+		return
+	end
+	-- Shatter packs demo with the explosion row instead of a horn.
+	if
+		CosmeticShop.AUDIO_VISUALS[cosmeticId] == nil
+		and CosmeticShop.SHATTER_VISUALS[cosmeticId] ~= nil
+	then
+		playOneShot(AudioController.SOUND_IDS.explosion, 0.65, 0.9)
+		return
+	end
+	local vis = CosmeticShop.audioVisual(cosmeticId)
+	local soundId = AudioController.SOUND_IDS[vis.soundKey]
+	if type(soundId) ~= "string" then
+		soundId = AudioController.SOUND_IDS.hornAirhorn
+	end
+	for pulse = 1, math.clamp(math.floor(vis.pulses), 1, 3) do
+		local delaySec = (pulse - 1) * 0.22
+		if delaySec <= 0.01 then
+			playOneShot(soundId, vis.volume, vis.pitch)
+		else
+			task.delay(delaySec, function()
+				playOneShot(soundId, vis.volume, vis.pitch)
+			end)
+		end
+	end
 end
 
 return AudioController

@@ -101,7 +101,7 @@ balance.MATERIALS = {
 		impulseThreshold = 4,
 		baseHealth = 22,
 		rubblePerDamage = 1.0,
-		hullCostPerImpulse = 0.018, -- v2.2 Row 50: lower early glass hull penalty
+		hullCostPerImpulse = 0.012, -- FP4 row 36: smoother early hull curve (glass near-free)
 		minMassClass = 1,
 		brittleShatter = true,
 		breakDamping = 0.96,
@@ -115,7 +115,7 @@ balance.MATERIALS = {
 		impulseThreshold = 14,
 		baseHealth = 68,
 		rubblePerDamage = 1.35,
-		hullCostPerImpulse = 0.10, -- v2.2 Row 50: lower early wood hull penalty for 45-90s starter runs
+		hullCostPerImpulse = 0.085, -- FP4 row 36: wood hull cost softened (no early hull cliffs)
 		minMassClass = 1,
 		brittleShatter = false,
 		breakDamping = 0.86,
@@ -129,7 +129,7 @@ balance.MATERIALS = {
 		impulseThreshold = 42,
 		baseHealth = 165,
 		rubblePerDamage = 2.1,
-		hullCostPerImpulse = 0.48,
+		hullCostPerImpulse = 0.40, -- FP4 row 36: stone raw cost softened; deep-band scaling keeps late hits threatening
 		minMassClass = 2,
 		brittleShatter = false,
 		breakDamping = 0.72,
@@ -143,7 +143,7 @@ balance.MATERIALS = {
 		impulseThreshold = 95,
 		baseHealth = 320,
 		rubblePerDamage = 3.2,
-		hullCostPerImpulse = 0.74,
+		hullCostPerImpulse = 0.62, -- FP4 row 36: steel raw cost softened (see stone note)
 		minMassClass = 3,
 		brittleShatter = false,
 		breakDamping = 0.60,
@@ -162,9 +162,9 @@ balance.FLIGHT = {
 	MAX_THROTTLE = 1.65, -- noticeable throttle speed burst (#44)
 	CRUISE_THROTTLE = 1.0,
 	BASE_FUEL_CAPACITY = 100,
-	BASE_FUEL_BURN_PER_SEC = 3.55, -- v2.3 Row 227: tuned run pacing & anti-infinite Monte Carlo (§9C.10)
+	BASE_FUEL_BURN_PER_SEC = 4.20, -- FP4 row 37: +18% cruise burn; runs terminate ~60-120s, economy stays anti-infinite
 	THROTTLE_BURN_EXPONENT = 1.35, -- faster throttle burns more fuel
-	SPEED_BURN_SCALE = 1.08, -- faster engines burn more fuel per meter (§4A.4)
+	SPEED_BURN_SCALE = 1.30, -- FP4 row 37: fast/maxed engines burn more per meter (loaner tightening)
 	AIR_BRAKE_SPEED_MULT = 0.32, -- v2.3 Row 232: sharper deceleration for precision Core Lock aim
 	AIR_BRAKE_FUEL_PER_SEC = 1.8,
 	SPUTTER_FUEL_RATIO = 0.15, -- BRIEF §6.6 unmistakable 15% sputter
@@ -180,7 +180,7 @@ balance.FLIGHT = {
 	GROUND_LETHAL_Y = 2.5,
 	ROOFTOP_GRACE_SECONDS = 0.45,
 	UPDRAFT_LIFT_PER_SEC = 38, -- strong readable thermal lift (#48)
-	UPDRAFT_FUEL_SAVE_FACTOR = 0.72, -- updraft reduces burn while inside
+	UPDRAFT_FUEL_SAVE_FACTOR = 0.80, -- FP4 row 37: updrafts still save fuel but 28%->20% (tighter deep economy)
 	UPDRAFT_DURATION_PER_VENT = 0.75,
 	GRAVITY_DRAG_Y = -2.2, -- gentle natural sink requiring active flight/updrafts
 	AUTO_LEVEL_RATE = 4.2, -- gentle auto-level when stick released (#46)
@@ -188,25 +188,60 @@ balance.FLIGHT = {
 }
 
 balance.DESTRUCTION_CHAIN = {
-	WINDOW_SECONDS = 2.8, -- BRIEF §6.5 starting proposal 2.5-3.0s
+	WINDOW_SECONDS = 2.5, -- FP4 row 49: strict 2.5s window with a visible drain timer (GameCore sends chainWindowRemaining/Duration)
+	BASE_MAX_MULT = 5, -- FP4 row 49: chain caps at 5x...
+	RICOCHET_CORE_MAX_MULT = 8, -- ...or 8x with the Pinball (Ricochet) Specialization Core
 	TIERS = {
 		{ minHits = 1, multiplier = 1 },
 		{ minHits = 2, multiplier = 2 },
 		{ minHits = 4, multiplier = 3 },
 		{ minHits = 7, multiplier = 5 },
 	},
+	-- FP4 row 49: extended tiers available only to the Pinball Core.
+	RICOCHET_TIERS = {
+		{ minHits = 10, multiplier = 8 },
+	},
 }
 
 balance.PAYOUT = {
-	DAMAGE_TO_RUBBLE_RATE = 0.105, -- v2.3 Row 227: smooth multi-session Rubble payout curve
-	DISTANCE_RUBBLE_PER_METER = 0.012, -- minor distance stream
+	DAMAGE_TO_RUBBLE_RATE = 0.01, -- FP4 row 51: clean ratio — exactly 100 damage = 1 RBL at band 1 (deep bands scale via BAND_DAMAGE_RATE_MULT below)
+	DISTANCE_RUBBLE_PER_METER = 0.02, -- FP4 row 50: visible distance stream (934m = +19 RBL at band 1; was 0.008); deep bands scale via BAND_DISTANCE_RATE_MULT
 	WEAK_POINT_MULTIPLIER = 1.5,
 	CORE_PRECISION_MULTIPLIER = 1.55, -- v2.2 Row 49: scaled smoothly by band & chain (no early 21k exploit)
-	SCORE_PICKUP_BASE_RUBBLE = 28,
+	SCORE_PICKUP_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
 	EXPLOSIVE_BLAST_RADIUS = 18,
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
 	EXPLOSIVE_BONUS_DAMAGE = 140,
-	FRIEND_BONUS_MULT = 1.10, -- v2.3 Row 235: +10% Rubble when playing with friends in server
+	FRIEND_BONUS_MULT = 1.15, -- FP4 row 52: +15% PLAY WITH FRIENDS Rubble when a friend is in the server (displayed on Run Complete)
+	-- FP4 rows 27/48/51: deep-band damage converts at a higher rate so a deep
+	-- Tier-4 run (2,000-5,000 RBL) out-pays early-stretch farming. With the
+	-- row-51 base rate of 0.01 these keep the Slice 2a deep effective rates
+	-- (0.020 / 0.032 / 0.050 RBL per damage at bands 2/3/4) while band 1 is
+	-- exactly 100 damage = 1 RBL.
+	BAND_DAMAGE_RATE_MULT = {
+		band_1_opener = 1.0,
+		band_2_mid = 2.0,
+		band_3_deep = 3.2,
+		band_4_abyss = 5.0,
+	},
+	-- FP4 row 50: the distance stream also scales by band, so the Distance
+	-- Bonus line on Run Complete grows visibly the deeper you fly (distance
+	-- flown in a band is attributed per band in RunCore.step).
+	BAND_DISTANCE_RATE_MULT = {
+		band_1_opener = 1.0,
+		band_2_mid = 1.6,
+		band_3_deep = 2.6,
+		band_4_abyss = 4.0,
+	},
+	-- FP4 row 48: Core payout band multipliers (relative). Each band's
+	-- coreValueMult equals 0.35 x its CORE_BAND_MULT, so surviving deeper is
+	-- always more lucrative than early-stretch core farming.
+	CORE_BAND_MULT = {
+		band_1_opener = 1,
+		band_2_mid = 2,
+		band_3_deep = 4,
+		band_4_abyss = 8,
+	},
 }
 
 balance.PICKUPS = {
@@ -214,7 +249,47 @@ balance.PICKUPS = {
 	SHIELD_CELL_BASE_RESTORE = 7.0,
 	TANKER_FUEL_BASE_RESTORE = 8.0,
 	DEPOT_SHIELD_BASE_RESTORE = 9.0,
-	SCORE_CELL_BASE_RUBBLE = 28,
+	SCORE_CELL_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
+	-- FP4 row 302: high-altitude Sky Bonus Rings above tall towers (every 8th segment).
+	SKY_BONUS_RUBBLE = 75,
+	SKY_RING_Y = 58,
+	SKY_RING_RADIUS = 7.5,
+	SKY_RING_EVERY_N_SEGMENTS = 8,
+}
+
+-- FP4 Section 10 (rows 276-305): pickups, updrafts, distance gates and
+-- VFX/audio juice numbers. Pure rules live in PickupJuice.lua; every client
+-- surface and server check reads these single-source values.
+balance.JUICE = {
+	GATE_RIBBON_HEIGHT = 1.1, -- row 276: thin translucent ribbon, never a blocking bar
+	GATE_RIBBON_TRANSPARENCY = 0.78,
+	GATE_PYLON_WIDTH = 1.0,
+	GATE_PYLON_TRANSPARENCY = 0.60,
+	GATE_SHATTER_PARTICLES = 36,
+	PICKUP_BEACON_HEIGHT = 56, -- row 278: tall thin light pillar over Fuel/Shield
+	PICKUP_BEACON_TRANSPARENCY = 0.55,
+	PICKUP_BEACON_VISIBLE_DISTANCE = 250, -- row 278: readable from 250+ studs
+	PICKUP_BADGE_MAX_DISTANCE = 250, -- row 279
+	PICKUP_BADGE_HIDE_DISTANCE = 18, -- row 279: badge fades out on approach
+	PICKUP_BADGE_SIZE_PX = 28,
+	PICKUP_BOB_AMPLITUDE = 0.9, -- row 277: bobbing 3D pickups
+	PICKUP_SPIN_RATE = 2.4,
+	CORE_BULLSEYE_SHOW_DISTANCE = 160, -- row 284: fade in only within 160 studs
+	CORE_BULLSEYE_HIDE_DISTANCE = 25, -- row 284: hidden within 25 studs
+	HITSTOP_STONE_SECONDS = 0.025, -- row 291: 20-30ms micro-hitstop
+	HITSTOP_CORE_SECONDS = 0.030,
+	MAGNET_PULL_SECONDS = 0.2, -- row 293: curved 0.2s pull into the fuselage
+	PICKUP_HITBOX_MARGIN = 1.20, -- row 304: +20% forgiving catch margin
+	PICKUP_FLASH_SECONDS = 0.25, -- row 294: screen-edge micro-flash
+	STARBURST_SECONDS = 0.4, -- row 285: elastic pop-and-fade
+	STARBURST_MAX_ACTIVE = 1,
+	POPUP_MERGE_WINDOW_SECONDS = 0.12, -- row 287: merge rapid panel hits
+	DEBRIS_SHRINK_SECONDS = 0.4, -- row 301: shrink over the final 0.4s of 2s life
+	LOW_DEBRIS_AWAKE_CAP = 75, -- row 305: GRAPHICS LOW caps awake debris at 75
+	LOW_DEBRIS_PARTICLE_SCALE = 0.5, -- row 305: particle counts halved
+	UPDRAFT_BEAM_WIDTH = 2.4, -- row 283: bold swirling helices
+	UPDRAFT_WHOOSH_PITCH = 1.35,
+	SPUTTER_HAPTIC_GAP_SECONDS = 0.14, -- row 300: rhythmic double pulse
 }
 
 balance.EMERGENCY_REFUEL = {
@@ -222,6 +297,7 @@ balance.EMERGENCY_REFUEL = {
 	FUEL_RESTORE_FRACTION = 0.55,
 	HULL_RESTORE_FRACTION = 0.50,
 	PRICE_ROBUX = 25,
+	COUNTDOWN_SECONDS = 4, -- Fix Pass 4 row 7: clear 4-second countdown popup
 }
 
 --------------------------------------------------------------------------------
@@ -264,7 +340,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 1200,
 		materialWeights = { glass = 0.52, wood = 0.36, stone = 0.12, steel = 0.00 },
 		densityTarget = 3.0,
-		coreValueMult = 0.35, -- v2.2 Row 49: early stretch cores pay ~30-120 R, never 21,000 R
+		coreValueMult = 0.35, -- FP4 row 48: 0.35 x CORE_BAND_MULT 1 (modest band-1 cores, never 21,000 RBL)
 		slotChance = 0.68,
 		slotWeights = { fuel = 0.22, shield = 0.16, score = 0.26, empty = 0.36 },
 		tankerChance = 0.07,
@@ -279,7 +355,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 3000,
 		materialWeights = { glass = 0.30, wood = 0.38, stone = 0.26, steel = 0.06 },
 		densityTarget = 3.8,
-		coreValueMult = 0.85,
+		coreValueMult = 0.70, -- FP4 row 48: 0.35 x CORE_BAND_MULT 2
 		slotChance = 0.62,
 		slotWeights = { fuel = 0.18, shield = 0.14, score = 0.28, empty = 0.40 },
 		tankerChance = 0.06,
@@ -294,14 +370,14 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 6000,
 		materialWeights = { glass = 0.18, wood = 0.30, stone = 0.34, steel = 0.18 },
 		densityTarget = 4.4,
-		coreValueMult = 1.45,
+		coreValueMult = 1.40, -- FP4 row 48: 0.35 x CORE_BAND_MULT 4
 		slotChance = 0.56,
-		slotWeights = { fuel = 0.11, shield = 0.11, score = 0.28, empty = 0.50 },
+		slotWeights = { fuel = 0.10, shield = 0.11, score = 0.28, empty = 0.50 }, -- FP4 row 37: deep fuel scarcity
 		tankerChance = 0.045,
 		depotChance = 0.035,
 		explosiveChance = 0.28,
 		updraftChance = 0.18,
-		scarcityMult = 0.60,
+		scarcityMult = 0.52, -- FP4 row 37: deep-band scarcity tightened (was 0.60)
 	},
 	{
 		id = "band_4_abyss",
@@ -309,14 +385,14 @@ balance.DISTANCE_BANDS = {
 		maxDistance = math.huge,
 		materialWeights = { glass = 0.10, wood = 0.22, stone = 0.38, steel = 0.30 },
 		densityTarget = 5.0,
-		coreValueMult = 2.5,
+		coreValueMult = 2.80, -- FP4 row 48: 0.35 x CORE_BAND_MULT 8
 		slotChance = 0.48,
-		slotWeights = { fuel = 0.08, shield = 0.09, score = 0.30, empty = 0.53 },
+		slotWeights = { fuel = 0.06, shield = 0.08, score = 0.30, empty = 0.53 }, -- FP4 row 37: abyss fuel/shield scarcity
 		tankerChance = 0.035,
 		depotChance = 0.025,
 		explosiveChance = 0.30,
 		updraftChance = 0.15,
-		scarcityMult = 0.44,
+		scarcityMult = 0.36, -- FP4 row 37: abyss scarcity tightened (was 0.44)
 	},
 } :: { DistanceBand }
 
@@ -355,43 +431,49 @@ export type TierBehaviorDef = {
 balance.TRACK_ORDER = { "engine", "hull", "warhead", "guidance" }
 
 balance.UPGRADE_LINES = {
+	-- FP4 rows 28/30: depth is 20 levels on every line. baseCost is the
+	-- Level-1 price on the anchor curve (35 x line scale, see
+	-- UPGRADE_COST_ANCHORS below); perLevelDelta is rescaled (~55% of the old
+	-- 10-level deltas) so a maxed line lands near the old maxed stats while
+	-- progression feels deep. costGrowth is legacy metadata (anchor curve
+	-- drives actual prices in TrackSystem.getUpgradeCost).
 	-- ENGINE (4 lines)
 	{
 		id = "tank_capacity",
 		trackId = "engine",
 		name = "Fuel Tank Capacity",
-		maxLevel = 10,
-		baseCost = 25, -- affordable after Run 1
+		maxLevel = 20,
+		baseCost = 35, -- Lv1 = 35 RBL (row 28 anchor, scale 1.0); affordable after Run 1
 		costGrowth = 1.58,
-		perLevelDelta = 22, -- +22 fuel per level (100 -> 320)
+		perLevelDelta = 12, -- +12 fuel per level (100 -> 340)
 	},
 	{
 		id = "fuel_efficiency",
 		trackId = "engine",
 		name = "Fuel Efficiency",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.62,
-		perLevelDelta = 0.036, -- asymptotic reduction, capped strictly below break-even
+		perLevelDelta = 0.022, -- asymptotic reduction, capped strictly below break-even
 		asymptoteCap = 0.24,
 	},
 	{
 		id = "throttle_power",
 		trackId = "engine",
 		name = "Throttle Power",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.60,
-		perLevelDelta = 5.0, -- +5.0 studs/s per level (56 -> 106)
+		perLevelDelta = 3.0, -- +3.0 studs/s per level (56 -> 116)
 	},
 	{
 		id = "cell_potency",
 		trackId = "engine",
 		name = "Fuel Cell Potency",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.62,
-		perLevelDelta = 0.05, -- +5% per level (capped <= +35%)
+		perLevelDelta = 0.03, -- capped at +35%
 		asymptoteCap = 0.35,
 	},
 
@@ -400,48 +482,48 @@ balance.UPGRADE_LINES = {
 		id = "max_integrity",
 		trackId = "hull",
 		name = "Max Hull Integrity",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.58,
-		perLevelDelta = 28, -- 100 -> 380
+		perLevelDelta = 16, -- 100 -> 420
 	},
 	{
 		id = "flat_armor",
 		trackId = "hull",
 		name = "Flat Armor",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.65, -- v2.3 Row 2/226: meaningful armor without zeroing heavy hits
+		perLevelDelta = 0.38, -- meaningful armor without zeroing heavy hits
 	},
 	{
 		id = "heavy_plating",
 		trackId = "hull",
 		name = "Stone & Steel Plating",
-		maxLevel = 10,
-		baseCost = 45,
+		maxLevel = 20,
+		baseCost = 63,
 		costGrowth = 1.64,
-		perLevelDelta = 0.042, -- % reduction on stone/steel hull cost
+		perLevelDelta = 0.026, -- % reduction on stone/steel hull cost
 		asymptoteCap = 0.38,
 	},
 	{
 		id = "shield_potency",
 		trackId = "hull",
 		name = "Shield Cell Potency",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.60,
-		perLevelDelta = 0.065,
+		perLevelDelta = 0.04,
 		asymptoteCap = 0.65,
 	},
 	{
 		id = "hull_regen",
 		trackId = "hull",
 		name = "Nano-Hull Patch",
-		maxLevel = 8,
-		baseCost = 80,
+		maxLevel = 20,
+		baseCost = 112,
 		costGrowth = 1.68,
-		perLevelDelta = 0.055, -- v2.3 Row 2/226: nerfed regen (max ~0.32/s) so Hull Zero is a real threat
+		perLevelDelta = 0.035, -- nerfed regen (max ~0.28/s + tier bonus) so Hull Zero is a real threat
 		asymptoteCap = 0.32,
 	},
 
@@ -450,46 +532,46 @@ balance.UPGRADE_LINES = {
 		id = "mass_class",
 		trackId = "warhead",
 		name = "Warhead Mass Class",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.62,
-		perLevelDelta = 0.35, -- 1.0 -> 4.5 (unlocks stone at lvl 3, steel at lvl 6)
+		perLevelDelta = 0.18, -- 1.0 -> 4.6 (unlocks stone early, steel mid-track)
 	},
 	{
 		id = "splash_radius",
 		trackId = "warhead",
 		name = "Splash Blast Radius",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.62,
-		perLevelDelta = 1.4, -- studs of AoE collapse
+		perLevelDelta = 0.55, -- studs of AoE collapse per level (0 -> 11)
 	},
 	{
 		id = "weak_point_mult",
 		trackId = "warhead",
 		name = "Core & Weak-Point Focus",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.12, -- +12% precision multiplier per level
+		perLevelDelta = 0.06, -- +6% precision multiplier per level
 	},
 	{
 		id = "ricochet_mastery",
 		trackId = "warhead",
 		name = "Ricochet Mastery",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 1.0, -- bounces, energy retention & ricochet damage %
+		perLevelDelta = 0.09, -- ricochet damage % per level (bounces/retention in TrackSystem.computeStats)
 	},
 	{
 		id = "penetration",
 		trackId = "warhead",
 		name = "Glass/Wood Penetration",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.58,
-		perLevelDelta = 0.04, -- reduces velocity loss through glass/wood
+		perLevelDelta = 0.025, -- reduces velocity loss through glass/wood
 		asymptoteCap = 0.35,
 	},
 
@@ -498,37 +580,37 @@ balance.UPGRADE_LINES = {
 		id = "turn_rate",
 		trackId = "guidance",
 		name = "Steering Fins",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.56,
-		perLevelDelta = 3.2,
+		perLevelDelta = 2.0,
 	},
 	{
 		id = "throttle_response",
 		trackId = "guidance",
 		name = "Throttle Response",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.58,
-		perLevelDelta = 0.12,
+		perLevelDelta = 0.08,
 	},
 	{
 		id = "magnet_radius",
 		trackId = "guidance",
 		name = "Pickup Magnet Radius",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 1.25, -- widens catch zone without moving slots
+		perLevelDelta = 0.8, -- widens catch zone without moving slots
 	},
 	{
 		id = "air_brake",
 		trackId = "guidance",
 		name = "Air-Brake Thrusters",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.06,
+		perLevelDelta = 0.04,
 		asymptoteCap = 0.50,
 	},
 } :: { UpgradeLineDef }
@@ -538,62 +620,137 @@ for _, line in balance.UPGRADE_LINES do
 	balance.UPGRADE_LINES_BY_ID[line.id] = line
 end
 
+-- FP4 row 28: exponential upgrade cost anchors for a scale-1.0 line
+-- (tank_capacity / max_integrity / mass_class / turn_rate, baseCost 35).
+-- Price of the NEXT level: Lv1=35, Lv5=450, Lv10=4,500, Lv15=25,000,
+-- Lv20=120,000 RBL. Other lines scale by (baseCost / 35).
+-- TrackSystem.getUpgradeCost interpolates geometrically between anchors.
+balance.UPGRADE_COST_ANCHORS = {
+	{ level = 1, cost = 35 },
+	{ level = 5, cost = 450 },
+	{ level = 10, cost = 4500 },
+	{ level = 15, cost = 25000 },
+	{ level = 20, cost = 120000 },
+}
+
 balance.TIER_BEHAVIORS = {
+	-- FP4 row 32: four qualitative behaviors per track, spaced across the
+	-- full track at track-level sums 8 / 18 / 30 / 40 (was: everything by 12).
+	-- ENGINE (max 80)
 	{
 		id = "engine_afterburner",
 		trackId = "engine",
 		name = "Afterburner",
 		description = "High-throttle flight gains +12% speed at reduced burn penalty.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "engine_efficient_coast",
+		trackId = "engine",
+		name = "Efficient Coast",
+		description = "Coasting at low throttle (under 65%) burns 15% less fuel.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "engine_surge_tanks",
+		trackId = "engine",
+		name = "Surge Tanks",
+		description = "Auxiliary surge tanks: +25% fuel capacity.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "engine_thermal_surge",
 		trackId = "engine",
 		name = "Thermal Surge",
 		description = "Thermal updrafts restore extra lift and burst speed.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
+	-- HULL (max 100)
 	{
 		id = "hull_ablative",
 		trackId = "hull",
 		name = "Ablative Plating",
 		description = "First stone impact each run costs zero hull integrity.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "hull_second_skin",
+		trackId = "hull",
+		name = "Second Skin",
+		description = "Shield cells restore 35% more integrity.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "hull_regen_boost",
+		trackId = "hull",
+		name = "Nano Surge",
+		description = "Nano-Hull Patch regenerates +0.15 integrity/sec faster.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "hull_reactive_shell",
 		trackId = "hull",
 		name = "Reactive Shell",
-		description = "Breaking stone or steel refunds 8% of hull impact cost (max 3 HP).",
-		requiredTrackLevelSum = 12,
+		description = "Breaking stone or steel refunds 8% of hull impact cost (capped).",
+		requiredTrackLevelSum = 40,
 	},
+	-- WARHEAD (max 100)
 	{
 		id = "warhead_shockwave",
 		trackId = "warhead",
 		name = "Shockwave",
 		description = "First impact each run emits a collapsing shockwave pulse.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "warhead_heavy_payload",
+		trackId = "warhead",
+		name = "Heavy Payload",
+		description = "Core warhead mass: +0.5 Mass Class.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "warhead_splash_amplify",
+		trackId = "warhead",
+		name = "Splash Amplifier",
+		description = "Amplified blast coils: +3 studs splash radius.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "warhead_ignition",
 		trackId = "warhead",
 		name = "Ignition",
 		description = "High-speed wood strikes ignite for bonus burn damage.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
+	-- GUIDANCE (max 80)
 	{
 		id = "guidance_vectored",
 		trackId = "guidance",
 		name = "Vectored Assist",
 		description = "Post-deflection heading assist makes ricochet lines flyable.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "guidance_wide_magnet",
+		trackId = "guidance",
+		name = "Wide Magnet",
+		description = "Sweep coils widen the pickup magnet by +4 studs.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "guidance_snap_turn",
+		trackId = "guidance",
+		name = "Snap Turn",
+		description = "Overdriven steering vanes: +12 turn rate.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "guidance_core_lock",
 		trackId = "guidance",
 		name = "Core Lock",
 		description = "Air-braking nudges alignment toward nearby cores.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
 } :: { TierBehaviorDef }
 
@@ -602,16 +759,54 @@ balance.LOADOUTS = {
 	EXTRA_PASS_SLOTS = 4, -- Total 6 with Extra Build Loadout Slots pass
 }
 
+-- FP4 row 187: Garage RESET / RESPEC. Respeccing refunds the Rubble invested
+-- in the four tracks minus a small fee (10% of invested value), so players
+-- can freely experiment with Ram vs. Ricochet vs. Speed builds. The fee is
+-- charged from current Rubble; nothing is mutated when it cannot be paid.
+balance.GARAGE_RESPEC = {
+	FEE_FRACTION = 0.10,
+}
+
 --------------------------------------------------------------------------------
 -- Meta: Demolition Contracts, CONDEMN, Course of the Day (BRIEF §6.10)
 --------------------------------------------------------------------------------
 balance.CONDEMN = {
-	LIFETIME_DAMAGE_THRESHOLD = 45000, -- unlocks CONDEMN prestige
+	-- FP4 row 41: CONDEMN requires ~45-60 minutes of real progression. The
+	-- damage threshold is calibrated against Slice 2a centre-line damage
+	-- volumes (starter runs deal a few thousand damage; median builds deal
+	-- tens of thousands), and the lifetime-run floor makes the time gate
+	-- hold even for splash-cascade farming. Each level raises every track
+	-- line's level cap by TRACK_CAP_BONUS_PER_LEVEL and unlocks the next
+	-- aura in AURA_IDS.
+	LIFETIME_DAMAGE_THRESHOLD = 750000, -- lifetime damage required per CONDEMN level (level N needs N x this)
+	MIN_LIFETIME_RUNS = 25, -- lifetime runs required per CONDEMN level (~45-60 min of play incl. hub time)
 	MULTIPLIER_PER_LEVEL = 0.25, -- permanent +25% Rubble per level
+	TRACK_CAP_BONUS_PER_LEVEL = 5, -- +5 levels per track line per CONDEMN level (20 -> 25 at Lv1)
+	BASE_TRACK_CAP = 20,
+	AURA_IDS = {
+		"condemn_ember",
+		"condemn_gold",
+		"condemn_crimson",
+		"condemn_azure",
+		"condemn_violet",
+		"condemn_rainbow",
+		"condemn_void",
+		"condemn_starborn",
+		"condemn_apex",
+		"condemn_eternal",
+	},
 }
 
 balance.CONTRACTS = {
 	ACTIVE_COUNT = 3, -- BRIEF §6.10 always 3 active Contracts
+	-- FP4 rows 33/34: ONE bounded progression scale, applied exactly once
+	-- when a Contract is issued and locked into its stored rewardRubble.
+	-- Fresh profile scale=1 (rewards 55-150 RBL), median build ~5.2
+	-- (286-780 RBL), high-CONDEMN capped at 27 (1,485-4,050 RBL).
+	PROG_PER_LEVEL = 0.06,
+	PROG_CAP = 4.2,
+	CONDEMN_PER_LEVEL = 0.9,
+	MAX_TIER_SCALE = 27,
 	TEMPLATES = {
 		{
 			id = "shatter_glass_25",
@@ -670,6 +865,13 @@ balance.CONTRACTS = {
 			title = "Destroy 2 High-Value Cores",
 		},
 		{
+			id = "finish_race_1",
+			metric = "races_finished",
+			target = 1,
+			rewardRubble = 80,
+			title = "Finish 1 FFA or 2v2 Race",
+		},
+		{
 			id = "fly_distance_1500",
 			metric = "single_run_distance",
 			target = 1500,
@@ -682,7 +884,46 @@ balance.CONTRACTS = {
 balance.COTD = {
 	DAILY_SCORE_THRESHOLD = 3500,
 	DAILY_THRESHOLD_RUBBLE = 250,
+	-- FP4 row 44: participation reward — beat this distance on today's
+	-- Daily Course (once per UTC day) for a flat Rubble burst, tracked on
+	-- the Daily Course end screen.
+	PARTICIPATION_DISTANCE_METERS = 1000,
+	PARTICIPATION_RUBBLE = 500,
 	TOP_10_FLAIR_ID = "flair_cotd_top10",
+}
+
+-- FP4 row 53: FIRST WIN OF THE DAY — the first Race win OR Daily Course run
+-- of each UTC day pays an extra amount equal to that run's payout (2x total).
+balance.FIRST_WIN_OF_DAY = {
+	MULTIPLIER = 2.0,
+}
+
+-- FP4 Section 3 (rows 56-90): Shared-Course Multiplayer Races overhaul.
+-- Sprint races finish at a checkered arch (row 67); Blitz races are a
+-- 90-second score attack. Placement bonuses (row 59): FFA 1st/2nd/3rd pay
+-- +500/+250/+100 RBL; each winning 2v2 teammate takes WINNING_TEAM_BONUS.
+balance.RACES = {
+	FINISH_DISTANCE_METERS = 2000,
+	BLITZ_SECONDS = 90,
+	COUNTDOWN_SECONDS = 3,
+	LOBBY_BACKFILL_SECONDS = 15,
+	MAX_RACERS = 6,
+	FFA_TARGET_RACERS = 4,
+	TEAM_TARGET_RACERS = 4,
+	LANE_SPACING_STUDS = 11,
+	PLACEMENT_BONUS_FFA = { 500, 250, 100 },
+	WINNING_TEAM_BONUS_2V2 = 250,
+	WRECK_ORB_LIFETIME_SECONDS = 8,
+	RACE_STREAK_PER_RACE_MULT = 0.10, -- row 83: +10% Rubble per consecutive race in the same lobby
+	RACE_STREAK_MAX_MULT = 0.50, -- streak bonus caps at +50%
+	-- Row 61: AI Bot Racers for SOLO / BOT PRACTICE and lobby backfill.
+	BOT_DEFS = {
+		{ userId = -101, name = "Bot_Apex", skill = 0.9 },
+		{ userId = -102, name = "Bot_Viper", skill = 0.75 },
+		{ userId = -103, name = "Bot_Blaze", skill = 0.6 },
+	},
+	-- Row 80: quick-emote pings on the Race Podium.
+	EMOTES = { "GG!", "REMATCH!", "NICE SHOT!" },
 }
 
 --------------------------------------------------------------------------------
@@ -698,8 +939,10 @@ export type MonetizationItem = {
 	productId: number, -- 0 placeholder until Creator Hub Stage 5
 	grantsPower: boolean, -- MUST ALWAYS BE FALSE (BRIEF §5 L6)
 	scaleRunMultiple: number?, -- for dynamically scaled Rubble packs
+	benefitBullets: { string }?, -- Game Pass benefit bullets (Fix Pass 4 row 14)
 	cosmeticSlot: string?, -- "skin" | "trail" | "shatter_fx" | "audio_fx"
 	cosmeticId: string?,
+	rarity: string?, -- FP4 row 199: rare/epic/legendary/mythic (cosmetics)
 }
 
 balance.MONETIZATION = {
@@ -713,6 +956,10 @@ balance.MONETIZATION = {
 		launchWeekPriceRobux = 149,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"Permanent 2x Rubble on every run payout",
+			"Applies to pickups & end-of-run bonuses",
+		},
 	},
 	pass_vip = {
 		id = "pass_vip",
@@ -722,6 +969,11 @@ balance.MONETIZATION = {
 		priceRobux = 149,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"VIP chat tag & gold hub aura",
+			"Daily Rubble bonus & VIP rocket pad",
+			"Style only — zero gameplay power",
+		},
 	},
 	pass_extra_loadouts = {
 		id = "pass_extra_loadouts",
@@ -731,6 +983,10 @@ balance.MONETIZATION = {
 		priceRobux = 119,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"Unlock +4 Build Loadout slots (6 total)",
+			"2 free presets included — swap builds in 1 tap",
+		},
 	},
 
 	-- Dev Products (Speed / Social / Guarded Continue)
@@ -782,6 +1038,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "skin",
 		cosmeticId = "hazard_stripe",
+		rarity = "rare",
 	},
 	cos_skin_chrome = {
 		id = "cos_skin_chrome",
@@ -793,6 +1050,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "skin",
 		cosmeticId = "chrome",
+		rarity = "epic",
 	},
 	cos_skin_gold = {
 		id = "cos_skin_gold",
@@ -804,6 +1062,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "skin",
 		cosmeticId = "gold",
+		rarity = "legendary",
 	},
 	cos_trail_flame = {
 		id = "cos_trail_flame",
@@ -815,6 +1074,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "trail",
 		cosmeticId = "flame",
+		rarity = "rare",
 	},
 	cos_trail_plasma = {
 		id = "cos_trail_plasma",
@@ -826,6 +1086,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "trail",
 		cosmeticId = "plasma",
+		rarity = "epic",
 	},
 	cos_shatter_comic = {
 		id = "cos_shatter_comic",
@@ -837,10 +1098,11 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "shatter_fx",
 		cosmeticId = "comic_boom",
+		rarity = "epic",
 	},
 	cos_shatter_neon = {
 		id = "cos_shatter_neon",
-		name = "Neon Grid Shatter FX",
+		name = "Neon Cyber Grid FX",
 		kind = "devproduct",
 		category = "cosmetic",
 		priceRobux = 149,
@@ -848,6 +1110,7 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "shatter_fx",
 		cosmeticId = "neon_grid",
+		rarity = "legendary",
 	},
 	cos_audio_airhorn = {
 		id = "cos_audio_airhorn",
@@ -859,9 +1122,170 @@ balance.MONETIZATION = {
 		grantsPower = false,
 		cosmeticSlot = "audio_fx",
 		cosmeticId = "airhorn",
+		rarity = "rare",
 	},
 
-	-- Dynamically Scaled Rubble Packs (BRIEF §8: 9-299 R$, never flat obsolete)
+	-- FP4 rows 195-198: expanded cosmetic catalog (productId = 0
+	-- placeholders until Creator Hub, row 13b; prices in the row-212
+	-- sweet spots). Diamond-free: style only, zero power.
+	cos_skin_stealth = {
+		id = "cos_skin_stealth",
+		name = "Chrome Stealth Skin",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 149,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "skin",
+		cosmeticId = "chrome_stealth",
+		rarity = "epic",
+	},
+	cos_skin_magma = {
+		id = "cos_skin_magma",
+		name = "Magma Lava Skin",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 199,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "skin",
+		cosmeticId = "magma_lava",
+		rarity = "legendary",
+	},
+	cos_skin_cyber = {
+		id = "cos_skin_cyber",
+		name = "Cyber Neon Skin",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 199,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "skin",
+		cosmeticId = "cyber_neon",
+		rarity = "legendary",
+	},
+	cos_skin_shark = {
+		id = "cos_skin_shark",
+		name = "Shark Mouth Skin",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 129,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "skin",
+		cosmeticId = "shark_mouth",
+		rarity = "epic",
+	},
+	cos_trail_embers = {
+		id = "cos_trail_embers",
+		name = "Flame Embers Trail",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 49,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "trail",
+		cosmeticId = "embers",
+		rarity = "rare",
+	},
+	cos_trail_rainbow = {
+		id = "cos_trail_rainbow",
+		name = "Rainbow Prism Ribbon Trail",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 179,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "trail",
+		cosmeticId = "rainbow_prism",
+		rarity = "mythic",
+	},
+	cos_trail_gold = {
+		id = "cos_trail_gold",
+		name = "Golden Sparkles Trail",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 99,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "trail",
+		cosmeticId = "golden_sparkles",
+		rarity = "epic",
+	},
+	cos_trail_smoke = {
+		id = "cos_trail_smoke",
+		name = "Dark Smoke & Lightning Trail",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 129,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "trail",
+		cosmeticId = "smoke_lightning",
+		rarity = "epic",
+	},
+	cos_fx_shockwave = {
+		id = "cos_fx_shockwave",
+		name = "Golden Shockwave FX",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 149,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "shatter_fx",
+		cosmeticId = "golden_shockwave",
+		rarity = "legendary",
+	},
+	cos_fx_confetti = {
+		id = "cos_fx_confetti",
+		name = "Party Confetti FX",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 99,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "shatter_fx",
+		cosmeticId = "party_confetti",
+		rarity = "rare",
+	},
+	cos_audio_jet = {
+		id = "cos_audio_jet",
+		name = "Jet Afterburner Pack",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 59,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "audio_fx",
+		cosmeticId = "jet_afterburner",
+		rarity = "epic",
+	},
+	cos_audio_plasma = {
+		id = "cos_audio_plasma",
+		name = "Sci-Fi Plasma Hum Pack",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 49,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "audio_fx",
+		cosmeticId = "plasma_hum",
+		rarity = "rare",
+	},
+	cos_audio_train = {
+		id = "cos_audio_train",
+		name = "Train Whistle Pack",
+		kind = "devproduct",
+		category = "cosmetic",
+		priceRobux = 39,
+		productId = 0,
+		grantsPower = false,
+		cosmeticSlot = "audio_fx",
+		cosmeticId = "train_whistle",
+		rarity = "rare",
+	},
+
+	-- Dynamically Scaled Rubble Packs (BRIEF §8 Robux band, never flat obsolete)
 	rubble_pack_small = {
 		id = "rubble_pack_small",
 		name = "Small Rubble Crate",
@@ -870,7 +1294,7 @@ balance.MONETIZATION = {
 		priceRobux = 19,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 3,
+		scaleRunMultiple = 10,
 	},
 	rubble_pack_medium = {
 		id = "rubble_pack_medium",
@@ -880,7 +1304,7 @@ balance.MONETIZATION = {
 		priceRobux = 79,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 12,
+		scaleRunMultiple = 30,
 	},
 	rubble_pack_large = {
 		id = "rubble_pack_large",
@@ -890,7 +1314,7 @@ balance.MONETIZATION = {
 		priceRobux = 249,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 40,
+		scaleRunMultiple = 100,
 	},
 } :: { [string]: MonetizationItem }
 
@@ -912,6 +1336,10 @@ balance.IMPULSE_2X_THIS_RUN = {
 }
 
 balance.REDEEM_CODES = {
+	-- FP4 row 202: launch codes for the experience description / socials.
+	LAUNCH = { rubble = 100, cosmeticSlot = nil, cosmeticId = nil },
+	ROCKET = { rubble = 150, cosmeticSlot = nil, cosmeticId = nil },
+	DEMOLISH = { rubble = 250, cosmeticSlot = nil, cosmeticId = nil },
 	ROCKETDAY = { rubble = 120, cosmeticSlot = nil, cosmeticId = nil },
 	DEMOLISH21 = { rubble = 200, cosmeticSlot = "trail", cosmeticId = "embers" },
 }
@@ -921,31 +1349,61 @@ balance.LIVE_OPS_UPDATES = {
 	{
 		id = "update_01_skyway_overpass",
 		name = "Skyway Overpass",
+		week = 2,
+		theme = "volcano_industrial_skyway",
+		description = "Week 2: Volcano/Industrial Skyway Overpass course pack - new skyway_arch + glass_tunnel archetypes over a magma-lit industrial skyway, plus Plasma Trail and Neon Shatter FX cosmetics.",
+		highlights = {
+			"skyway_arch archetype",
+			"glass_tunnel archetype",
+			"cos_trail_plasma",
+			"cos_shatter_neon",
+		},
 		archetypePack = { "skyway_arch", "glass_tunnel" },
-		cosmeticIds = { "cos_trail_plasma", "cos_shatter_neon" },
+		cosmeticIds = {
+			"cos_trail_plasma",
+			"cos_shatter_neon",
+			"cos_trail_rainbow",
+			"cos_fx_confetti",
+		},
 	},
 	{
 		id = "update_02_refinery_blast",
 		name = "Refinery Blast",
+		week = 4,
+		theme = "refinery_boss_landmark",
+		description = "Week 4: Refinery Blast - a Giant Boss Landmark Core event built around an oversized refinery tank-farm core, fuel_refinery + thermal_chimney archetypes, and Magma/Cyber skins with the Jet audio pack.",
+		highlights = {
+			"giant_boss_landmark_core",
+			"fuel_refinery archetype",
+			"thermal_chimney archetype",
+			"cos_skin_magma",
+			"cos_skin_cyber",
+		},
 		archetypePack = { "fuel_refinery", "thermal_chimney" },
-		cosmeticIds = { "cos_skin_gold", "cos_audio_airhorn" },
+		cosmeticIds = {
+			"cos_skin_gold",
+			"cos_audio_airhorn",
+			"cos_skin_magma",
+			"cos_audio_jet",
+			"cos_skin_cyber",
+		},
 	},
 }
 
 -- v2.3 Row 88: Contract Streak Bonus (every 3 completed contracts -> scaled Rubble Crate)
 balance.CONTRACT_STREAK = {
 	TARGET_COUNT = 3,
-	BASE_BONUS_RUBBLE = 500,
+	BASE_BONUS_RUBBLE = 150, -- FP4 row 34: streak bonus = 150 x tierScale (was flat 500 + tierScale)
 }
 
 -- v2.3 Row 236: 7-Day Daily Login Reward Streak culminating in Day-7 exclusive skin
 balance.DAILY_LOGIN_REWARDS = {
-	{ day = 1, rubble = 75, label = "+75 R" },
-	{ day = 2, rubble = 125, label = "+125 R" },
-	{ day = 3, rubble = 200, label = "+200 R" },
-	{ day = 4, rubble = 275, label = "+275 R" },
-	{ day = 5, rubble = 350, label = "+350 R" },
-	{ day = 6, rubble = 450, label = "+450 R" },
+	{ day = 1, rubble = 75, label = "+75 RBL" },
+	{ day = 2, rubble = 125, label = "+125 RBL" },
+	{ day = 3, rubble = 200, label = "+200 RBL" },
+	{ day = 4, rubble = 275, label = "+275 RBL" },
+	{ day = 5, rubble = 350, label = "+350 RBL" },
+	{ day = 6, rubble = 450, label = "+450 RBL" },
 	{
 		day = 7,
 		rubble = 600,
@@ -968,6 +1426,19 @@ export type MilestoneDef = {
 }
 
 local milestones: { MilestoneDef } = {
+	-- FP4 rows 42/43: distance ladder 500 -> 1,000 -> 2,000 -> 3,500 ->
+	-- 5,000 -> 10,000m, each paying a tangible Rubble burst (plus exclusive
+	-- cosmetics on the bigger rungs; badgeId stays 0 until Creator Hub).
+	{
+		id = "dist_500",
+		name = "First 500m",
+		metric = "best_distance",
+		target = 500,
+		badgeId = 0,
+		rewardRubble = 50,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+	},
 	{
 		id = "dist_1000",
 		name = "First 1,000m",
@@ -975,8 +1446,29 @@ local milestones: { MilestoneDef } = {
 		target = 1000,
 		badgeId = 0,
 		rewardRubble = 150,
-		cosmeticSlot = nil,
-		cosmeticId = nil,
+		-- FP4 row 203: the 1,000m Pilot Skin (free milestone cosmetic).
+		cosmeticSlot = "skin",
+		cosmeticId = "milestone_pilot",
+	},
+	{
+		id = "dist_2000",
+		name = "2,000m Club",
+		metric = "best_distance",
+		target = 2000,
+		badgeId = 0,
+		rewardRubble = 300,
+		cosmeticSlot = "skin",
+		cosmeticId = "milestone_ace",
+	},
+	{
+		id = "dist_3500",
+		name = "3,500m Club",
+		metric = "best_distance",
+		target = 3500,
+		badgeId = 0,
+		rewardRubble = 450,
+		cosmeticSlot = "trail",
+		cosmeticId = "skyline_streak",
 	},
 	{
 		id = "dist_5000",
@@ -987,6 +1479,16 @@ local milestones: { MilestoneDef } = {
 		rewardRubble = 500,
 		cosmeticSlot = "trail",
 		cosmeticId = "neon_streak",
+	},
+	{
+		id = "dist_10000",
+		name = "10,000m Apex Legend",
+		metric = "best_distance",
+		target = 10000,
+		badgeId = 0,
+		rewardRubble = 1500,
+		cosmeticSlot = "skin",
+		cosmeticId = "apex_legend",
 	},
 	{
 		id = "cores_100",
@@ -1020,5 +1522,178 @@ local milestones: { MilestoneDef } = {
 	},
 }
 balance.MILESTONES = milestones
+
+-- FP4 rows 39/40: Rocket Specialization Cores. Exactly ONE core is active
+-- per Build Loadout (stored on the loadout + profile.ActiveSpecialization).
+-- Each core boosts its build axis and taxes another stat, so the four
+-- builds (Endurance / Ram / Ricochet / Speed) cannot collapse into one
+-- omni-rocket. Effects are applied in TrackSystem.computeStats.
+export type SpecializationDef = {
+	id: string,
+	name: string,
+	build: string, -- "Endurance" | "Ram" | "Ricochet" | "Speed"
+	trackId: string,
+	description: string,
+}
+
+balance.SPECIALIZATIONS = {
+	{
+		id = "marathon",
+		name = "Marathon Core",
+		build = "Endurance",
+		trackId = "engine",
+		description = "+20% fuel capacity, -6% cruise speed, +8% fuel burn. Fly far, hit soft.",
+	},
+	{
+		id = "juggernaut",
+		name = "Juggernaut Core",
+		build = "Ram",
+		trackId = "warhead",
+		description = "+0.7 Mass Class, +2.5 flat armor, -8% cruise speed, -10% turn rate. Hit like a truck, steer like one too.",
+	},
+	{
+		id = "pinball",
+		name = "Pinball Core",
+		build = "Ricochet",
+		trackId = "warhead",
+		description = "+35% ricochet damage, +2 ricochet bounces, -0.5 Mass Class, splash halved. Glance, don't smash.",
+	},
+	{
+		id = "afterburner",
+		name = "Afterburner Core",
+		build = "Speed",
+		trackId = "engine",
+		description = "+12% cruise speed, +20% throttle response, +15% fuel burn, -8% turn rate. Fast and thirsty.",
+	},
+} :: { SpecializationDef }
+
+balance.SPECIALIZATIONS_BY_ID = {} :: { [string]: SpecializationDef }
+for _, spec in balance.SPECIALIZATIONS do
+	balance.SPECIALIZATIONS_BY_ID[spec.id] = spec
+end
+
+-- FP4 row 47: endgame Rubble sinks for maxed-out players. Rubble (earned in
+-- game, never Robux) buys Master-tier cosmetics only — style, zero power.
+-- Cosmetic Crates grant the first pool cosmetic the player does not own yet
+-- (deterministic, never a dupe charge); Master items are direct purchases.
+export type SinkGrantDef = {
+	slot: string, -- "skin" | "trail" | "shatter_fx" | "audio_fx"
+	id: string,
+}
+
+export type EndgameSinkDef = {
+	id: string,
+	name: string,
+	kind: "crate" | "cosmetic",
+	description: string,
+	costRubble: number,
+	cosmeticSlot: string?,
+	cosmeticId: string?,
+	grantsPool: { SinkGrantDef }?,
+}
+
+balance.ENDGAME_SINKS = {
+	{
+		id = "cosmetic_crate",
+		name = "Master Cosmetic Crate",
+		kind = "crate",
+		description = "Unlocks a Master cosmetic you don't own yet. Style only — zero power!",
+		costRubble = 25000,
+		grantsPool = {
+			{ slot = "skin", id = "void_master" },
+			{ slot = "trail", id = "prism_master" },
+			{ slot = "shatter_fx", id = "master_burst" },
+			{ slot = "audio_fx", id = "master_horn" },
+		},
+	},
+	{
+		id = "master_skin_void",
+		name = "Void Master Skin",
+		kind = "cosmetic",
+		description = "Black-chrome Master skin with glowing seams. Style only — zero power!",
+		costRubble = 75000,
+		cosmeticSlot = "skin",
+		cosmeticId = "void_master",
+	},
+	{
+		id = "master_trail_prism",
+		name = "Prism Master Trail",
+		kind = "cosmetic",
+		description = "Rainbow-prism Master trail. Style only — zero power!",
+		costRubble = 50000,
+		cosmeticSlot = "trail",
+		cosmeticId = "prism_master",
+	},
+	{
+		id = "master_fx_burst",
+		name = "Master Burst Shatter FX",
+		kind = "cosmetic",
+		description = "Golden Master starburst shatter FX. Style only — zero power!",
+		costRubble = 50000,
+		cosmeticSlot = "shatter_fx",
+		cosmeticId = "master_burst",
+	},
+} :: { EndgameSinkDef }
+
+balance.ENDGAME_SINKS_BY_ID = {} :: { [string]: EndgameSinkDef }
+for _, sink in balance.ENDGAME_SINKS do
+	balance.ENDGAME_SINKS_BY_ID[sink.id] = sink
+end
+
+--------------------------------------------------------------------------------
+-- FP4 Section 11 (rows 317-320, 325): launch listing config.
+-- Creator Hub clicks (product creation, maturity questionnaire, asset
+-- upload) are Michael manual steps: everything code-side lives here and in
+-- LaunchReadiness.lua; productId fields stay 0 placeholders until then.
+--------------------------------------------------------------------------------
+balance.LAUNCH = {
+	EXPERIENCE_NAME = "Demolition Day",
+	MATURITY = {
+		ratingLabel = "Ages 9+",
+		contentMaturity = "Mild",
+		violence = "Mild - comic, bloodless destruction of empty structures, vehicles and props; no people are targeted or harmed",
+		bloodAndGore = "None - no blood or gore",
+		horror = "None - no horror or frightening imagery",
+		language = "None in game content; the only player-entered text (loadout names) is server-filtered and charset-limited",
+		gambling = "None - no gambling mechanics and no random-item purchases; spendable packs grant a known amount of Rubble",
+		purchases = "Yes - optional Robux game passes, developer products and cosmetics (speed, style and convenience only; never track levels, tiers or permanent power)",
+		userGeneratedContent = "Loadout names only; filtered with TextService:FilterStringAsync on the server before they are saved",
+		privateCommunication = "None - there is no player chat input in the experience",
+		locationSharing = "None",
+	},
+	EXPERIENCE_DESCRIPTION = "DEMOLITION DAY - THE ENDLESS ROCKET RUN!\n\n"
+		.. "Blast off in a scrappy cardboard rocket and steer down an endless canyon of towers, cores and propane depots! Endless Rocket Runs, 4 Upgrade Tracks, a Daily Course, and 2v2 & FFA Races on a shared course - first hit claims the building, so steal your rival's targets!\n\n"
+		.. "Smash glass storefronts, splinter wood frames and ram stone towers to build your Destruction Chain up to 5X. Grab Fuel Cells to fly further, ride Thermal Updrafts to save fuel, and detonate tankers for big Rubble. Your rocket visibly morphs as Engine, Hull, Warhead and Guidance level up!\n\n"
+		.. "Fly the Daily Course on an equal maxed loaner rocket, chase holographic distance gates, complete Demolition Contracts, and CONDEMN to prestige for a permanent Rubble bonus.\n\n"
+		.. "Launch Redeem Codes: LAUNCH (100 Rubble), ROCKET (150 Rubble), DEMOLISH (250 Rubble). Type a code in the Hub code box to claim it!\n\n"
+		.. "How far can you fly before the tank runs dry? Ages 9+ comic demolition fun!",
+	LAUNCH_REDEEM_CODES = { "LAUNCH", "ROCKET", "DEMOLISH" },
+	DISCOVERY_ASSETS = {
+		{
+			id = "icon_square",
+			kind = "icon",
+			file = "renders/discovery/final/icon-512.png",
+			width = 512,
+			height = 512,
+			title = "DEMOLITION DAY rocket smashing a brick building",
+		},
+		{
+			id = "thumbnail_hero_run",
+			kind = "thumbnail",
+			file = "renders/discovery/final/thumbnail-1-cover.png",
+			width = 1920,
+			height = 1080,
+			title = "Hero Endless Rocket Run",
+		},
+		{
+			id = "thumbnail_races",
+			kind = "thumbnail",
+			file = "renders/discovery/final/thumbnail-2-races.png",
+			width = 1920,
+			height = 1080,
+			title = "2v2 & FFA Multiplayer Races",
+		},
+	},
+}
 
 return balance

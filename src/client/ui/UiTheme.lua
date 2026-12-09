@@ -14,12 +14,16 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
+local CurrencyFormat =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local UiTheme = {}
 
 -- Consistent v2.2 color-coded system (Row 13):
 -- Orange = Engine/Fuel | Cyan = Hull/Shield | Red = Warhead/Chain
--- Green = Guidance/Buy/Launch | Purple = Robux/Premium
+-- Green = Guidance/Buy/Launch | Purple = Robux/Premium (Fix Pass 4 rows 3/22:
+-- purple is reserved strictly for Robux purchase buttons, never Rubble UI)
 UiTheme.COLORS = {
 	BG_DARK = Color3.fromRGB(11, 18, 32),
 	PANEL_NAVY = Color3.fromRGB(22, 33, 52),
@@ -51,9 +55,13 @@ UiTheme.COLORS = {
 	GREEN = Color3.fromRGB(34, 196, 94),
 	GREEN_DARK = Color3.fromRGB(18, 98, 52),
 
-	-- Purple: Robux / Premium
+	-- Purple: Robux / Premium ONLY (Fix Pass 4 rows 3/22 — Robux theme)
 	PURPLE = Color3.fromRGB(152, 56, 238),
 	PURPLE_DARK = Color3.fromRGB(88, 28, 146),
+	ROBUX = Color3.fromRGB(152, 56, 238),
+	ROBUX_DARK = Color3.fromRGB(88, 28, 146),
+	ROBUX_STROKE = Color3.fromRGB(224, 184, 255),
+	ROBUX_TEAL = Color3.fromRGB(32, 214, 196),
 
 	-- Gold / Blue accents
 	GOLD = Color3.fromRGB(252, 212, 44),
@@ -88,6 +96,30 @@ function UiTheme.setModalBlur(enabled: boolean, size: number?)
 		blur.Enabled = true
 	elseif existing ~= nil and existing:IsA("BlurEffect") then
 		existing.Enabled = false
+	end
+end
+
+-- FP4 row 189: closing a modal eases the backdrop blur away instead of
+-- popping it off (the abrupt blur cut read as a black flash on mobile).
+function UiTheme.setModalBlurAnimated(enabled: boolean, size: number?)
+	if enabled then
+		UiTheme.setModalBlur(true, size)
+		return
+	end
+	local existing = Lighting:FindFirstChild("ModalBackdropBlur")
+	if existing ~= nil and existing:IsA("BlurEffect") then
+		local blur = existing :: BlurEffect
+		task.spawn(function()
+			local from = blur.Size
+			local steps = 6
+			for i = 1, steps do
+				blur.Size = from * (1 - i / steps)
+				task.wait(0.03)
+			end
+			blur.Enabled = false
+		end)
+	else
+		UiTheme.setModalBlur(false)
 	end
 end
 
@@ -163,6 +195,14 @@ function UiTheme.addShadow(parent: GuiObject, cornerRadius: number?): Frame
 	return shadow
 end
 
+-- Fix Pass 4 row 112: global click-SFX hook (registered by ClientBootstrap
+-- with AudioController.playUiClick) fired by every press-bounce button.
+local buttonClickHook: (() -> ())? = nil
+
+function UiTheme.setButtonClickHook(hook: () -> ())
+	buttonClickHook = hook
+end
+
 function UiTheme.attachPressBounce(btn: GuiButton): UIScale
 	local existing = btn:FindFirstChildOfClass("UIScale")
 	local uiScale = existing or Instance.new("UIScale")
@@ -176,8 +216,11 @@ function UiTheme.attachPressBounce(btn: GuiButton): UIScale
 			TweenService:Create(
 				uiScale,
 				TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ Scale = 0.94 }
+				{ Scale = UiLayout.PRESS_SCALE }
 			):Play()
+			if buttonClickHook ~= nil then
+				buttonClickHook()
+			end
 		end
 	end)
 
@@ -203,10 +246,15 @@ function UiTheme.styleCard(
 	cornerRadius: number?,
 	strokeThickness: number?
 )
-	local r = cornerRadius or 12
+	-- Fix Pass 4 row 111: standardized card tokens (UiLayout).
+	local r = cornerRadius or UiLayout.CARD_CORNER_RADIUS
 	UiTheme.addCorner(frame, r)
 	UiTheme.addSheen(frame, 0.10, 0.16)
-	UiTheme.addStroke(frame, borderColor or UiTheme.COLORS.BORDER_SUBTLE, strokeThickness or 2)
+	UiTheme.addStroke(
+		frame,
+		borderColor or UiTheme.COLORS.BORDER_SUBTLE,
+		strokeThickness or UiLayout.CARD_STROKE_THICKNESS
+	)
 end
 
 function UiTheme.styleButton(
@@ -215,7 +263,8 @@ function UiTheme.styleButton(
 	strokeColor: Color3?,
 	cornerRadius: number?
 ): UIScale
-	local r = cornerRadius or 12
+	-- Fix Pass 4 row 111: standardized button tokens (UiLayout).
+	local r = cornerRadius or UiLayout.BUTTON_CORNER_RADIUS
 	btn.BackgroundColor3 = baseColor
 	btn.AutoButtonColor = false
 	UiTheme.addCorner(btn, r)
@@ -229,7 +278,7 @@ function UiTheme.styleButton(
 				math.min(1, baseColor.G + 0.35),
 				math.min(1, baseColor.B + 0.35)
 			),
-		2
+		UiLayout.BUTTON_STROKE_THICKNESS
 	)
 	return UiTheme.attachPressBounce(btn)
 end
@@ -283,7 +332,314 @@ function UiTheme.createIcon(parent: GuiObject, iconKind: string, sizePx: number)
 		return f
 	end
 
-	if iconKind == "fuel" or iconKind == "tank_capacity" or iconKind == "cell_potency" then
+	-- FP4 row 184: one distinct flat-vector icon per upgrade line (fuel tank,
+	-- turbo gauge, battery, armor plate, layered plating, hex shield, heavy
+	-- weight, splash burst, core target, ricochet arrow, pierce arrow, turn
+	-- arc, lightning response, horseshoe magnet) instead of shared shapes.
+	if iconKind == "tank_capacity" then
+		part("FuelTankBody", UDim2.fromScale(0.62, 0.74), UDim2.fromScale(0.19, 0.20), C.ORANGE, 4)
+		part(
+			"FuelTankCap",
+			UDim2.fromScale(0.30, 0.14),
+			UDim2.fromScale(0.35, 0.06),
+			C.ORANGE_DARK,
+			2
+		)
+		part("FuelLevel", UDim2.fromScale(0.40, 0.34), UDim2.fromScale(0.30, 0.48), C.GOLD, 2)
+		part(
+			"FuelTankHandle",
+			UDim2.fromScale(0.36, 0.12),
+			UDim2.fromScale(0.24, 0.06),
+			C.TEXT_WHITE,
+			2
+		)
+	elseif iconKind == "fuel_efficiency" then
+		local gauge = part(
+			"TurboGaugeRing",
+			UDim2.fromScale(0.74, 0.74),
+			UDim2.fromScale(0.13, 0.13),
+			C.CYAN_DARK,
+			math.floor(sizePx * 0.4)
+		)
+		UiTheme.addStroke(gauge, C.GOLD, 2.5)
+		part(
+			"GaugeNeedle",
+			UDim2.fromScale(0.44, 0.10),
+			UDim2.fromScale(0.30, 0.36),
+			C.ORANGE,
+			2,
+			-38
+		)
+		part("GaugeHub", UDim2.fromScale(0.20, 0.20), UDim2.fromScale(0.40, 0.40), C.TEXT_WHITE, 6)
+		part(
+			"GaugeTickA",
+			UDim2.fromScale(0.08, 0.18),
+			UDim2.fromScale(0.16, 0.20),
+			C.TEXT_WHITE,
+			1,
+			30
+		)
+		part(
+			"GaugeTickB",
+			UDim2.fromScale(0.08, 0.18),
+			UDim2.fromScale(0.78, 0.20),
+			C.TEXT_WHITE,
+			1,
+			-30
+		)
+	elseif iconKind == "cell_potency" then
+		local body = part(
+			"BatteryBody",
+			UDim2.fromScale(0.72, 0.46),
+			UDim2.fromScale(0.10, 0.30),
+			C.GREEN_DARK,
+			4
+		)
+		UiTheme.addStroke(body, C.GREEN, 2)
+		part(
+			"BatteryTerminal",
+			UDim2.fromScale(0.12, 0.24),
+			UDim2.fromScale(0.82, 0.41),
+			C.GREEN,
+			2
+		)
+		part(
+			"BatteryBoltA",
+			UDim2.fromScale(0.16, 0.34),
+			UDim2.fromScale(0.42, 0.30),
+			C.GOLD,
+			2,
+			28
+		)
+		part(
+			"BatteryBoltB",
+			UDim2.fromScale(0.16, 0.30),
+			UDim2.fromScale(0.50, 0.46),
+			C.GOLD,
+			2,
+			28
+		)
+	elseif iconKind == "flat_armor" then
+		part(
+			"ArmorPlateBody",
+			UDim2.fromScale(0.72, 0.62),
+			UDim2.fromScale(0.14, 0.22),
+			Color3.fromRGB(120, 138, 162),
+			4
+		)
+		part(
+			"ArmorRivetTL",
+			UDim2.fromScale(0.12, 0.12),
+			UDim2.fromScale(0.20, 0.28),
+			C.TEXT_WHITE,
+			4
+		)
+		part(
+			"ArmorRivetTR",
+			UDim2.fromScale(0.12, 0.12),
+			UDim2.fromScale(0.68, 0.28),
+			C.TEXT_WHITE,
+			4
+		)
+		part(
+			"ArmorRivetBL",
+			UDim2.fromScale(0.12, 0.12),
+			UDim2.fromScale(0.20, 0.66),
+			C.TEXT_WHITE,
+			4
+		)
+		part(
+			"ArmorRivetBR",
+			UDim2.fromScale(0.12, 0.12),
+			UDim2.fromScale(0.68, 0.66),
+			C.TEXT_WHITE,
+			4
+		)
+	elseif iconKind == "heavy_plating" then
+		part(
+			"PlateLow",
+			UDim2.fromScale(0.74, 0.30),
+			UDim2.fromScale(0.13, 0.58),
+			Color3.fromRGB(96, 112, 136),
+			3
+		)
+		part(
+			"PlateMid",
+			UDim2.fromScale(0.74, 0.30),
+			UDim2.fromScale(0.13, 0.38),
+			Color3.fromRGB(124, 144, 172),
+			3
+		)
+		part(
+			"PlateTop",
+			UDim2.fromScale(0.74, 0.30),
+			UDim2.fromScale(0.13, 0.18),
+			Color3.fromRGB(158, 180, 206),
+			3
+		)
+	elseif iconKind == "shield_potency" then
+		local hex = part(
+			"HexShieldOuter",
+			UDim2.fromScale(0.72, 0.72),
+			UDim2.fromScale(0.14, 0.14),
+			C.CYAN,
+			6,
+			45
+		)
+		UiTheme.addStroke(hex, C.TEXT_WHITE, 2)
+		part(
+			"HexShieldInner",
+			UDim2.fromScale(0.44, 0.44),
+			UDim2.fromScale(0.28, 0.28),
+			C.CYAN_DARK,
+			4,
+			45
+		)
+		part(
+			"HexShieldCore",
+			UDim2.fromScale(0.20, 0.20),
+			UDim2.fromScale(0.40, 0.40),
+			C.TEXT_WHITE,
+			3
+		)
+	elseif iconKind == "mass_class" then
+		part(
+			"WeightHandle",
+			UDim2.fromScale(0.34, 0.16),
+			UDim2.fromScale(0.33, 0.08),
+			C.TEXT_WHITE,
+			3
+		)
+		part(
+			"WeightNeck",
+			UDim2.fromScale(0.18, 0.20),
+			UDim2.fromScale(0.41, 0.22),
+			C.TEXT_MUTED,
+			2
+		)
+		part(
+			"WeightBody",
+			UDim2.fromScale(0.74, 0.42),
+			UDim2.fromScale(0.13, 0.40),
+			Color3.fromRGB(180, 84, 40),
+			4
+		)
+		part(
+			"WeightBase",
+			UDim2.fromScale(0.84, 0.18),
+			UDim2.fromScale(0.08, 0.78),
+			Color3.fromRGB(140, 60, 28),
+			3
+		)
+	elseif iconKind == "splash_radius" then
+		local ring = part(
+			"SplashRing",
+			UDim2.fromScale(0.56, 0.56),
+			UDim2.fromScale(0.22, 0.22),
+			C.ORANGE_DARK,
+			math.floor(sizePx * 0.3)
+		)
+		UiTheme.addStroke(ring, C.ORANGE, 2)
+		part("SplashCore", UDim2.fromScale(0.26, 0.26), UDim2.fromScale(0.37, 0.37), C.GOLD, 8)
+		part("SplashTickN", UDim2.fromScale(0.10, 0.18), UDim2.fromScale(0.45, 0.02), C.GOLD, 1)
+		part("SplashTickS", UDim2.fromScale(0.10, 0.18), UDim2.fromScale(0.45, 0.80), C.GOLD, 1)
+		part("SplashTickW", UDim2.fromScale(0.18, 0.10), UDim2.fromScale(0.02, 0.45), C.GOLD, 1)
+		part("SplashTickE", UDim2.fromScale(0.18, 0.10), UDim2.fromScale(0.80, 0.45), C.GOLD, 1)
+	elseif iconKind == "weak_point_mult" then
+		local ring = part(
+			"CoreTargetRing",
+			UDim2.fromScale(0.70, 0.70),
+			UDim2.fromScale(0.15, 0.15),
+			C.RED_DARK,
+			math.floor(sizePx * 0.38)
+		)
+		UiTheme.addStroke(ring, C.RED_TRACK, 2.5)
+		part("CoreCrossH", UDim2.fromScale(0.88, 0.10), UDim2.fromScale(0.06, 0.45), C.RED_TRACK, 2)
+		part("CoreCrossV", UDim2.fromScale(0.10, 0.88), UDim2.fromScale(0.45, 0.06), C.RED_TRACK, 2)
+		part("CoreDot", UDim2.fromScale(0.22, 0.22), UDim2.fromScale(0.39, 0.39), C.GOLD, 6)
+	elseif iconKind == "ricochet_mastery" then
+		part(
+			"RicochetSegA",
+			UDim2.fromScale(0.44, 0.13),
+			UDim2.fromScale(0.06, 0.62),
+			C.ORANGE,
+			3,
+			-42
+		)
+		part(
+			"RicochetSegB",
+			UDim2.fromScale(0.44, 0.13),
+			UDim2.fromScale(0.40, 0.28),
+			C.GOLD,
+			3,
+			42
+		)
+		part(
+			"RicochetHead",
+			UDim2.fromScale(0.26, 0.26),
+			UDim2.fromScale(0.64, 0.08),
+			C.TEXT_WHITE,
+			3,
+			45
+		)
+	elseif iconKind == "penetration" then
+		part(
+			"PierceShaft",
+			UDim2.fromScale(0.62, 0.13),
+			UDim2.fromScale(0.10, 0.44),
+			C.TEXT_WHITE,
+			3
+		)
+		part(
+			"PierceHead",
+			UDim2.fromScale(0.24, 0.24),
+			UDim2.fromScale(0.66, 0.38),
+			C.ORANGE,
+			3,
+			45
+		)
+		part(
+			"PiercePlate",
+			UDim2.fromScale(0.12, 0.76),
+			UDim2.fromScale(0.62, 0.12),
+			Color3.fromRGB(140, 155, 175),
+			2
+		)
+	elseif iconKind == "turn_rate" then
+		part("TurnArcA", UDim2.fromScale(0.40, 0.13), UDim2.fromScale(0.10, 0.64), C.GREEN, 3, -30)
+		part("TurnArcB", UDim2.fromScale(0.40, 0.13), UDim2.fromScale(0.34, 0.38), C.GREEN, 3, 15)
+		part("TurnArcC", UDim2.fromScale(0.36, 0.13), UDim2.fromScale(0.52, 0.18), C.GREEN, 3, 60)
+		part(
+			"TurnArrowHead",
+			UDim2.fromScale(0.22, 0.22),
+			UDim2.fromScale(0.66, 0.06),
+			C.TEXT_WHITE,
+			3,
+			45
+		)
+	elseif iconKind == "throttle_response" then
+		part("BoltSegA", UDim2.fromScale(0.20, 0.38), UDim2.fromScale(0.36, 0.08), C.GOLD, 2, 24)
+		part("BoltSegB", UDim2.fromScale(0.20, 0.38), UDim2.fromScale(0.48, 0.38), C.GOLD, 2, 24)
+		part("BoltSegC", UDim2.fromScale(0.20, 0.34), UDim2.fromScale(0.34, 0.64), C.ORANGE, 2, 24)
+	elseif iconKind == "magnet_radius" then
+		part("MagnetTop", UDim2.fromScale(0.66, 0.24), UDim2.fromScale(0.17, 0.14), C.RED_TRACK, 4)
+		part("MagnetLegL", UDim2.fromScale(0.22, 0.52), UDim2.fromScale(0.17, 0.34), C.RED_TRACK, 3)
+		part("MagnetLegR", UDim2.fromScale(0.22, 0.52), UDim2.fromScale(0.61, 0.34), C.RED_TRACK, 3)
+		part(
+			"MagnetTipL",
+			UDim2.fromScale(0.22, 0.18),
+			UDim2.fromScale(0.17, 0.72),
+			C.TEXT_WHITE,
+			2
+		)
+		part(
+			"MagnetTipR",
+			UDim2.fromScale(0.22, 0.18),
+			UDim2.fromScale(0.61, 0.72),
+			C.TEXT_WHITE,
+			2
+		)
+	elseif iconKind == "fuel" then
 		-- Stylized Gas Can icon
 		part("CanBody", UDim2.fromScale(0.72, 0.72), UDim2.fromScale(0.14, 0.24), C.ORANGE, 4)
 		part("Handle", UDim2.fromScale(0.36, 0.14), UDim2.fromScale(0.24, 0.10), C.ORANGE, 2)
@@ -337,24 +693,55 @@ function UiTheme.createIcon(parent: GuiObject, iconKind: string, sizePx: number)
 			Color3.fromRGB(180, 240, 255),
 			3
 		)
-	elseif iconKind == "rubble" or iconKind == "coin" or iconKind == "score" then
-		-- Faceted Gold Rubble / Coin icon
-		local coin = part(
-			"CoinOuter",
-			UDim2.fromScale(0.84, 0.84),
-			UDim2.fromScale(0.08, 0.08),
-			C.GOLD,
-			math.floor(sizePx * 0.42)
-		)
-		UiTheme.addStroke(coin, Color3.fromRGB(168, 114, 14), 1.5)
+	elseif
+		iconKind == "rubble"
+		or iconKind == "coin"
+		or iconKind == "score"
+		or iconKind == "rubble_brick"
+	then
+		-- Fix Pass 4 row 2: stylized orange/gold cracked brick + rubble gem
+		-- (vector-icon deviation from PNG art, per supervisor ruling).
+		local brick =
+			part("BrickBody", UDim2.fromScale(0.86, 0.62), UDim2.fromScale(0.07, 0.26), C.ORANGE, 3)
+		UiTheme.addStroke(brick, Color3.fromRGB(168, 84, 14), 1.5)
+		part("BrickTop", UDim2.fromScale(0.86, 0.20), UDim2.fromScale(0.07, 0.26), C.GOLD, 3)
 		part(
-			"CoinInner",
-			UDim2.fromScale(0.54, 0.54),
-			UDim2.fromScale(0.23, 0.23),
-			Color3.fromRGB(255, 242, 162),
-			math.floor(sizePx * 0.27)
+			"CrackA",
+			UDim2.fromScale(0.10, 0.44),
+			UDim2.fromScale(0.34, 0.36),
+			Color3.fromRGB(84, 34, 8),
+			1,
+			24
 		)
-		part("Gem", UDim2.fromScale(0.28, 0.28), UDim2.fromScale(0.36, 0.36), C.ORANGE, 2, 45)
+		part(
+			"CrackB",
+			UDim2.fromScale(0.10, 0.34),
+			UDim2.fromScale(0.56, 0.44),
+			Color3.fromRGB(84, 34, 8),
+			1,
+			-32
+		)
+		part("Gem", UDim2.fromScale(0.26, 0.26), UDim2.fromScale(0.42, 0.58), C.GOLD, 2, 45)
+	elseif iconKind == "robux" then
+		-- Fix Pass 4 row 3: Robux hex-coin — tilted purple hexagon with a
+		-- teal inner facet and pale core, matching the official mark's shape.
+		part("HexOuter", UDim2.fromScale(0.72, 0.72), UDim2.fromScale(0.14, 0.14), C.ROBUX, 6, 45)
+		part(
+			"HexInner",
+			UDim2.fromScale(0.44, 0.44),
+			UDim2.fromScale(0.28, 0.28),
+			C.ROBUX_TEAL,
+			4,
+			0
+		)
+		part(
+			"HexCore",
+			UDim2.fromScale(0.20, 0.20),
+			UDim2.fromScale(0.40, 0.40),
+			C.TEXT_WHITE,
+			3,
+			45
+		)
 	elseif
 		iconKind == "throttle"
 		or iconKind == "throttle_power"
@@ -444,19 +831,99 @@ function UiTheme.createIcon(parent: GuiObject, iconKind: string, sizePx: number)
 end
 
 function UiTheme.formatNumber(n: number): string
-	local rounded = math.floor(n + 0.5)
-	local sign = if rounded < 0 then "-" else ""
-	local s = tostring(math.abs(rounded))
-	local out = ""
-	local len = #s
-	for i = 1, len do
-		local posFromEnd = len - i + 1
-		out ..= string.sub(s, i, i)
-		if posFromEnd > 1 and (posFromEnd - 1) % 3 == 0 then
-			out ..= ","
-		end
+	return CurrencyFormat.formatNumber(n)
+end
+
+-- Fix Pass 4 rows 1-3: canonical currency labels. Rubble is always
+-- "<amount> RBL" (paired with the cracked-brick vector icon where space
+-- allows); Robux is always "<hex symbol> <amount>". Bare "R" / "R$" are
+-- banned from every surface.
+function UiTheme.formatRubble(n: number): string
+	return CurrencyFormat.formatRubble(n)
+end
+
+function UiTheme.formatRubbleDelta(n: number): string
+	return CurrencyFormat.formatRubbleDelta(n)
+end
+
+function UiTheme.formatRobux(n: number): string
+	return CurrencyFormat.formatRobux(n)
+end
+
+-- Fix Pass 4 row 23: live MarketplaceService prices, fetched off the UI
+-- thread path in refreshLivePrices() and cached here. Config prices from
+-- balance.luau remain the fallback until Creator Hub IDs are live (row 13).
+local liveRobuxPrices: { [string]: number } = {}
+
+function UiTheme.getLiveRobuxPrice(itemId: string): number?
+	return liveRobuxPrices[itemId]
+end
+
+function UiTheme.getDisplayPriceRobux(itemId: string, fallback: number?): number
+	local item = balance.MONETIZATION[itemId]
+	local configPrice = if fallback ~= nil
+		then fallback :: number
+		elseif item ~= nil then item.priceRobux
+		else 0
+	return CurrencyFormat.resolveRobuxPrice(configPrice, liveRobuxPrices[itemId])
+end
+
+-- Display price for a catalog item: live price, else launch-week price when
+-- the item defines one, else the regular config price.
+function UiTheme.getDisplayPriceForItem(itemId: string): number
+	local item = balance.MONETIZATION[itemId]
+	if item == nil then
+		return 0
 	end
-	return sign .. out
+	local live = liveRobuxPrices[itemId]
+	if CurrencyFormat.isValidLivePrice(live) then
+		return CurrencyFormat.resolveRobuxPrice(item.priceRobux, live)
+	end
+	if item.launchWeekPriceRobux ~= nil then
+		return CurrencyFormat.resolveRobuxPrice(item.priceRobux, item.launchWeekPriceRobux)
+	end
+	return item.priceRobux
+end
+
+function UiTheme.refreshLivePrices(onUpdated: (() -> ())?)
+	task.spawn(function()
+		local anyUpdated = false
+		for itemId, item in balance.MONETIZATION do
+			if item.productId > 0 then
+				local ok, info = pcall(function(): any
+					if item.kind == "gamepass" then
+						return MarketplaceService:GetProductInfo(
+							item.productId,
+							Enum.InfoType.GamePass
+						)
+					end
+					return MarketplaceService:GetProductInfo(item.productId, Enum.InfoType.Asset)
+				end)
+				if ok and type(info) == "table" then
+					local price = (info :: { [string]: any }).PriceInRobux
+					if CurrencyFormat.isValidLivePrice(price) then
+						liveRobuxPrices[itemId] =
+							CurrencyFormat.resolveRobuxPrice(item.priceRobux, price)
+						anyUpdated = true
+					end
+				end
+			end
+		end
+		if anyUpdated and onUpdated ~= nil then
+			onUpdated()
+		end
+	end)
+end
+
+-- Fix Pass 4 rows 3/22: the dedicated Robux button theme (purple/teal
+-- accent), used for paid prompts and never for Rubble spending.
+function UiTheme.styleRobuxButton(btn: GuiButton, cornerRadius: number?): UIScale
+	return UiTheme.styleButton(
+		btn,
+		UiTheme.COLORS.ROBUX,
+		UiTheme.COLORS.ROBUX_STROKE,
+		cornerRadius or UiLayout.BUTTON_CORNER_RADIUS
+	)
 end
 
 local jumpHideWired = false
@@ -541,7 +1008,35 @@ function UiTheme.setTouchControlsVisible(visible: boolean)
 	end
 end
 
-function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ())
+-- Fix Pass 4 row 24: one purchase prompt at a time. A second tap while a
+-- prompt is processing gets a clean "Processing..." notice instead of
+-- stacking native Robux prompts; the originating button shows the same.
+local monetizationPromptInFlight = false
+local purchaseFinishedHook: ((string, boolean) -> ())? = nil
+
+function UiTheme.setPurchaseFinishedHook(hook: (string, boolean) -> ())
+	purchaseFinishedHook = hook
+end
+
+local function setButtonProcessing(btn: TextButton?, processing: boolean, originalText: string?)
+	if btn == nil then
+		return
+	end
+	if processing then
+		btn.Text = "Processing..."
+	else
+		if btn.Parent ~= nil and originalText ~= nil then
+			btn.Text = originalText
+		end
+	end
+	btn.Active = not processing
+end
+
+function UiTheme.promptMonetizationItem(
+	itemId: string,
+	onNotice: (string) -> (),
+	button: TextButton?
+)
 	local item = balance.MONETIZATION[itemId]
 	if item == nil then
 		onNotice("Coming Soon!")
@@ -552,10 +1047,23 @@ function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ()
 		return
 	end
 	if item.productId <= 0 then
-		-- v2.3 Row 8/239: Clean "Coming Soon" notice instead of developer Stage-5 toast
+		-- Fix Pass 4 row 13 (b): Creator Hub IDs are Michael's manual step.
+		-- Clean "Coming Soon" state — NEVER invent product IDs.
 		onNotice(string.format("%s — Coming Soon!", item.name))
 		return
 	end
+	if monetizationPromptInFlight then
+		onNotice("Processing...")
+		return
+	end
+	monetizationPromptInFlight = true
+	local originalText = if button ~= nil then button.Text else nil
+	setButtonProcessing(button, true, originalText)
+	onNotice("Processing...")
+	task.delay(2.0, function()
+		monetizationPromptInFlight = false
+		setButtonProcessing(button, false, originalText)
+	end)
 	pcall(function()
 		if item.kind == "gamepass" then
 			MarketplaceService:PromptGamePassPurchase(player, item.productId)
@@ -564,5 +1072,78 @@ function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ()
 		end
 	end)
 end
+
+-- Fix Pass 4 row 20: gifting. Game Passes route to a targeted
+-- PromptGamePassPurchase when a real product ID exists; developer products
+-- cannot be gifted through PromptProductPurchase, so they keep a clean
+-- "Coming Soon" state until Creator Hub IDs (and a gift flow) are live.
+function UiTheme.promptGiftMonetizationItem(
+	itemId: string,
+	targetUserId: number?,
+	targetName: string?,
+	onNotice: (string) -> (),
+	button: TextButton?
+)
+	local item = balance.MONETIZATION[itemId]
+	if item == nil then
+		onNotice("Coming Soon!")
+		return
+	end
+	local player = Players.LocalPlayer
+	if player == nil then
+		return
+	end
+	if item.productId <= 0 then
+		onNotice(string.format("%s gift — Coming Soon!", item.name))
+		return
+	end
+	if item.kind ~= "gamepass" then
+		onNotice(string.format("%s gifting opens with Creator Hub IDs — Coming Soon!", item.name))
+		return
+	end
+	if monetizationPromptInFlight then
+		onNotice("Processing...")
+		return
+	end
+	monetizationPromptInFlight = true
+	local originalText = if button ~= nil then button.Text else nil
+	setButtonProcessing(button, true, originalText)
+	onNotice("Processing...")
+	task.delay(2.0, function()
+		monetizationPromptInFlight = false
+		setButtonProcessing(button, false, originalText)
+	end)
+	local giftLabel = if targetName ~= nil and targetName ~= ""
+		then string.format("Gift for %s — Processing...", targetName)
+		else "Processing gift..."
+	onNotice(giftLabel)
+	pcall(function()
+		local mp: any = MarketplaceService
+		if targetUserId ~= nil and targetUserId > 0 then
+			mp:PromptGamePassPurchase(player, item.productId, targetUserId)
+		else
+			mp:PromptGamePassPurchase(player, item.productId)
+		end
+	end)
+end
+
+-- Fix Pass 4 row 25: celebrate a completed Game Pass purchase client-side
+-- (developer products celebrate via the server PurchaseCompleted event).
+MarketplaceService.PromptGamePassPurchaseFinished:Connect(
+	function(_player: Player, gamePassId: number, purchased: boolean)
+		if purchased and purchaseFinishedHook ~= nil then
+			for id, item in balance.MONETIZATION do
+				if
+					item.kind == "gamepass"
+					and item.productId == gamePassId
+					and item.productId > 0
+				then
+					purchaseFinishedHook(id, true)
+					break
+				end
+			end
+		end
+	end
+)
 
 return UiTheme

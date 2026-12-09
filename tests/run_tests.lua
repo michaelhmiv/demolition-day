@@ -18,6 +18,18 @@ local specs = {
 	require("./monte_carlo.spec"),
 	require("./v22_acceptance.spec"),
 	require("./v23_regression.spec"),
+	require("./v24_currency_monetization.spec"),
+	require("./v24_economy.spec"),
+	require("./v24_economy2.spec"),
+	require("./v24_races.spec"),
+	require("./v24_ui_layout.spec"),
+	require("./v24_hub.spec"),
+	require("./v24_garage.spec"),
+	require("./v24_cosmetic_shop.spec"),
+	require("./v24_flight_feel.spec"),
+	require("./v24_landscape.spec"),
+	require("./v24_pickups_juice.spec"),
+	require("./v24_prepublish.spec"),
 }
 
 local passed = 0

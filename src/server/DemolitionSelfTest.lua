@@ -11,11 +11,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
+local CurrencyFormat = require(Shared:WaitForChild("CurrencyFormat"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
+local HubLayout = require(Shared:WaitForChild("HubLayout"))
+local DamageModel = require(Shared:WaitForChild("DamageModel"))
+local FlightFeel = require(Shared:WaitForChild("FlightFeel"))
+local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
+local HitDetection = require(Shared:WaitForChild("HitDetection"))
+local Landscape = require(Shared:WaitForChild("Landscape"))
+local LaunchReadiness = require(Shared:WaitForChild("LaunchReadiness"))
+local Telemetry = require(Shared:WaitForChild("Telemetry"))
+local TextSafety = require(Shared:WaitForChild("TextSafety"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -775,7 +785,6 @@ local function checkV23Regressions(): SelfTest.CheckResult
 		maxLevels[line.id] = line.maxLevel
 	end
 	local maxStats = TrackSystem.computeStats(maxLevels)
-	local DamageModel = require(Shared:WaitForChild("DamageModel"))
 	local stoneImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
 	local stoneCost =
 		DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)
@@ -858,6 +867,1739 @@ local function checkV23LayoutAndHubCleanliness(): SelfTest.CheckResult
 	}
 end
 
+-- Fix Pass 4 Section 1 (rows 1-25): currency identity, Emergency Refuel on
+-- both meters, locked 2x math, Starter visibility, and Frenzy stacking.
+local function checkV24CurrencyAndMonetization(): SelfTest.CheckResult
+	local name = "FP4 Currency & Monetization (rows 1-25)"
+	if CurrencyFormat.formatRubble(37809) ~= "37,809 RBL" then
+		return { name = name, passed = false, detail = "rubble format drifted from RBL" }
+	end
+	if CurrencyFormat.formatRobux(49) ~= "◆ 49" then
+		return { name = name, passed = false, detail = "robux format drifted from hex symbol" }
+	end
+	if not CurrencyFormat.hasBareRubbleAbbreviation("37,809 R") then
+		return { name = name, passed = false, detail = "bare-R detector missed banned form" }
+	end
+	if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRubble(37809)) then
+		return { name = name, passed = false, detail = "canonical RBL format trips bare-R detector" }
+	end
+	for id, item in balance.MONETIZATION do
+		if item.grantsPower then
+			return { name = name, passed = false, detail = "power item in catalog: " .. id }
+		end
+	end
+
+	-- Hull death between ticks delivers its terminal tick exactly once.
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9101, "Fp4Pilot", profile)
+	local okStart = GameCore.handleStartRun(core, 9101, { isCotD = false }, 10.0, "2026-12-09")
+	if not okStart then
+		return { name = name, passed = false, detail = "normal start failed" }
+	end
+	local sess = core.sessions[9101]
+	local run = sess.activeRun
+	if run == nil then
+		return { name = name, passed = false, detail = "no active run" }
+	end
+	RunCore.endRun(run, "integrity")
+	if not run.awaitingContinue then
+		return { name = name, passed = false, detail = "hull death did not await continue" }
+	end
+	local okTick, _, state = GameCore.handleFlightIntent(core, 9101, {
+		runId = run.runId,
+		steerX = 0,
+		steerY = 0,
+		throttle = 1,
+		airBrake = false,
+	}, 0.1, 10.5)
+	if not okTick or state == nil or state.ended ~= true or state.awaitingContinue ~= true then
+		return {
+			name = name,
+			passed = false,
+			detail = "terminal tick not delivered after hull death",
+		}
+	end
+	local okAgain = GameCore.handleFlightIntent(core, 9101, {
+		runId = run.runId,
+		steerX = 0,
+		steerY = 0,
+		throttle = 1,
+		airBrake = false,
+	}, 0.1, 10.6)
+	if okAgain then
+		return { name = name, passed = false, detail = "terminal tick delivered twice" }
+	end
+
+	-- Starter visibility + Frenzy stacking (rows 12/18).
+	if CurrencyFormat.shouldShowStarterPack(2, false, false) then
+		return { name = name, passed = false, detail = "starter showed before Run 3" }
+	end
+	if not CurrencyFormat.shouldShowStarterPack(3, false, false) then
+		return { name = name, passed = false, detail = "starter hidden after Run 3" }
+	end
+	if CurrencyFormat.shouldShowStarterPack(9, true, false) then
+		return { name = name, passed = false, detail = "starter showed after purchase" }
+	end
+	local frenzy = Monetization.createFrenzyState()
+	Monetization.processReceipt({
+		receiptId = "fp4_st_frenzy_1",
+		itemId = "prod_server_frenzy",
+		now = 100,
+		profile = profile,
+		frenzyState = frenzy,
+	})
+	Monetization.processReceipt({
+		receiptId = "fp4_st_frenzy_2",
+		itemId = "prod_server_frenzy",
+		now = 200,
+		profile = profile,
+		frenzyState = frenzy,
+	})
+	if frenzy.activeUntil ~= 1900 then
+		return {
+			name = name,
+			passed = false,
+			detail = string.format(
+				"frenzy did not stack to 1900 (got %s)",
+				tostring(frenzy.activeUntil)
+			),
+		}
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "RBL/hex formats, hull terminal tick once, starter gating, and frenzy stacking verified",
+	}
+end
+
+-- Fix Pass 4 Section 2 (rows 26-40): economy rebalance - anchor costs,
+-- 20-level depth, tier spacing, exact-once contract payout, tanker hook,
+-- frenzy-once, hull caps, teaching payout band, and specialization cores.
+local function checkV24EconomyRebalance(): SelfTest.CheckResult
+	local name = "FP4 Economy Rebalance (rows 26-40)"
+	if TrackSystem.getUpgradeCost("tank_capacity", 0) ~= 35 then
+		return { name = name, passed = false, detail = "Lv1 anchor cost must be 35 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 4) ~= 450 then
+		return { name = name, passed = false, detail = "Lv5 anchor cost must be 450 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 9) ~= 4500 then
+		return { name = name, passed = false, detail = "Lv10 anchor cost must be 4,500 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 14) ~= 25000 then
+		return { name = name, passed = false, detail = "Lv15 anchor cost must be 25,000 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 19) ~= 120000 then
+		return { name = name, passed = false, detail = "Lv20 anchor cost must be 120,000 RBL" }
+	end
+	local maxes = TrackSystem.getTrackMaxSums()
+	if maxes.engine ~= 80 or maxes.hull ~= 100 or maxes.warhead ~= 100 or maxes.guidance ~= 80 then
+		return { name = name, passed = false, detail = "track denominators must be 80/100/100/80" }
+	end
+	local behaviorCounts: { [string]: number } = {}
+	for _, def in balance.TIER_BEHAVIORS do
+		behaviorCounts[def.trackId] = (behaviorCounts[def.trackId] or 0) + 1
+		if
+			def.requiredTrackLevelSum ~= 8
+			and def.requiredTrackLevelSum ~= 18
+			and def.requiredTrackLevelSum ~= 30
+			and def.requiredTrackLevelSum ~= 40
+		then
+			return { name = name, passed = false, detail = "tier unlocks must space at 8/18/30/40" }
+		end
+	end
+	for _, trackId in balance.TRACK_ORDER do
+		if behaviorCounts[trackId] ~= 4 then
+			return {
+				name = name,
+				passed = false,
+				detail = "track " .. trackId .. " must have 4 tier behaviors",
+			}
+		end
+	end
+	local prof = ProfileCore.defaultData()
+	prof.ActiveContracts = {
+		{
+			id = "exact_glass",
+			metric = "glass_broken",
+			target = 10,
+			progress = 0,
+			rewardRubble = 420,
+			title = "Exact Glass",
+		},
+	}
+	local exactSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 4242,
+		endReason = "fuel",
+		distance = 1500,
+		elapsed = 40,
+		damageDealt = 5000,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 20,
+		glassBroken = 10,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 0,
+		explosivesDetonated = 0,
+		tankersDestroyed = 0,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 10,
+		baseRubble = 100,
+		finalRubble = 100,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
+		isCotD = false,
+		isFirstRun = false,
+	}
+	local completions = MetaSystem.applyRunToContracts(prof, exactSummary)
+	if #completions ~= 1 or completions[1].rewardRubble ~= 420 or prof.Rubble ~= 420 then
+		return {
+			name = name,
+			passed = false,
+			detail = "contract payout must equal stored reward exactly",
+		}
+	end
+	local probe = RunCore.createRun(9, 55, TrackSystem.defaultLevels(), false, false)
+	probe.damageDealt = 10000
+	probe.damageDealtByBand = { band_1_opener = 10000 }
+	local baseOnly, frenzyOnly = RunCore.computePayout(probe, 1.0, false, true)
+	if math.abs(frenzyOnly - 2 * baseOnly) > 1 then
+		return { name = name, passed = false, detail = "frenzy must multiply base exactly once" }
+	end
+	local tankerSeg: number? = nil
+	local tankerId: string? = nil
+	for segIdx = 1, 60 do
+		local plan = CanyonGenerator.generateSegment(424242, segIdx, false)
+		for _, part in plan.parts do
+			if part.kind == "tanker" and tankerSeg == nil then
+				tankerSeg = segIdx
+				tankerId = part.id
+			end
+		end
+	end
+	if tankerSeg == nil or tankerId == nil then
+		return { name = name, passed = false, detail = "no fuel tanker generated in 60 segments" }
+	end
+	local tRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(tRun, tankerSeg :: number, 2)
+	local tOutcome = RunCore.reportImpact(tRun, tankerSeg :: number, tankerId :: string, nil, nil)
+	if tOutcome == nil or tOutcome.tankersBrokenCount == 0 or tRun.tankersDestroyed == 0 then
+		return {
+			name = name,
+			passed = false,
+			detail = "tanker impact did not fire the contract counter hook",
+		}
+	end
+	local starterStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	local stoneCost = DamageModel.computeHullCost("stone", 48, starterStats, false, false, 0)
+	if stoneCost > 34 then
+		return {
+			name = name,
+			passed = false,
+			detail = "starter stone hit exceeded the 34% hull cap",
+		}
+	end
+	local teachRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if teachRun.ended then
+			break
+		end
+		RunCore.step(teachRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _, teachFinal = RunCore.computePayout(teachRun, 1.0, false, false)
+	if 40 > teachFinal or teachFinal > 120 then
+		return {
+			name = name,
+			passed = false,
+			detail = "teaching payout must land in 40-120 RBL, got " .. tostring(teachFinal),
+		}
+	end
+	local specCore = GameCore.create()
+	local specProfile = ProfileCore.defaultData()
+	GameCore.addPlayer(specCore, 9102, "SpecSelfTest", specProfile)
+	local okSpec =
+		GameCore.handleSelectSpecialization(specCore, 9102, { specializationId = "marathon" }, 10)
+	if not okSpec or specProfile.ActiveSpecialization ~= "marathon" then
+		return { name = name, passed = false, detail = "specialization selection failed" }
+	end
+	local okBad, badReason =
+		GameCore.handleSelectSpecialization(specCore, 9102, { specializationId = "warp_drive" }, 11)
+	if okBad or badReason ~= "invalid_specialization" then
+		return { name = name, passed = false, detail = "bogus specialization was not rejected" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "anchor costs, 20-level denominators, 8/18/30/40 tiers, exact contract payout, frenzy-once, tanker hook, hull cap, teaching band, specialization cores verified",
+	}
+end
+
+-- Fix Pass 4 Section 2 part 2 (rows 41-55): CONDEMN time gate + caps/auras,
+-- milestone ladder, CotD participation, maxed-pill suppression, Rubble
+-- sinks, Core band multipliers, chain caps, clean damage ratio, friends
+-- 1.15x, first-win-of-day, and the guarded dev-wipe mechanism.
+local function checkV24EconomyRebalance2(): SelfTest.CheckResult
+	local name = "FP4 Economy Rebalance Pt2 (rows 41-55)"
+	if balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD ~= 750000 then
+		return { name = name, passed = false, detail = "condemn damage threshold must be 750,000" }
+	end
+	if balance.CONDEMN.MIN_LIFETIME_RUNS ~= 25 then
+		return { name = name, passed = false, detail = "condemn runs floor must be 25" }
+	end
+	local gateProfile = ProfileCore.defaultData()
+	gateProfile.LifetimeDamageDealt = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD
+	gateProfile.LifetimeRuns = balance.CONDEMN.MIN_LIFETIME_RUNS - 1
+	if MetaSystem.canCondemn(gateProfile) then
+		return { name = name, passed = false, detail = "condemn unlocked on damage alone" }
+	end
+	gateProfile.LifetimeRuns = balance.CONDEMN.MIN_LIFETIME_RUNS
+	if not MetaSystem.canCondemn(gateProfile) then
+		return { name = name, passed = false, detail = "condemn gate must open at damage + runs" }
+	end
+	local okCondemn, _, condemnLvl = MetaSystem.tryCondemn(gateProfile)
+	if not okCondemn or condemnLvl ~= 1 or gateProfile.CondemnAuraId ~= "condemn_ember" then
+		return { name = name, passed = false, detail = "condemn level 1 aura grant failed" }
+	end
+	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 25 then
+		return { name = name, passed = false, detail = "condemn 1 cap must be 25" }
+	end
+	local costBeyond = TrackSystem.getUpgradeCost("tank_capacity", 20, 1)
+	if costBeyond == nil or 120000 >= costBeyond then
+		return { name = name, passed = false, detail = "level 21 cost must exceed the Lv20 anchor" }
+	end
+
+	local nextMs = MetaSystem.getNextDistanceMilestone(7490)
+	if nextMs == nil or nextMs.target ~= 10000 then
+		return { name = name, passed = false, detail = "next milestone after 7490m must be 10,000m" }
+	end
+
+	local cotdProfile = ProfileCore.defaultData()
+	local cotdSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 4242,
+		endReason = "fuel",
+		distance = 1200,
+		elapsed = 40,
+		damageDealt = 500,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 10,
+		glassBroken = 0,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 0,
+		explosivesDetonated = 0,
+		tankersDestroyed = 0,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 10,
+		baseRubble = 100,
+		finalRubble = 100,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
+		isCotD = true,
+		isFirstRun = false,
+	}
+	local _, cotdTotal, cotdPart = MetaSystem.settleCotD(cotdProfile, "2026-12-09", cotdSummary)
+	if cotdPart ~= 500 or cotdTotal ~= 500 or cotdProfile.Rubble ~= 500 then
+		return { name = name, passed = false, detail = "CotD participation reward failed" }
+	end
+
+	local maxedProfile = ProfileCore.defaultData()
+	for lineId in maxedProfile.TrackLevels do
+		maxedProfile.TrackLevels[lineId] = 20
+	end
+	maxedProfile.Rubble = 10000000
+	if
+		MetaSystem.hasPurchasableUpgrade(maxedProfile)
+		or MetaSystem.hasAffordableUpgrade(maxedProfile)
+	then
+		return {
+			name = name,
+			passed = false,
+			detail = "maxed profile still reports purchasable upgrades",
+		}
+	end
+
+	local sinkProfile = ProfileCore.defaultData()
+	sinkProfile.Rubble = 100000
+	local okSink, _, sinkGrant = MetaSystem.purchaseEndgameSink(sinkProfile, "cosmetic_crate")
+	if not okSink or sinkGrant == nil or sinkGrant.cosmeticId ~= "void_master" then
+		return { name = name, passed = false, detail = "cosmetic crate grant failed" }
+	end
+	local okDupe = MetaSystem.purchaseEndgameSink(sinkProfile, "master_skin_void")
+	if okDupe then
+		return { name = name, passed = false, detail = "sink dupe purchase was charged" }
+	end
+
+	if balance.PAYOUT.CORE_BAND_MULT.band_4_abyss ~= 8 then
+		return { name = name, passed = false, detail = "band 4 core multiplier must be 8x" }
+	end
+	if
+		RunCore.computeChainMultiplier(50) ~= 5
+		or RunCore.computeChainMultiplier(50, "pinball") ~= 8
+	then
+		return { name = name, passed = false, detail = "chain caps must be 5x base / 8x pinball" }
+	end
+	if math.abs(balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - 2.5) > 0.001 then
+		return { name = name, passed = false, detail = "chain window must be strict 2.5s" }
+	end
+	if math.abs(balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE - 0.01) > 0.0001 then
+		return {
+			name = name,
+			passed = false,
+			detail = "damage rate must be exactly 100 dmg = 1 RBL",
+		}
+	end
+	if math.abs(balance.PAYOUT.FRIEND_BONUS_MULT - 1.15) > 0.001 then
+		return { name = name, passed = false, detail = "friend bonus must be 1.15x" }
+	end
+
+	local fwProfile = ProfileCore.defaultData()
+	local fwOk, fwBonus = MetaSystem.claimFirstWinOfDay(fwProfile, "2026-12-09", 300)
+	local fwAgain = MetaSystem.claimFirstWinOfDay(fwProfile, "2026-12-09", 300)
+	if not fwOk or fwBonus ~= 300 or fwAgain or fwProfile.Rubble ~= 300 then
+		return { name = name, passed = false, detail = "first-win-of-day must pay once per day" }
+	end
+
+	if not ProfileCore.authorizeDevDataWipe(ProfileCore.WIPE_CONFIRMATION_PHRASE) then
+		return { name = name, passed = false, detail = "wipe guard must accept the exact phrase" }
+	end
+	if ProfileCore.authorizeDevDataWipe("wipe it") then
+		return { name = name, passed = false, detail = "wipe guard accepted a wrong phrase" }
+	end
+	local residue = ProfileCore.defaultData()
+	residue.Rubble = 65170
+	residue.BestDistance = 7490
+	residue.BestScore = 176915
+	local wipePlan = ProfileCore.planDevDataWipe({ [42] = residue })
+	if #wipePlan ~= 1 or wipePlan[1] ~= 42 or residue.Rubble ~= 65170 then
+		return { name = name, passed = false, detail = "dev-wipe dry-run plan failed" }
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "condemn gate/caps/auras, milestone ladder, CotD participation, maxed suppression, sinks, core bands, chain caps, 100=1 ratio, friends 1.15x, first-win once, wipe guard verified",
+	}
+end
+
+-- FP4 Section 3 row 90: end-to-end race SelfTest — 2+ racers spawn (solo +
+-- named bots), the shared course generates past 3,000m with no void cutoff,
+-- first-hit claims pay once, fuel cells refill every racer, and the Podium
+-- Results payload from settlement carries ranked entries with bonuses.
+local function checkV24RaceOverhaul(): SelfTest.CheckResult
+	local name = "FP4 race overhaul end-to-end"
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9101, "SelfTestRacer", profile)
+	local okQ, _reasonQ, resQ =
+		GameCore.handleQueueRace(core, 9101, { raceMode = "bot_practice" }, 7000, "2026-12-09")
+	if not okQ or resQ == nil or #resQ.started ~= 1 then
+		return { name = name, passed = false, detail = "bot practice queue did not start a race" }
+	end
+	local match = GameCore.getRaceMatchForUser(core, 9101)
+	if match == nil or #match.racerOrder ~= 4 then
+		return {
+			name = name,
+			passed = false,
+			detail = "race did not spawn 4 racers (human + 3 bots)",
+		}
+	end
+	local botIds: { number } = {}
+	local laneSeen: { [number]: boolean } = {}
+	for _, uid in match.racerOrder do
+		local racer = match.racers[uid]
+		if racer == nil then
+			return { name = name, passed = false, detail = "missing racer entry" }
+		end
+		if racer.isBot then
+			table.insert(botIds, uid)
+		end
+		if laneSeen[racer.run.pos[1]] == true then
+			return { name = name, passed = false, detail = "starting grid lanes collide" }
+		end
+		laneSeen[racer.run.pos[1]] = true
+	end
+	if #botIds ~= 3 then
+		return { name = name, passed = false, detail = "expected exactly 3 AI bot racers" }
+	end
+	if match.segments[32] == nil then
+		return {
+			name = name,
+			passed = false,
+			detail = "sprint course stops before the 2,000m arch (void bug)",
+		}
+	end
+	local farPlan = RaceCore.ensureMatchSegment(match, 45)
+	if farPlan.distanceStart < 2992 then
+		return {
+			name = name,
+			passed = false,
+			detail = "shared course does not generate past 3,000m",
+		}
+	end
+
+	-- Bots fly the shared course live (row 61) well past the old 680m cutoff.
+	-- 120 steps (12s sim) keeps every bot short of the 2,000m sprint arch:
+	-- the fastest bot crosses it around step ~180 and would otherwise steal
+	-- finish rank 1 before the human rank-1 podium assertions below.
+	local now = 7004
+	for _step = 1, 120 do
+		RaceCore.stepBots(match, 0.1, now)
+		now += 0.1
+	end
+	local bestBotDistance = 0
+	for _, uid in botIds do
+		local racer = match.racers[uid]
+		if racer ~= nil and racer.run.distance > bestBotDistance then
+			bestBotDistance = racer.run.distance
+		end
+	end
+	if 680 >= bestBotDistance then
+		return {
+			name = name,
+			passed = false,
+			detail = "bots died before the old void cutoff: " .. tostring(
+				math.floor(bestBotDistance)
+			) .. "m",
+		}
+	end
+
+	-- First-hit shared destruction pays exactly once (row 64).
+	local panelSeg: number? = nil
+	local panelId: string? = nil
+	local fuelSeg: number? = nil
+	local fuelId: string? = nil
+	for segIdx = 1, 30 do
+		local seg = RaceCore.ensureMatchSegment(match, segIdx)
+		if panelId == nil and #seg.parts > 0 then
+			panelSeg = segIdx
+			panelId = seg.parts[1].id
+		end
+		if fuelId == nil then
+			for _, slot in seg.pickups do
+				if slot.kind == "fuel" then
+					fuelSeg = segIdx
+					fuelId = slot.id
+					break
+				end
+			end
+		end
+	end
+	if panelId == nil or fuelId == nil or panelSeg == nil or fuelSeg == nil then
+		return {
+			name = name,
+			passed = false,
+			detail = "seeded race course lacks panel/fuel fixtures",
+		}
+	end
+	local okClaim, ptsClaim = RaceCore.claimPartBreak(match, 9101, panelSeg, panelId, now)
+	if not okClaim or 0 >= ptsClaim then
+		return { name = name, passed = false, detail = "first hit did not claim the part" }
+	end
+	local botVictim = botIds[1]
+	local okLate, ptsLate =
+		RaceCore.reconcileBreak(match, botVictim, panelSeg, panelId, 10, now + 1)
+	if okLate or ptsLate ~= 0 then
+		return { name = name, passed = false, detail = "trailing racer was paid for a claimed part" }
+	end
+
+	-- Per-player instanced fuel (row 65): human and bot both refill.
+	match.racers[9101].run.fuel = 40
+	match.racers[botVictim].run.fuel = 40
+	local fOk1 = RaceCore.claimPickup(match, 9101, fuelSeg, fuelId)
+	local fOk2 = RaceCore.claimPickup(match, botVictim, fuelSeg, fuelId)
+	if not fOk1 or not fOk2 then
+		return { name = name, passed = false, detail = "fuel cell starved a racer" }
+	end
+
+	-- Finish + podium: ranked entries with placement bonuses (rows 58/59/90).
+	match.racers[9101].score = 500
+	match.racers[botIds[1]].score = 200
+	match.racers[botIds[2]].score = 100
+	match.racers[botIds[3]].score = 50
+	match.racers[9101].run.distance = 2005
+	local finishRank = RaceCore.checkFinish(match, 9101, now + 5)
+	if finishRank ~= 1 then
+		return { name = name, passed = false, detail = "sprint finish did not record rank 1" }
+	end
+	for _, uid in botIds do
+		RaceCore.noteRacerEnded(match, uid, now + 6)
+	end
+	local podium = RaceCore.buildPodium(match, 9101)
+	if #podium.entries ~= 4 or podium.entries[1].userId ~= 9101 then
+		return { name = name, passed = false, detail = "podium ranking wrong" }
+	end
+	if podium.entries[1].placementBonus ~= 500 or podium.entries[2].placementBonus ~= 250 then
+		return {
+			name = name,
+			passed = false,
+			detail = "podium placement bonuses wrong (want 500/250)",
+		}
+	end
+
+	local runId = resQ.started[1].info.runId
+	local okSettle, _reasonSettle, resSettle = GameCore.handleSettleRun(
+		core,
+		9101,
+		{ runId = runId, forceSettle = true },
+		now + 10,
+		"2026-12-09"
+	)
+	if not okSettle or resSettle == nil or resSettle.racePodium == nil then
+		return { name = name, passed = false, detail = "race settle missing podium payload" }
+	end
+	if resSettle.racePodium.entries[1].placementBonus ~= 500 then
+		return { name = name, passed = false, detail = "settled podium bonus missing" }
+	end
+	if (profile.RacesWon :: number?) ~= 1 then
+		return { name = name, passed = false, detail = "race win not tracked on profile" }
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "4 racers spawned with lanes, course past 3,000m, bots flew deep, first-hit paid once, fuel instanced, podium 500/250/100 in settle payload",
+	}
+end
+
+-- FP4 Section 5 (rows 126-160): hub layout separation, board fit, pedestal
+-- pricing/spacing, podium fallbacks, coop light-bar, condemn/spectate
+-- labels, guide dashes, takeoff curve, and the mobile part budget.
+local function checkV24HubPodiumSignage(): SelfTest.CheckResult
+	local name = "FP4 Hub Podium & Signage (rows 126-160)"
+	if not HubLayout.signZonesSeparated() then
+		return { name = name, passed = false, detail = "hub sign zones overlap in world space" }
+	end
+	if not HubLayout.signAnglesSeparated() then
+		return { name = name, passed = false, detail = "hub signs stack from the spawn first frame" }
+	end
+	for _, b in HubLayout.BOARDS do
+		if not HubLayout.boardTextFits(b.widthStuds, b.heightStuds, b.header, b.bodyLines) then
+			return {
+				name = name,
+				passed = false,
+				detail = "SurfaceGui board clips text: " .. b.name,
+			}
+		end
+	end
+	if HubLayout.pedestalDef(3).modelKind ~= "gold_rocket" then
+		return { name = name, passed = false, detail = "pedestal #3 is not the Solid Gold Rocket" }
+	end
+	if HubLayout.pedestalDef(4).modelKind ~= "flame_orb" then
+		return { name = name, passed = false, detail = "pedestal #4 is not the Flame Trail emitter" }
+	end
+	for _, ped in HubLayout.PEDESTALS do
+		local item = balance.MONETIZATION[ped.itemId]
+		if item == nil or item.priceRobux ~= ped.priceRobux then
+			return { name = name, passed = false, detail = "pedestal price drifted: " .. ped.itemId }
+		end
+	end
+	if HubLayout.podiumDisplayKind(1, 0) ~= "trophy" then
+		return { name = name, passed = false, detail = "empty podium rank lacks trophy fallback" }
+	end
+	if HubLayout.coopLitSegments(25000, 50000, false) ~= 5 then
+		return { name = name, passed = false, detail = "coop light-bar fill wrong at half goal" }
+	end
+	if HubLayout.condemnButtonLabel(false, 0.43) ~= "🔒 CONDEMN 43%" then
+		return { name = name, passed = false, detail = "condemn lock label drifted" }
+	end
+	if HubLayout.spectateStepTarget({ 10, 20, 30 }, 30, 1) ~= 10 then
+		return { name = name, passed = false, detail = "spectate next wrap failed" }
+	end
+	if HubLayout.totalGuideDashCount() == 0 then
+		return { name = name, passed = false, detail = "no guide-line dashes from spawn" }
+	end
+	if HubLayout.takeoffHeightAt(2) ~= HubLayout.TAKEOFF_MAX_HEIGHT_STUDS then
+		return { name = name, passed = false, detail = "takeoff curve does not clamp" }
+	end
+	local estimate = HubLayout.totalGuideDashCount() + HubLayout.fencePostCount() + 60 + 36 + 40
+	if estimate >= HubLayout.HUB_PART_BUDGET then
+		return { name = name, passed = false, detail = "hub part estimate over mobile budget" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "sign zones separated, all boards fit, pedestals populated/priced, trophy fallback, light-bar, condemn/spectate labels, guides, takeoff, budget",
+	}
+end
+
+-- FP4 Section 6 (rows 161-190): Rocket Garage & Visual Morphing — camera
+-- fill/studio rig, shared morph thresholds, six live stat pills with delta
+-- previews, sorted lines, tier milestones/behaviors, BUY +5 atomicity,
+-- RESPEC refund-minus-fee, and loadout save/apply/rename round-trips.
+local function checkV24GarageMorphing(): SelfTest.CheckResult
+	local name = "FP4 Rocket Garage & Morphing (rows 161-190)"
+	if GarageLayout.VIEWPORT_FOV ~= 40 then
+		return { name = name, passed = false, detail = "garage camera FOV drifted from 40deg" }
+	end
+	for tier = 0, 4 do
+		local spec = GarageLayout.garageCamera(tier)
+		local fill = GarageLayout.viewportFillFraction(spec.heightStuds, spec.distance, spec.fov)
+		if math.abs(fill - 0.75) > 0.001 then
+			return {
+				name = name,
+				passed = false,
+				detail = "garage camera fill drifted at tier " .. tier,
+			}
+		end
+	end
+	if #GarageLayout.STUDIO_LIGHTS ~= 3 then
+		return { name = name, passed = false, detail = "studio rig is not 3-point" }
+	end
+	local stockStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	if GarageLayout.formatStatPill("damage", stockStats) ~= "DAMAGE: 1.0" then
+		return { name = name, passed = false, detail = "DAMAGE pill frozen or drifted (row 164)" }
+	end
+	local tankNext = TrackSystem.cloneLevels(TrackSystem.defaultLevels())
+	tankNext.tank_capacity = 1
+	local tankStats = TrackSystem.computeStats(tankNext)
+	if GarageLayout.formatStatDelta("fuel", stockStats, tankStats) ~= "FUEL: 100 → 112 (+12)" then
+		return { name = name, passed = false, detail = "fuel +delta preview broken (row 166)" }
+	end
+	local morph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("cotd_loaner"))
+	if
+		morph.engineNozzleCount ~= 4
+		or morph.warheadPayloadFins ~= 4
+		or morph.guidanceStabilizers ~= 4
+	then
+		return { name = name, passed = false, detail = "maxed morph fittings incomplete (row 170)" }
+	end
+	if #GarageLayout.tierBehaviorLines("engine", 0) ~= 4 then
+		return {
+			name = name,
+			passed = false,
+			detail = "tier modal does not list 4 behaviors (row 172)",
+		}
+	end
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	profile.Rubble = 1000000
+	GameCore.addPlayer(core, 9101, "GarageSelfTest", profile)
+	local okBuy, _, buyRes =
+		GameCore.handleUpgradeLine(core, 9101, { lineId = "tank_capacity", buyCount = 5 }, 500.0)
+	if not okBuy or buyRes == nil or buyRes.levelsBought ~= 5 then
+		return { name = name, passed = false, detail = "BUY +5 single-remote failed (row 176)" }
+	end
+	local okBad =
+		GameCore.handleUpgradeLine(core, 9101, { lineId = "tank_capacity", buyCount = 9 }, 501.0)
+	if okBad then
+		return { name = name, passed = false, detail = "BUY +9 slipped past validation (row 176)" }
+	end
+	profile.OwnedSkins.chrome = true
+	profile.EquippedSkin = "chrome"
+	local okSave = GameCore.handleSaveLoadout(core, 9101, { slotIndex = 1 }, 502.0)
+	if not okSave then
+		return { name = name, passed = false, detail = "SAVE BUILD failed (row 181)" }
+	end
+	local okRename = GameCore.handleRenameLoadout(
+		core,
+		9101,
+		{ slotIndex = 1, name = "ram bot", icon = "🚀" },
+		503.0
+	)
+	if not okRename or profile.BuildLoadouts[1].name ~= "RAM BOT" then
+		return { name = name, passed = false, detail = "loadout rename failed (row 181)" }
+	end
+	local invested = TrackSystem.investedRubble(profile)
+	local okRespec, _, respecRes = GameCore.handleRespecTracks(core, 9101, 504.0)
+	if not okRespec or respecRes == nil or respecRes.refund ~= invested - respecRes.fee then
+		return { name = name, passed = false, detail = "RESPEC refund math broken (row 187)" }
+	end
+	if profile.TrackLevels.tank_capacity ~= 0 then
+		return { name = name, passed = false, detail = "RESPEC did not zero the tracks (row 187)" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "75% camera fill all tiers, 3-point studio rig, live DAMAGE/delta pills, maxed morph fittings, 4-behavior modal lines, BUY +5 atomic + validated, SAVE/RENAME round-trip, RESPEC refund-minus-fee",
+	}
+end
+
+-- FP4 Section 8 (rows 216-245): third-person rocket, camera & flight feel
+-- — dorsal chase camera/FOV/spring/banking constants, exponential steer
+-- curve server-side, swept body samples (nose+wingtip grazes register),
+-- 1.0s pad takeoff / 0.6s crash beat / 0.75s glide timings, brake decel,
+-- tier-behavior firing flags, locked-camera + keyboard/gamepad mapping,
+-- CONDEMN helix geometry, ghost tag + damage/debris fade bands.
+local function checkV24FlightFeel(): SelfTest.CheckResult
+	local name = "FP4 Flight Feel (rows 216-245)"
+	if 6.5 > FlightFeel.CAMERA_HEIGHT or 17 > FlightFeel.CAMERA_PULLBACK_BASE then
+		return { name = name, passed = false, detail = "dorsal camera placement drifted (row 216)" }
+	end
+	if math.abs(FlightFeel.targetFov(100, false) - 84) > 0.01 then
+		return { name = name, passed = false, detail = "full-throttle FOV must cap at 84 (row 226)" }
+	end
+	if FlightFeel.targetFov(120, true) ~= 64 then
+		return { name = name, passed = false, detail = "air-brake FOV must be 64 (row 226)" }
+	end
+	local springCur, springVel = 0, 0
+	for _ = 1, 240 do
+		springCur, springVel = FlightFeel.springStepAxis(springCur, springVel, 4.2, 1 / 60)
+	end
+	if math.abs(springCur - 4.2) > 0.05 then
+		return {
+			name = name,
+			passed = false,
+			detail = "spring camera lag does not settle (row 223)",
+		}
+	end
+	if math.abs(FlightFeel.steerCurve(0.5) - 0.3375) > 0.001 then
+		return { name = name, passed = false, detail = "exponential steer curve drifted (row 235)" }
+	end
+	if FlightFeel.ghostTagState(25).visible or not FlightFeel.ghostTagState(26).visible then
+		return {
+			name = name,
+			passed = false,
+			detail = "ghost tag 25-stud hide rule broken (row 220)",
+		}
+	end
+	if FlightFeel.ghostTagState(300).widthPx ~= 56 then
+		return {
+			name = name,
+			passed = false,
+			detail = "ghost tag must shrink 60pct to 56px (row 220)",
+		}
+	end
+	if not FlightFeel.altWarnState(12).visible or FlightFeel.altWarnState(13).visible then
+		return {
+			name = name,
+			passed = false,
+			detail = "altitude ring must gate at 12 studs (row 219)",
+		}
+	end
+	if FlightFeel.LAUNCH_TAKEOFF_SECONDS ~= 1.0 or FlightFeel.CRASH_BEAT_SECONDS ~= 0.6 then
+		return {
+			name = name,
+			passed = false,
+			detail = "launch/crash beat timings drifted (rows 229/230)",
+		}
+	end
+	if math.abs(FlightFeel.launchEase(0.5) - 0.875) > 0.001 then
+		return { name = name, passed = false, detail = "launch ease curve drifted (row 229)" }
+	end
+	local glideRun = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), false, false)
+	glideRun.pos = { 0, 40, 0 }
+	glideRun.fuel = 0
+	for _ = 1, 7 do
+		RunCore.step(glideRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	if glideRun.ended then
+		return {
+			name = name,
+			passed = false,
+			detail = "engine-out glide ended before 0.75s (row 231)",
+		}
+	end
+	for _ = 1, 3 do
+		RunCore.step(glideRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	if not glideRun.ended or glideRun.endReason ~= "fuel" then
+		return { name = name, passed = false, detail = "glide-out must end as fuel (row 231)" }
+	end
+	local samples0 = FlightFeel.bodySamples(nil)
+	local noseHit = HitDetection.sweepBodySamples(
+		{ 0, 22, 0 },
+		{ 0, 22, -4 },
+		samples0,
+		{ 0, 22, -9 },
+		{ 2, 2, 2 }
+	)
+	if not noseHit then
+		return {
+			name = name,
+			passed = false,
+			detail = "nose graze ghosts through samples (row 245)",
+		}
+	end
+	local hullLevels = TrackSystem.defaultLevels()
+	hullLevels.max_integrity = 8
+	local ablCost, ablUsed = DamageModel.computeHullCost(
+		"stone",
+		90,
+		TrackSystem.computeStats(hullLevels),
+		false,
+		true,
+		0
+	)
+	if ablCost ~= 0 or not ablUsed then
+		return { name = name, passed = false, detail = "ablative firing flag broken (row 236)" }
+	end
+	local shockLevels = TrackSystem.defaultLevels()
+	shockLevels.mass_class = 8
+	local shockRun = RunCore.createRun(1, 4242, shockLevels, false, false)
+	local seg1 = shockRun.runtimes[1]
+	if seg1 == nil or #seg1.partOrder == 0 then
+		return { name = name, passed = false, detail = "segment 1 runtime missing (row 236)" }
+	end
+	local shockOut = RunCore.reportImpact(shockRun, 1, seg1.partOrder[1], nil, { 0, 0, 1 })
+	if shockOut == nil or not shockOut.usedShockwave then
+		return { name = name, passed = false, detail = "first impact must flag shockwave (row 236)" }
+	end
+	if FlightFeel.inputActionForKey("Space") ~= "throttle" then
+		return { name = name, passed = false, detail = "Space must be throttle (row 242)" }
+	end
+	if FlightFeel.inputActionForKey("LeftShift") ~= "air_brake" then
+		return { name = name, passed = false, detail = "Shift must be air-brake (row 242)" }
+	end
+	if math.abs(FlightFeel.gamepadAxis(0.575) - 0.5) > 0.001 then
+		return { name = name, passed = false, detail = "gamepad deadzone rescale broken (row 242)" }
+	end
+	if not FlightFeel.flightCameraLocked(true) or FlightFeel.canRotateFlightCamera(true) then
+		return { name = name, passed = false, detail = "flight camera lock broken (row 241)" }
+	end
+	local helix = FlightFeel.condemnHelixOffsets(16, 6, 2)
+	if #helix ~= 16 then
+		return { name = name, passed = false, detail = "condemn helix bead count wrong (row 244)" }
+	end
+	local helixMid = helix[8]
+	local helixR = math.sqrt(helixMid.x * helixMid.x + helixMid.y * helixMid.y)
+	if math.abs(helixR - 2) > 0.01 then
+		return {
+			name = name,
+			passed = false,
+			detail = "helix beads off the fuselage radius (row 244)",
+		}
+	end
+	if not FlightFeel.damageVisualState(0.32, 1).sparks then
+		return { name = name, passed = false, detail = "heavy damage band broken (row 233)" }
+	end
+	if
+		FlightFeel.debrisLensTransparency(3) ~= 0.85
+		or FlightFeel.debrisLensTransparency(14) ~= 0
+	then
+		return { name = name, passed = false, detail = "debris lens fade band broken (row 232)" }
+	end
+	if FlightFeel.sonicBoomActive(120, 1.65, false, false, true) ~= true then
+		return { name = name, passed = false, detail = "sonic cone gating broken (row 240)" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "dorsal camera/FOV/spring, steer curve, ghost+ring bands, launch/crash/glide timings, nose-sample sweep, ablative+shockwave flags, input mapping, camera lock, helix, damage/debris/sonic bands verified",
+	}
+end
+
+-- FP4 Section 9 (rows 246-275): open-air landscape & world architecture --
+-- per-theme lighting/bloom policy, pooled exterior budgets, generator
+-- plan integrity (support/clipping/breather/risk/landmark/teaching),
+-- endless generation, road defs, material/shadow policy, crane/beacon
+-- animation curves, and the hex shimmer + horizon fade bands.
+local function checkV24Landscape(): SelfTest.CheckResult
+	local name = "FP4 Landscape & World Architecture (rows 246-275)"
+	if not Landscape.lightingPolicyOk() then
+		return {
+			name = name,
+			passed = false,
+			detail = "lighting/bloom policy fails verification (row 275)",
+		}
+	end
+	if
+		Landscape.THEME_LIGHTING.suburbia.clockTime
+			>= Landscape.THEME_LIGHTING.landmark.clockTime
+		or Landscape.DEEP_BAND_LIGHTING.clockTime <= Landscape.THEME_LIGHTING.landmark.clockTime
+	then
+		return { name = name, passed = false, detail = "theme sun sweep broken (row 254)" }
+	end
+	if
+		Landscape.lightingForDistance("downtown", 7000).clockTime
+		~= Landscape.DEEP_BAND_LIGHTING.clockTime
+	then
+		return { name = name, passed = false, detail = "deep-band sunset override broken (row 254)" }
+	end
+	for _, themeId in { "suburbia", "construction", "main_street", "downtown", "landmark" } do
+		if Landscape.exteriorTotalFor(themeId) > Landscape.MAX_EXTERIOR_PER_SEGMENT then
+			return { name = name, passed = false, detail = "exterior plan over budget: " .. themeId }
+		end
+	end
+	if not Landscape.exteriorContrastOk() then
+		return {
+			name = name,
+			passed = false,
+			detail = "exterior saturation ceiling violated (row 268)",
+		}
+	end
+	if
+		Landscape.boundaryShimmerTransparency(15) ~= 1
+		or Landscape.boundaryShimmerTransparency(0) > 0.5
+	then
+		return { name = name, passed = false, detail = "boundary shimmer band broken (row 247)" }
+	end
+	if
+		Landscape.horizonFadeTransparency(380) ~= 0
+		or Landscape.horizonFadeTransparency(450) < 0.4
+	then
+		return { name = name, passed = false, detail = "horizon fade band broken (row 253)" }
+	end
+	if Landscape.distanceMarkerForSegment(1450, 1518) ~= 1500 then
+		return {
+			name = name,
+			passed = false,
+			detail = "500m tarmac marker cadence broken (row 261)",
+		}
+	end
+	if #Landscape.roadForTheme("downtown").laneDashXs ~= 3 then
+		return { name = name, passed = false, detail = "downtown 4-lane dashes broken (row 272)" }
+	end
+	if
+		Landscape.castShadowFor("glass", 40, "wall")
+		or not Landscape.castShadowFor("steel", 4, "wall")
+	then
+		return {
+			name = name,
+			passed = false,
+			detail = "selective CastShadow policy broken (row 270)",
+		}
+	end
+	if Landscape.beaconOnAt(0) ~= true or Landscape.beaconOnAt(0.6) == true then
+		return { name = name, passed = false, detail = "beacon blink curve broken (row 269)" }
+	end
+	if math.abs(Landscape.craneJibYaw(4, 0)) <= 0.01 then
+		return { name = name, passed = false, detail = "crane jib sway curve flat (row 269)" }
+	end
+
+	-- Generator plan integrity across sampled seeds (rows 258/262/263/265/266/267).
+	local breatherChecked, riskChecked = 0, 0
+	for _, seed in { 4242, 999, 777, 12345, 2024 } do
+		for segIdx = 1, 120 do
+			local plan = CanyonGenerator.generateSegment(seed, segIdx, false)
+			if #Landscape.unsupportedParts(plan) > 0 then
+				return {
+					name = name,
+					passed = false,
+					detail = "unsupported parts seed=" .. tostring(seed) .. " seg=" .. tostring(
+						segIdx
+					),
+				}
+			end
+			if #Landscape.buildingClips(plan) > 0 then
+				return {
+					name = name,
+					passed = false,
+					detail = "building clipping seed=" .. tostring(seed) .. " seg=" .. tostring(
+						segIdx
+					),
+				}
+			end
+			if plan.archetypeId == "breather_gap" then
+				breatherChecked += 1
+				if not Landscape.isBreatherClear(plan) then
+					return {
+						name = name,
+						passed = false,
+						detail = "breather clearing intruded (row 263)",
+					}
+				end
+			end
+			local hasRisk = false
+			for _, slot in plan.pickups do
+				if slot.lineType == "risk" and slot.kind ~= "empty" then
+					hasRisk = true
+				end
+			end
+			if hasRisk then
+				riskChecked += 1
+				if not Landscape.hasRiskPocket(plan) then
+					return {
+						name = name,
+						passed = false,
+						detail = "risk pocket unguarded (row 265)",
+					}
+				end
+			end
+			if
+				Landscape.isLandmarkSegment(plan.segmentIndex, plan.archetypeId)
+				and not Landscape.landmarkSegmentOk(plan)
+			then
+				return {
+					name = name,
+					passed = false,
+					detail = "landmark segment without core (row 262)",
+				}
+			end
+		end
+	end
+	if breatherChecked == 0 or riskChecked == 0 then
+		return { name = name, passed = false, detail = "plan sample missed breather/risk fixtures" }
+	end
+	for segIdx = 1, Landscape.TEACHING_SEGMENTS do
+		local teach = CanyonGenerator.generateSegment(4242, segIdx, true)
+		if not teach.isTeaching or not Landscape.teachingPlanOk(teach) then
+			return {
+				name = name,
+				passed = false,
+				detail = "teaching stretch broken seg=" .. tostring(segIdx),
+			}
+		end
+	end
+
+	-- Row 271: endless generation past 3,000m (solo + lookahead contract).
+	local run = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(run, 45, Landscape.LOOKAHEAD_SEGMENTS)
+	if run.highestSegmentGenerated < 51 or run.segments[45] == nil then
+		return { name = name, passed = false, detail = "solo course stops generating (row 271)" }
+	end
+	if Landscape.requiredLastSegment(3000, balance.SEGMENT_LENGTH_STUDS) ~= 51 then
+		return {
+			name = name,
+			passed = false,
+			detail = "required-last-segment contract drifted (row 271)",
+		}
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "lighting/bloom policy, theme sun sweep + deep sunset, 14-instance exterior plans, soft contrast, hex shimmer + horizon fade bands, 500m markers, 600-segment support/clip/breather/risk/landmark scan, teaching stretch, endless generation past 3000m verified",
+	}
+end
+
+-- FP4 Section 11 (rows 306-316): pre-publish QA assertions — wipe
+-- segregation (mechanism only, never executed), contract sandbox
+-- progression, race completeness, Emergency Refuel guards, economy
+-- pacing, garage denominators, chain decay, deep-band hull damage,
+-- bare-R currency guard, scenery perf flags, maxed-pill suppression.
+local function smashKindForSelfTest(kindWanted: string, target: number): RunCore.RunState
+	local run = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), false, false)
+	local function counter(): number
+		if kindWanted == "tanker" then
+			return run.tankersDestroyed
+		elseif kindWanted == "explosive" then
+			return run.explosivesDetonated
+		end
+		return run.coresDestroyed
+	end
+	for segIdx = 1, 200 do
+		if counter() >= target or run.ended then
+			break
+		end
+		local plan = CanyonGenerator.generateSegment(424242, segIdx, false)
+		for _, part in plan.parts do
+			if counter() >= target or run.ended then
+				break
+			end
+			local isCore = part.isCore == true or part.kind == "core"
+			local matches = if kindWanted == "core" then isCore else part.kind == kindWanted
+			if matches then
+				RunCore.ensureSegmentsAhead(run, segIdx, 2)
+				local before = counter()
+				for _hit = 1, 12 do
+					RunCore.reportImpact(run, segIdx, part.id, nil, nil)
+					if counter() > before then
+						break
+					end
+					RunCore.step(
+						run,
+						0.3,
+						{ steerX = 0, steerY = 0.5, throttle = 1, airBrake = false }
+					)
+					if run.ended then
+						break
+					end
+				end
+			end
+		end
+	end
+	return run
+end
+
+local function checkV24PrePublishQA(): SelfTest.CheckResult
+	local name = "FP4 Pre-Publish QA (rows 306-309)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 306: segregation names + residue plan (dry run only).
+	if not ProfileCore.segregationOk(true) or not ProfileCore.segregationOk(false) then
+		return fail("row 306: store segregation broken")
+	end
+	if LaunchReadiness.profileStoreName(true) ~= ProfileCore.profileStoreName(true) then
+		return fail("row 306: shared/server store names drifted")
+	end
+	local residue = ProfileCore.defaultData()
+	residue.Rubble = 65170
+	residue.BestDistance = 7490
+	residue.BestScore = 176915
+	local flagged, reasons = ProfileCore.classifyDevTestProfile(residue)
+	if not flagged or #reasons ~= 3 then
+		return fail("row 306: audit residue not classified")
+	end
+	local wipePlan = ProfileCore.planDevDataWipe({ [9901] = residue })
+	if #wipePlan ~= 1 or residue.Rubble ~= 65170 then
+		return fail("row 306: wipe dry-run mutated or misplanned")
+	end
+	if not ProfileCore.authorizeDevDataWipe(ProfileCore.WIPE_CONFIRMATION_PHRASE) then
+		return fail("row 306: wipe guard phrase broken")
+	end
+
+	-- Row 307: contract sandbox progression with exact-once payout.
+	local contractProfile = ProfileCore.defaultData()
+	contractProfile.ContractsEconomyRescaled = true
+	contractProfile.ContractStreakProgress = 0
+	contractProfile.ActiveContracts = {
+		{
+			id = "tanker_drops_2",
+			metric = "tankers_destroyed",
+			target = 2,
+			progress = 0,
+			rewardRubble = 95,
+			title = "Destroy 2 Fuel Tankers",
+		},
+		{
+			id = "smash_cores_2",
+			metric = "cores_destroyed",
+			target = 2,
+			progress = 0,
+			rewardRubble = 120,
+			title = "Destroy 2 High-Value Cores",
+		},
+		{
+			id = "detonate_explosives_2",
+			metric = "explosives_detonated",
+			target = 2,
+			progress = 0,
+			rewardRubble = 85,
+			title = "Detonate 2 Propane Depots",
+		},
+	}
+	local storedSum = 0
+	local streakTotal = 0
+	for _, job in
+		{
+			{ kind = "tanker", reward = 95 },
+			{ kind = "core", reward = 120 },
+			{ kind = "explosive", reward = 85 },
+		}
+	do
+		local sandboxRun = smashKindForSelfTest(job.kind, 2)
+		if not sandboxRun.ended then
+			RunCore.endRun(sandboxRun, "fuel")
+		end
+		local summary = RunCore.settleRun(sandboxRun, 1.0, false, false, false)
+		if summary == nil then
+			return fail("row 307: sandbox settle nil for " .. job.kind)
+		end
+		local counterValue = if job.kind == "tanker"
+			then summary.tankersDestroyed
+			elseif job.kind == "core" then summary.coresDestroyed
+			else summary.explosivesDetonated
+		if counterValue ~= 2 then
+			return fail("row 307: " .. job.kind .. " counter did not reach 2/2")
+		end
+		local completions, streakBonus = MetaSystem.applyRunToContracts(contractProfile, summary)
+		if #completions ~= 1 or completions[1].rewardRubble ~= job.reward then
+			return fail("row 307: contract payout not exact-once for " .. job.kind)
+		end
+		storedSum += job.reward
+		streakTotal += streakBonus
+	end
+	if contractProfile.Rubble ~= storedSum + streakTotal then
+		return fail("row 307: ledger mismatch vs stored rewards plus streak bonus")
+	end
+
+	-- Row 308: race completeness (spawn, 3000m, first-hit, fuel, podium).
+	local raceCore = GameCore.create()
+	local raceProfile = ProfileCore.defaultData()
+	GameCore.addPlayer(raceCore, 9901, "PrePubRacer", raceProfile)
+	local okQ, _reasonQ, _resQ =
+		GameCore.handleQueueRace(raceCore, 9901, { raceMode = "bot_practice" }, 7000, "2026-12-09")
+	if not okQ then
+		return fail("row 308: bot practice queue failed")
+	end
+	local raceMatch = GameCore.getRaceMatchForUser(raceCore, 9901)
+	if raceMatch == nil or #raceMatch.racerOrder ~= 4 then
+		return fail("row 308: race did not spawn 4 racers")
+	end
+	if 2992 > RaceCore.ensureMatchSegment(raceMatch, 45).distanceStart then
+		return fail("row 308: course stops before 3000m")
+	end
+	local panelSeg: number? = nil
+	local panelId: string? = nil
+	local fuelSeg: number? = nil
+	local fuelId: string? = nil
+	for segIdx = 1, 30 do
+		local seg = RaceCore.ensureMatchSegment(raceMatch, segIdx)
+		if panelId == nil and #seg.parts > 0 then
+			panelSeg, panelId = segIdx, seg.parts[1].id
+		end
+		if fuelId == nil then
+			for _, slot in seg.pickups do
+				if slot.kind == "fuel" then
+					fuelSeg, fuelId = segIdx, slot.id
+				end
+			end
+		end
+	end
+	if panelId == nil or fuelId == nil or panelSeg == nil or fuelSeg == nil then
+		return fail("row 308: race fixtures missing")
+	end
+	local botId = raceMatch.racerOrder[2]
+	local okClaim, ptsClaim =
+		RaceCore.claimPartBreak(raceMatch, 9901, panelSeg :: number, panelId :: string, 7010)
+	if not okClaim or 0 >= ptsClaim then
+		return fail("row 308: first hit did not claim")
+	end
+	local okLate, ptsLate =
+		RaceCore.reconcileBreak(raceMatch, botId, panelSeg :: number, panelId :: string, 10, 7011)
+	if okLate or ptsLate ~= 0 then
+		return fail("row 308: trailing racer paid for claimed part")
+	end
+	raceMatch.racers[9901].run.fuel = 40
+	raceMatch.racers[botId].run.fuel = 40
+	if
+		not RaceCore.claimPickup(raceMatch, 9901, fuelSeg :: number, fuelId :: string)
+		or not RaceCore.claimPickup(raceMatch, botId, fuelSeg :: number, fuelId :: string)
+	then
+		return fail("row 308: fuel cell starved a racer")
+	end
+	raceMatch.racers[9901].score = 500
+	raceMatch.racers[raceMatch.racerOrder[2]].score = 200
+	raceMatch.racers[raceMatch.racerOrder[3]].score = 100
+	raceMatch.racers[raceMatch.racerOrder[4]].score = 50
+	raceMatch.racers[9901].run.distance = 2005
+	if RaceCore.checkFinish(raceMatch, 9901, 7020) ~= 1 then
+		return fail("row 308: finish rank wrong")
+	end
+	for _, uid in raceMatch.racerOrder do
+		RaceCore.noteRacerEnded(raceMatch, uid, 7021)
+	end
+	local podium = RaceCore.buildPodium(raceMatch, 9901)
+	if
+		#podium.entries ~= 4
+		or podium.entries[1].placementBonus ~= 500
+		or podium.entries[2].placementBonus ~= 250
+	then
+		return fail("row 308: podium bonuses wrong")
+	end
+	for i = 1, #podium.entries - 1 do
+		if podium.entries[i + 1].score > podium.entries[i].score then
+			return fail("row 308: podium not sorted descending")
+		end
+	end
+
+	-- Row 309: refuel on fuel and hull, rejected in CotD and races.
+	local function freshQARun(isCotD: boolean, isRace: boolean): RunCore.RunState
+		return RunCore.createRun(
+			1,
+			4242,
+			TrackSystem.defaultLevels(),
+			false,
+			isCotD,
+			nil,
+			nil,
+			isRace
+		)
+	end
+	local fuelRun = freshQARun(false, false)
+	RunCore.endRun(fuelRun, "fuel")
+	if not fuelRun.awaitingContinue then
+		return fail("row 309: fuel end did not await continue")
+	end
+	local okFuelRefuel = RunCore.tryEmergencyRefuel(fuelRun)
+	if not okFuelRefuel or 0 >= fuelRun.fuel then
+		return fail("row 309: fuel refuel failed")
+	end
+	local hullRun = freshQARun(false, false)
+	hullRun.integrity = 0
+	RunCore.endRun(hullRun, "integrity")
+	if not hullRun.awaitingContinue then
+		return fail("row 309: hull end did not await continue")
+	end
+	if not RunCore.tryEmergencyRefuel(hullRun) then
+		return fail("row 309: hull refuel failed")
+	end
+	local cotdRun = freshQARun(true, false)
+	RunCore.endRun(cotdRun, "fuel")
+	local okCotdRefuel, cotdReason = RunCore.tryEmergencyRefuel(cotdRun)
+	if okCotdRefuel or cotdReason ~= "disabled_on_cotd" then
+		return fail("row 309: Daily Course refuel not rejected")
+	end
+	local raceRun309 = freshQARun(false, true)
+	RunCore.endRun(raceRun309, "fuel")
+	local okRaceRefuel, raceReason = RunCore.tryEmergencyRefuel(raceRun309)
+	if okRaceRefuel or raceReason ~= "race_mode_disabled" then
+		return fail("row 309: race refuel not rejected")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "wipe segregation dry-run, contract sandbox exact-once, race completeness, refuel guards verified",
+	}
+end
+
+-- FP4 Section 11 (rows 310-316): economy pacing, garage denominators,
+-- chain decay, deep-band hull damage, bare-R guard, scenery flags,
+-- maxed-pill suppression.
+local function checkV24PrePublishQA2(): SelfTest.CheckResult
+	local name = "FP4 Pre-Publish QA (rows 310-316)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 310: pacing — one teaching run affords Upgrade 1, yet a single
+	-- track needs far more than 20 generous (25,000 RBL) runs to max.
+	local cheapest = math.huge
+	local trackTotals: { [string]: number } = {}
+	for _, line in balance.UPGRADE_LINES do
+		local cost = TrackSystem.getUpgradeCost(line.id, 0)
+		if cost == nil or 0 >= cost then
+			return fail("row 310: non-positive level 1 cost for " .. line.id)
+		end
+		cheapest = math.min(cheapest, cost :: number)
+		local total = 0
+		for lvl = 0, line.maxLevel - 1 do
+			total += TrackSystem.getUpgradeCost(line.id, lvl) :: number
+		end
+		trackTotals[line.trackId] = (trackTotals[line.trackId] or 0) + total
+	end
+	local freshProfile = ProfileCore.defaultData()
+	if MetaSystem.hasAffordableUpgrade(freshProfile) then
+		return fail("row 310: fresh profile affords an upgrade before Run 1")
+	end
+	local teachRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if teachRun.ended then
+			break
+		end
+		RunCore.step(teachRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _teachBase, teachFinal = RunCore.computePayout(teachRun, 1.0, false, false)
+	if cheapest > teachFinal then
+		return fail("row 310: Run 1 payout cannot afford Upgrade 1")
+	end
+	for _, trackId in balance.TRACK_ORDER do
+		if 20 * 25000 > trackTotals[trackId] then
+			return fail("row 310: single track maxable in under 20 generous runs: " .. trackId)
+		end
+	end
+
+	-- Row 311: denominators equal rendered cards times max level per card.
+	local maxes = TrackSystem.getTrackMaxSums()
+	local cardCounts: { [string]: number } = {}
+	local cardSums: { [string]: number } = {}
+	for _, line in balance.UPGRADE_LINES do
+		cardCounts[line.trackId] = (cardCounts[line.trackId] or 0) + 1
+		cardSums[line.trackId] = (cardSums[line.trackId] or 0) + line.maxLevel
+	end
+	if cardCounts.warhead ~= 5 or cardCounts.guidance ~= 4 then
+		return fail("row 311: rendered card counts drifted (want warhead 5, guidance 4)")
+	end
+	if maxes.warhead ~= cardSums.warhead or maxes.guidance ~= cardSums.guidance then
+		return fail("row 311: denominators do not match rendered cards")
+	end
+	if maxes.warhead ~= 100 or maxes.guidance ~= 80 then
+		return fail("row 311: denominators must be warhead 100, guidance 80")
+	end
+
+	-- Row 312: 5X chain resets to 1X after over 3.0s without impact.
+	local chainRun = RunCore.createRun(1, 9002, TrackSystem.defaultLevels(), false, false)
+	chainRun.pos[2] = 60
+	chainRun.chainHits = 9
+	chainRun.chainMultiplier = 5
+	chainRun.lastHitTime = chainRun.elapsed
+	for _i = 1, 20 do
+		RunCore.step(chainRun, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
+	end
+	if chainRun.chainMultiplier ~= 5 then
+		return fail("row 312: chain dropped early at 2.0s")
+	end
+	for _i = 1, 15 do
+		RunCore.step(chainRun, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
+	end
+	if chainRun.elapsed >= 3.0 and (chainRun.chainMultiplier ~= 1 or chainRun.chainHits ~= 0) then
+		return fail("row 312: chain did not reset to 1X after over 3.0s")
+	end
+
+	-- Row 313: deep stone/steel net hull damage even at max Hull + patch.
+	local maxLevels = TrackSystem.defaultLevels()
+	for _, line in balance.UPGRADE_LINES do
+		maxLevels[line.id] = line.maxLevel
+	end
+	local maxStats = TrackSystem.computeStats(maxLevels)
+	local deepImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
+	for _, deepCase in
+		{
+			{ material = "stone", dist = 3000 },
+			{ material = "steel", dist = 6000 },
+		}
+	do
+		local cost = DamageModel.computeHullCost(
+			deepCase.material,
+			deepImpulse,
+			maxStats,
+			false,
+			false,
+			deepCase.dist
+		)
+		if 60 > cost or 30 > cost - maxStats.hullRegenPerSec * 30 then
+			return fail("row 313: " .. deepCase.material .. " deep hit not net damage")
+		end
+	end
+
+	-- Row 314: no bare-R currency strings anywhere in the formatters.
+	for _, amount in { 0, 35, 37809, 65170 } do
+		if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRubble(amount)) then
+			return fail("row 314: bare R in formatRubble")
+		end
+		if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRobux(amount)) then
+			return fail("row 314: bare R in formatRobux")
+		end
+	end
+	if not CurrencyFormat.hasBareRubbleAbbreviation("37,809 R") then
+		return fail("row 314: bare-R detector missed the banned form")
+	end
+
+	-- Row 315: built exterior scenery flags + pooled budget (in-engine).
+	if not Landscape.EXTERIOR_FLAGS.Anchored or Landscape.EXTERIOR_FLAGS.CanCollide then
+		return fail("row 315: exterior flags drifted")
+	end
+	for _, themeId in { "suburbia", "construction", "downtown" } do
+		if Landscape.exteriorTotalFor(themeId) > Landscape.MAX_EXTERIOR_PER_SEGMENT then
+			return fail("row 315: exterior plan over budget for " .. themeId)
+		end
+	end
+	local built315 = FieldBuilder.createCourseContainer(1, 9902, 2222)
+	if built315 == nil then
+		return fail("row 315: course container missing")
+	end
+	for _, segIdx in { 1, 7, 13, 19 } do
+		local plan315 = CanyonGenerator.generateSegment(2222, segIdx, false)
+		FieldBuilder.buildSegment(built315, plan315)
+		local segFolder = built315.segmentFolders[segIdx]
+		if segFolder == nil then
+			built315.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return fail("row 315: segment folder missing")
+		end
+		local okAudit, _count315, reason315 = FieldBuilder.auditExteriorScenery(segFolder)
+		if not okAudit then
+			built315.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return fail(
+				"row 315: audit failed seg " .. tostring(segIdx) .. ": " .. tostring(reason315)
+			)
+		end
+	end
+	built315.destroyed = true
+	FieldBuilder.clearCourse(1)
+
+	-- Row 316: maxed profile reports no purchasable/affordable upgrade.
+	local maxedProfile = ProfileCore.defaultData()
+	for lineId in maxedProfile.TrackLevels do
+		maxedProfile.TrackLevels[lineId] = 20
+	end
+	maxedProfile.Rubble = 10000000
+	if
+		MetaSystem.hasPurchasableUpgrade(maxedProfile)
+		or MetaSystem.hasAffordableUpgrade(maxedProfile)
+		or not MetaSystem.allUpgradesMaxed(maxedProfile)
+	then
+		return fail("row 316: maxed profile still reports upgrades")
+	end
+	local maxCore = GameCore.create()
+	GameCore.addPlayer(maxCore, 9903, "MaxedPilot", maxedProfile)
+	local okStart316 =
+		GameCore.handleStartRun(maxCore, 9903, { isCotD = false }, 5000, "2026-12-09")
+	if not okStart316 then
+		return fail("row 316: maxed start failed")
+	end
+	local maxRun = maxCore.sessions[9903].activeRun :: RunCore.RunState
+	RunCore.endRun(maxRun, "fuel")
+	local okSettle316, _reason316, res316 =
+		GameCore.handleSettleRun(maxCore, 9903, { runId = maxRun.runId }, 5001, "2026-12-09")
+	if
+		not okSettle316
+		or res316 == nil
+		or res316.hasAffordableUpgrade ~= false
+		or res316.allUpgradesMaxed ~= true
+	then
+		return fail("row 316: settle payload still flags upgrades ready")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "pacing (Run 1 affords, 20+ runs per track), denominators 100/80, chain decay, deep hull net damage, bare-R guard, scenery audit, maxed suppression verified",
+	}
+end
+
+-- Helper for row 323 above: straight-line teaching payout (fresh profile).
+local function teachFinalForPlaytest(): number
+	local run = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if run.ended then
+			break
+		end
+		RunCore.step(run, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _base, finalRubble = RunCore.computePayout(run, 1.0, false, false)
+	return finalRubble
+end
+
+-- FP4 Section 11 (rows 317-325): Creator Hub checklist, maturity +
+-- discovery + description config, TextSafety gate, perf budgets,
+-- blind-playtest facts, analytics registry, pre-staged updates.
+local function checkV24LaunchReadiness(): SelfTest.CheckResult
+	local name = "FP4 Launch Readiness (rows 317-325)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 317: catalog pinned to approved prices, IDs never invented.
+	local okCatalog, catalogProblems = LaunchReadiness.catalogMatchesApproved()
+	if not okCatalog then
+		return fail("row 317: catalog drift: " .. table.concat(catalogProblems, ","))
+	end
+	for _id, entry in LaunchReadiness.creatorHubChecklist() do
+		if entry.productId == 0 and entry.status ~= "awaiting_creator_hub_creation" then
+			return fail("row 317: placeholder status wrong for " .. entry.id)
+		end
+	end
+	if not Monetization.verifyNoPowerCatalog() then
+		return fail("row 317: power item in catalog")
+	end
+
+	-- Rows 318-320: maturity answers, discovery inventory, description.
+	if not LaunchReadiness.maturityOk() then
+		return fail("row 318: maturity answers drifted from Ages 9+ Mild")
+	end
+	if not LaunchReadiness.discoveryAssetsOk() then
+		return fail("row 319: discovery asset inventory incomplete")
+	end
+	local okDesc, descProblems = LaunchReadiness.descriptionOk()
+	if not okDesc then
+		return fail("row 320: description drift: " .. table.concat(descProblems, ","))
+	end
+
+	-- Row 321: pure text gate (the TextService pass runs in GameServer).
+	local safeOk, _cleaned, safeReason = TextSafety.filterUserText("go to example.com now")
+	if safeOk or safeReason ~= "external_link" then
+		return fail("row 321: external-link text not rejected")
+	end
+	local core321 = GameCore.create()
+	local profile321 = ProfileCore.defaultData()
+	GameCore.addPlayer(core321, 9904, "RenamePilot", profile321)
+	local okBadRename = GameCore.handleRenameLoadout(
+		core321,
+		9904,
+		{ slotIndex = 1, name = "go to example.com now" },
+		6000
+	)
+	if okBadRename then
+		return fail("row 321: link loadout name accepted")
+	end
+	if TextSafety.containsExternalLink(balance.LAUNCH.EXPERIENCE_DESCRIPTION) then
+		return fail("row 321: description carries an external link")
+	end
+
+	-- Row 322: perf budgets + evaluator (device verdict is manual).
+	if LaunchReadiness.PERF.MIN_LOCKED_FPS ~= 55 or LaunchReadiness.PERF.MIN_RACERS ~= 4 then
+		return fail("row 322: perf budgets drifted")
+	end
+	local goodSamples: { number } = {}
+	for _i = 1, 600 do
+		table.insert(goodSamples, 58)
+	end
+	local allThemes = { "suburbia", "main_street", "construction", "downtown" }
+	local okStress = LaunchReadiness.evaluateStressTest(goodSamples, allThemes, 600, 4, 20)
+	if not okStress then
+		return fail("row 322: locked-58 stress sample should pass")
+	end
+	local dippedSamples: { number } = {}
+	for _i = 1, 600 do
+		table.insert(dippedSamples, 58)
+	end
+	dippedSamples[300] = 40
+	local okDipped = LaunchReadiness.evaluateStressTest(dippedSamples, allThemes, 600, 4, 20)
+	if okDipped then
+		return fail("row 322: fps dip below 55 must fail")
+	end
+	local sampler = LaunchReadiness.newFpsSampler()
+	for _i = 1, 120 do
+		LaunchReadiness.samplerAddFrame(sampler, 1 / 60)
+	end
+	if sampler.currentFps ~= 60 then
+		return fail("row 322: fps sampler broken")
+	end
+
+	-- Row 323: simulated fresh-account facts (real account verdict manual).
+	local teachPlan323 = CanyonGenerator.generateSegment(999, 1, true)
+	local teachingOk = teachPlan323.isTeaching == true
+	for _, part in teachPlan323.parts do
+		if part.materialId ~= "glass" then
+			teachingOk = false
+		end
+	end
+	local refuelRun323 = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), true, false)
+	RunCore.endRun(refuelRun323, "integrity")
+	local match323 = RaceCore.createMatch("playtest_323", "ffa", false, 7777, 1, {
+		{ userId = 9905, name = "FreshHuman" },
+		{ userId = 9906, name = "FreshBot" },
+	}, 100)
+	match323.racers[9905].score = 300
+	match323.racers[9906].score = 100
+	RaceCore.noteRacerEnded(match323, 9905, 110)
+	RaceCore.noteRacerEnded(match323, 9906, 111)
+	local podium323 = RaceCore.buildPodium(match323, 9905)
+	local facts323 = {
+		teaching_stretch_ok = teachingOk,
+		run1_affords_upgrade1 = teachFinalForPlaytest() >= 35,
+		starter_hidden_before_run3 = not CurrencyFormat.shouldShowStarterPack(2, false, false),
+		starter_shown_after_run3 = CurrencyFormat.shouldShowStarterPack(3, false, false),
+		emergency_refuel_pops_on_crash = refuelRun323.awaitingContinue == true,
+		bot_race_reaches_podium = #podium323.entries == 2 and podium323.entries[1].userId == 9905,
+		runsCompleted = 5,
+	}
+	local okPlaytest = LaunchReadiness.evaluateBlindPlaytest(facts323)
+	if not okPlaytest then
+		return fail("row 323: simulated blind-playtest facts incomplete")
+	end
+
+	-- Row 324: analytics registry mirrors Telemetry; loggers exist.
+	if #Telemetry.EVENT_NAMES ~= 5 or #LaunchReadiness.ANALYTICS_EVENTS ~= 5 then
+		return fail("row 324: event registry size drifted")
+	end
+	for i = 1, 5 do
+		if Telemetry.EVENT_NAMES[i] ~= LaunchReadiness.ANALYTICS_EVENTS[i] then
+			return fail("row 324: event name mirror broken at " .. tostring(i))
+		end
+	end
+	if
+		typeof(Telemetry.logSessionStart) ~= "function"
+		or typeof(Telemetry.logRunStart) ~= "function"
+		or typeof(Telemetry.logRunEnd) ~= "function"
+		or typeof(Telemetry.logEconomyEvent) ~= "function"
+		or typeof(Telemetry.logErrorBreadcrumb) ~= "function"
+	then
+		return fail("row 324: a telemetry logger is missing")
+	end
+
+	-- Row 325: two pre-staged updates.
+	local okUpdates, updateProblems = LaunchReadiness.preStagedUpdatesOk()
+	if not okUpdates then
+		return fail("row 325: " .. table.concat(updateProblems, ","))
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "creator-hub checklist pinned, maturity/discovery/description config, text gate, perf budgets, simulated playtest facts, analytics registry, pre-staged updates verified (manual device/hub verdicts tracked in PRE_PUBLISH.md)",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -869,6 +2611,17 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkHudCleanliness)
 	SelfTest.RegisterCheck(checkV23Regressions)
 	SelfTest.RegisterCheck(checkV23LayoutAndHubCleanliness)
+	SelfTest.RegisterCheck(checkV24CurrencyAndMonetization)
+	SelfTest.RegisterCheck(checkV24EconomyRebalance)
+	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
+	SelfTest.RegisterCheck(checkV24RaceOverhaul)
+	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
+	SelfTest.RegisterCheck(checkV24GarageMorphing)
+	SelfTest.RegisterCheck(checkV24FlightFeel)
+	SelfTest.RegisterCheck(checkV24Landscape)
+	SelfTest.RegisterCheck(checkV24PrePublishQA)
+	SelfTest.RegisterCheck(checkV24PrePublishQA2)
+	SelfTest.RegisterCheck(checkV24LaunchReadiness)
 end
 
 return DemolitionSelfTest

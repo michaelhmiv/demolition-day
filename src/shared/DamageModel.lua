@@ -93,6 +93,10 @@ export type ImpactOutcome = {
 	explosivesBrokenCount: number,
 	coresBrokenCount: number,
 	usedAblative: boolean,
+	-- FP4 row 236: tier-behavior firings surfaced for client VFX/haptics.
+	usedShockwave: boolean,
+	usedIgnition: boolean,
+	usedCoreLock: boolean,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -189,10 +193,12 @@ function DamageModel.computeHullCost(
 	end
 
 	local rawCost = impulse * mat.hullCostPerImpulse
-	-- v2.3 Row 2/226: scale Stone/Steel impact hull cost up in deep distance bands (2,000m+)
+	-- FP4 row 36: deep-band Stone/Steel scaling steepened so maxed/loaner
+	-- builds still bleeding hull in the deep bands (was capped at 2.15x by
+	-- 3,500m+, now 2.6x by 4,000m), while raw per-impulse costs dropped.
 	local dist = distanceMeters or 0
 	if (materialId == "stone" or materialId == "steel") and dist > 1500 then
-		local deepScale = 1.0 + math.min(1.15, (dist - 1500) / 3500)
+		local deepScale = 1.0 + math.min(1.6, (dist - 1500) / 2500)
 		rawCost *= deepScale
 	end
 	if isExplosive then
@@ -201,15 +207,24 @@ function DamageModel.computeHullCost(
 	if materialId == "stone" or materialId == "steel" then
 		rawCost *= (1 - stats.heavyPlatingReduction)
 	end
-	local minFloor = if materialId == "steel"
-		then 5.5
-		elseif materialId == "stone" then 3.5
-		elseif materialId == "wood" then 1.2
-		else 0.35
+	-- FP4 row 36: floors and caps scale with max integrity. Early hits can
+	-- never cliff-dive the hull in one blow (per-hit cap 34% of max hull),
+	-- and glancing hits still bite a maxed hull (fractional floors) instead
+	-- of being armored away to nothing. At starter hull (100) the floors
+	-- match the old absolute values (steel 4.5 / stone 3.0 / wood 1.0).
+	local maxHull = math.max(1, stats.maxIntegrity)
+	local floorFrac = if materialId == "steel"
+		then 0.045
+		elseif materialId == "stone" then 0.03
+		elseif materialId == "wood" then 0.01
+		else 0.003
+	local minFloor = floorFrac * maxHull
 	local afterArmor = math.max(minFloor, rawCost - stats.flatArmor)
-	if materialId == "glass" then
-		afterArmor = math.min(afterArmor, 1.2)
-	end
+	local capFrac = if materialId == "glass"
+		then 0.012
+		elseif materialId == "wood" then 0.12
+		else 0.34
+	afterArmor = math.min(afterArmor, capFrac * maxHull)
 	return afterArmor, false
 end
 
@@ -278,8 +293,9 @@ function DamageModel.evaluateReaction(
 		and stats.behaviors.hull_reactive_shell
 		and (materialId == "stone" or materialId == "steel")
 	then
-		local refund = math.min(3.0, hullCost * 0.08)
-		hullCost = math.max(2.5, hullCost - refund)
+		local refundCap = math.max(3.0, stats.maxIntegrity * 0.008)
+		local refund = math.min(refundCap, hullCost * 0.08)
+		hullCost = math.max(0.02 * stats.maxIntegrity, hullCost - refund)
 	end
 
 	return {
@@ -351,6 +367,9 @@ function DamageModel.applyImpact(
 			explosivesBrokenCount = 0,
 			coresBrokenCount = 0,
 			usedAblative = false,
+			usedShockwave = false,
+			usedIgnition = false,
+			usedCoreLock = false,
 		}
 	end
 
@@ -392,6 +411,9 @@ function DamageModel.applyImpact(
 			explosivesBrokenCount = 0,
 			coresBrokenCount = 0,
 			usedAblative = eval.usedAblative,
+			usedShockwave = false,
+			usedIgnition = false,
+			usedCoreLock = false,
 		}
 	end
 
@@ -409,13 +431,26 @@ function DamageModel.applyImpact(
 	end
 
 	local appliedDamage = eval.damage
+	-- FP4 row 35: thin-walled hazard props (fuel tanker, shield depot,
+	-- propane explosive) rupture/detonate on any solid damaging hit. Their
+	-- generator HP (25-35) previously needed 3-8 starter hits inside a
+	-- single fly-past, so tanker/propane Contract counters never moved.
+	if
+		target.spec.kind == "tanker"
+		or target.spec.kind == "depot"
+		or target.spec.kind == "explosive"
+	then
+		appliedDamage = math.max(appliedDamage, target.health)
+	end
 	-- Ignition tier behavior: high-speed wood strikes add bonus burn damage
+	local usedIgnition = false
 	if
 		target.spec.materialId == "wood"
 		and stats.behaviors.warhead_ignition
 		and safeImpulse >= 40
 	then
 		appliedDamage *= 1.35
+		usedIgnition = true
 	end
 
 	local remainingHealth = math.max(0, target.health - appliedDamage)
@@ -513,7 +548,11 @@ function DamageModel.applyImpact(
 		end
 	end
 
-	local safeChain = math.max(1, chainMultiplier)
+	-- FP4 row 49: server-side chain cap — 5x, or 8x on the Pinball Core.
+	local chainCap = if stats.specializationId == "pinball"
+		then balance.DESTRUCTION_CHAIN.RICOCHET_CORE_MAX_MULT
+		else balance.DESTRUCTION_CHAIN.BASE_MAX_MULT
+	local safeChain = math.max(1, math.min(chainMultiplier, chainCap))
 	return {
 		appliedDamage = appliedDamage,
 		effectiveScoreDamage = scoreDamage * safeChain,
@@ -532,6 +571,9 @@ function DamageModel.applyImpact(
 		explosivesBrokenCount = explosivesBrokenCount,
 		coresBrokenCount = coresBrokenCount,
 		usedAblative = eval.usedAblative,
+		usedShockwave = false,
+		usedIgnition = usedIgnition,
+		usedCoreLock = false,
 	}
 end
 

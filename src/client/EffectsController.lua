@@ -13,14 +13,23 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
+local CurrencyFormat =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
+local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local EffectsController = {}
 
 local activeCourseIndex = 1
-local currentTheme = "suburbia"
+local currentLightingKey = ""
 local shatteredGates: { [string]: boolean } = {}
 local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
+-- FP4 row 197: equipped Shatter FX cosmetic tints every comic burst.
+local equippedShatterFxId = ""
 local activePopupCount = 0
 local popupSlotIndex = 0
 local MAX_CONCURRENT_POPUPS = 4
@@ -41,6 +50,8 @@ local MILESTONE_DISTANCES = { 1000, 2500, 5000, 10000 }
 -- Live rocket world position + magnet radius for visual pickup pull & CoreBullseye near-hide (v2.3 Rows 201, 214)
 local rocketWorldPosRef: Vector3? = nil
 local rocketMagnetRadiusRef = 12
+-- Row 124: floating world BillboardGuis hide while Run Complete / Settings is up.
+local worldTagsHidden = false
 
 function EffectsController.setRocketPosition(worldPos: Vector3?, magnetRadius: number?)
 	rocketWorldPosRef = worldPos
@@ -52,7 +63,33 @@ end
 -- Course of the Day Golden Ghost rocket/ribbon state (Row 22)
 local ghostWaypoints: { { t: number, x: number, y: number, z: number } }? = nil
 local ghostStartClock = 0
-local ghostModel: Part? = nil
+local ghostModel: Model? = nil
+local ghostTag: BillboardGui? = nil
+local ghostTagSizeKey = ""
+
+function EffectsController.setWorldTagsHidden(hidden: boolean)
+	worldTagsHidden = hidden
+	local function applyTags(root: Instance?)
+		if root == nil then
+			return
+		end
+		for _, desc in root:GetDescendants() do
+			if desc:IsA("BillboardGui") then
+				desc.Enabled = not hidden
+			end
+		end
+	end
+	local courses = Workspace:FindFirstChild("Courses")
+	local course = if courses ~= nil
+		then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
+		else nil
+	applyTags(course)
+	applyTags(ghostModel)
+end
+
+function EffectsController.isWorldTagsHidden(): boolean
+	return worldTagsHidden
+end
 
 function EffectsController.setLowGraphicsMode(low: boolean)
 	lowGraphicsMode = low
@@ -60,6 +97,8 @@ end
 
 function EffectsController.clearGhost()
 	ghostWaypoints = nil
+	ghostTag = nil
+	ghostTagSizeKey = ""
 	if ghostModel ~= nil then
 		ghostModel:Destroy()
 		ghostModel = nil
@@ -78,84 +117,141 @@ function EffectsController.startGoldenGhost(
 	ghostWaypoints = waypoints
 	ghostStartClock = os.clock()
 
-	local ghost = Instance.new("Part")
+	-- FP4 row 221: sleek translucent golden hologram rocket (wireframe
+	-- ribs + dotted gold trail) so racing the #1 ghost reads instantly.
+	local ghost = Instance.new("Model")
 	ghost.Name = "CotDGoldenGhost"
-	ghost.Anchored = true
-	ghost.CanCollide = false
-	ghost.CanQuery = false
-	ghost.CanTouch = false
-	ghost.CastShadow = false
-	ghost.Size = Vector3.new(2.2, 2.2, 6.4)
-	ghost.Color = Color3.fromRGB(252, 212, 44)
-	ghost.Material = Enum.Material.Neon
-	ghost.Transparency = 0.48
 	ghost.Parent = Workspace
-
-	local a0 = Instance.new("Attachment")
-	a0.Position = Vector3.new(0, 0.8, 2.8)
-	a0.Parent = ghost
-	local a1 = Instance.new("Attachment")
-	a1.Position = Vector3.new(0, -0.8, 2.8)
-	a1.Parent = ghost
-	local trail = Instance.new("Trail")
-	trail.Attachment0 = a0
-	trail.Attachment1 = a1
-	trail.Color = ColorSequence.new(Color3.fromRGB(252, 212, 44))
-	trail.Transparency = NumberSequence.new({
+	local function ghostPart(
+		name: string,
+		size: Vector3,
+		cf: CFrame,
+		transparency: number,
+		shape: Enum.PartType?
+	): Part
+		local gp = Instance.new("Part")
+		gp.Name = name
+		gp.Anchored = true
+		gp.CanCollide = false
+		gp.CanQuery = false
+		gp.CanTouch = false
+		gp.CastShadow = false
+		gp.Size = size
+		gp.Color = Color3.fromRGB(252, 212, 44)
+		gp.Material = Enum.Material.Neon
+		gp.Transparency = transparency
+		gp.CFrame = cf
+		if shape ~= nil then
+			gp.Shape = shape
+		end
+		gp.Parent = ghost
+		return gp
+	end
+	local fusePart = ghostPart(
+		"GhostFuselage",
+		Vector3.new(6.4, 2.0, 2.0),
+		CFrame.Angles(0, math.rad(90), 0),
+		0.62,
+		Enum.PartType.Cylinder
+	)
+	ghost.PrimaryPart = fusePart
+	ghostPart(
+		"GhostNose",
+		Vector3.new(1.8, 1.4, 1.4),
+		CFrame.new(0, 0, -3.9) * CFrame.Angles(0, math.rad(90), 0),
+		0.5,
+		Enum.PartType.Cylinder
+	)
+	for _, side in { -1, 1 } do
+		ghostPart(
+			if side > 0 then "GhostWingR" else "GhostWingL",
+			Vector3.new(4.6, 0.16, 1.8),
+			CFrame.new(side * 2.1, 0, 2.2),
+			0.68
+		)
+	end
+	for ri, ribZ in { -2.0, 0.2, 2.4 } do
+		ghostPart(
+			"GhostRib_" .. tostring(ri),
+			Vector3.new(0.22, 2.7, 2.7),
+			CFrame.new(0, 0, ribZ) * CFrame.Angles(0, math.rad(90), 0),
+			0.3,
+			Enum.PartType.Cylinder
+		)
+	end
+	-- Dotted golden ribbon: discrete glowing dots streaming behind.
+	local dotHost = ghostPart("GhostDotHost", Vector3.new(0.5, 0.5, 0.5), CFrame.new(0, 0, 3.2), 1)
+	local dotEmitter = Instance.new("ParticleEmitter")
+	dotEmitter.Name = "GhostDottedTrail"
+	dotEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 225, 110))
+	dotEmitter.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.25),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	trail.Lifetime = 0.9
-	trail.LightEmission = 0.7
-	trail.Parent = ghost
+	dotEmitter.Size = NumberSequence.new(0.55)
+	dotEmitter.Lifetime = NumberRange.new(0.4, 0.55)
+	dotEmitter.Rate = 22
+	dotEmitter.Speed = NumberRange.new(4, 7)
+	dotEmitter.SpreadAngle = Vector2.new(10, 10)
+	dotEmitter.EmissionDirection = Enum.NormalId.Back
+	dotEmitter.LightEmission = 0.8
+	dotEmitter.Parent = dotHost
 
+	-- FP4 row 220: tag is 60% smaller than the old 140x30 slab and sits
+	-- cleanly above the ghost; the render loop hides it within 25 studs.
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(140, 30)
-	bb.StudsOffset = Vector3.new(0, 3.2, 0)
+	local tag0 = FlightFeel.ghostTagState(999)
+	bb.Size = UDim2.fromOffset(math.floor(tag0.widthPx + 0.5), math.floor(tag0.heightPx + 0.5))
+	bb.StudsOffset = Vector3.new(0, tag0.offsetY, 0)
 	bb.MaxDistance = 320
-	bb.Parent = ghost
+	bb.Parent = fusePart
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.fromScale(1, 1)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.FredokaOne
-	lbl.Text = "★ #1 GHOST"
+	lbl.Text = "#1 GHOST"
 	lbl.TextColor3 = Color3.fromRGB(255, 236, 128)
 	lbl.TextStrokeTransparency = 0.2
 	lbl.TextScaled = true
 	lbl.Parent = bb
-
-	ghostModel = ghost
+	ghostTag = bb
 end
 
-local THEME_LIGHTING: {
-	[string]: { clockTime: number, ambient: Color3, atmColor: Color3 },
-} = {
-	suburbia = {
-		clockTime = 10.0, -- bright morning (#80)
-		ambient = Color3.fromRGB(102, 114, 134),
-		atmColor = Color3.fromRGB(190, 222, 250),
-	},
-	main_street = {
-		clockTime = 12.5,
-		ambient = Color3.fromRGB(112, 116, 128),
-		atmColor = Color3.fromRGB(205, 226, 248),
-	},
-	construction = {
-		clockTime = 14.5,
-		ambient = Color3.fromRGB(122, 114, 102),
-		atmColor = Color3.fromRGB(224, 206, 184),
-	},
-	downtown = {
-		clockTime = 16.5, -- golden afternoon (#80)
-		ambient = Color3.fromRGB(128, 108, 96),
-		atmColor = Color3.fromRGB(242, 198, 162),
-	},
-	landmark = {
-		clockTime = 17.6, -- warm sunset (#80)
-		ambient = Color3.fromRGB(126, 94, 96),
-		atmColor = Color3.fromRGB(246, 168, 138),
-	},
-}
+-- FP4 row 251: endless distant horizon silhouettes (mountain ridges in
+-- the country, city skyline slabs downtown) trailing the rocket so the
+-- canyon never ends in flat cyan. Client-only decor, zero physics.
+local horizonL: Part? = nil
+local horizonR: Part? = nil
+local horizonFar: Part? = nil
+local horizonHeight = 34
+local horizonColor = Color3.fromRGB(96, 140, 110)
+
+local function rgb3(rgb: { number }): Color3
+	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+end
+
+local function ensureHorizonParts()
+	if horizonL ~= nil then
+		return
+	end
+	local function ridge(name: string, transp: number): Part
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Color = horizonColor
+		part.Material = Enum.Material.SmoothPlastic
+		part.Transparency = transp
+		part.Parent = Workspace
+		return part
+	end
+	horizonL = ridge("HorizonRidgeL", 0.18)
+	horizonR = ridge("HorizonRidgeR", 0.18)
+	horizonFar = ridge("HorizonFar", 0.3)
+end
 
 local function makeFxHost(worldPos: Vector3, lifetime: number): Part
 	local p = Instance.new("Part")
@@ -185,10 +281,21 @@ function EffectsController.spawnPopup(
 	activePopupCount += 1
 	popupSlotIndex = (popupSlotIndex % 4) + 1
 	local s = scaleMult or 1.0
-	local sideSign = if (popupSlotIndex % 2) == 0 then 1 else -1
-	local radialOff =
-		Vector3.new(sideSign * (3.2 + popupSlotIndex * 0.9), 2.8 + (popupSlotIndex % 2) * 1.8, 0)
-	local startPos = worldPos + radialOff
+	-- Row 108: offset toward canyon centre (never the rocket / screen edge),
+	-- core hits render larger, clamped inside the popup lane.
+	local centerW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+	local localX = worldPos.X - centerW[1]
+	local isCorePop = s >= 1.3
+	local off = UiLayout.popupOffset(popupSlotIndex, localX, isCorePop)
+	s = s * off.scale
+	local endLocalX = off.x + off.x * 0.08
+	local startPos = Vector3.new(centerW[1] + off.x, worldPos.Y + off.y, worldPos.Z)
+	local midPos = Vector3.new(
+		centerW[1] + (off.x + endLocalX) * 0.5,
+		worldPos.Y + off.y + 3.6 + UiLayout.popupArcLift(0.5),
+		worldPos.Z
+	)
+	local endPos = Vector3.new(centerW[1] + endLocalX, worldPos.Y + off.y + 7.2, worldPos.Z)
 	local host = makeFxHost(startPos, 0.95)
 	task.delay(0.95, function()
 		activePopupCount = math.max(0, activePopupCount - 1)
@@ -210,11 +317,21 @@ function EffectsController.spawnPopup(
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
+	-- Upward arc: rise to the arc peak, then settle (never dead-center).
 	TweenService:Create(
 		host,
-		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ CFrame = CFrame.new(startPos + Vector3.new(sideSign * 1.4, 7.5, 0)) }
+		TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ CFrame = CFrame.new(midPos) }
 	):Play()
+	task.delay(0.41, function()
+		if host.Parent ~= nil then
+			TweenService:Create(
+				host,
+				TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{ CFrame = CFrame.new(endPos) }
+			):Play()
+		end
+	end)
 	TweenService:Create(
 		lbl,
 		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
@@ -250,13 +367,34 @@ function EffectsController.spawnRefillBurst(
 			orb.CFrame = CFrame.new(fromWorldPos + spread)
 			orb.Parent = Workspace
 			Debris:AddItem(orb, 0.34)
-			TweenService
-				:Create(orb, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					CFrame = CFrame.new(toWorldPos),
-					Size = Vector3.new(0.35, 0.35, 0.35),
-					Transparency = 0.65,
-				})
-				:Play()
+			-- Row 293: 0.2s curved pull (arc midpoint) into the rocket tail.
+			local midPos = fromWorldPos:Lerp(toWorldPos, 0.5) + Vector3.new(0, 4, 0)
+			TweenService:Create(
+				orb,
+				TweenInfo.new(
+					PickupJuice.MAGNET_PULL_SECONDS * 0.5,
+					Enum.EasingStyle.Quad,
+					Enum.EasingDirection.Out
+				),
+				{ CFrame = CFrame.new(midPos) }
+			):Play()
+			task.delay(PickupJuice.MAGNET_PULL_SECONDS * 0.5, function()
+				if orb.Parent ~= nil then
+					TweenService:Create(
+						orb,
+						TweenInfo.new(
+							PickupJuice.MAGNET_PULL_SECONDS * 0.5,
+							Enum.EasingStyle.Quad,
+							Enum.EasingDirection.In
+						),
+						{
+							CFrame = CFrame.new(toWorldPos),
+							Size = Vector3.new(0.35, 0.35, 0.35),
+							Transparency = 0.65,
+						}
+					):Play()
+				end
+			end)
 		end)
 	end
 end
@@ -296,6 +434,13 @@ local function spawnComicStarburst(
 	textColor: Color3
 )
 	local now = os.clock()
+	-- FP4 row 197: an equipped Shatter FX pack recolors the burst (the
+	-- event word itself stays honest: BOOM!/KABOOM!/CRUNCH! per impact).
+	if equippedShatterFxId ~= "" then
+		local fxVis = CosmeticShop.shatterVisual(equippedShatterFxId)
+		bgColor = Color3.fromRGB(fxVis.bgRgb[1], fxVis.bgRgb[2], fxVis.bgRgb[3])
+		textColor = Color3.fromRGB(fxVis.textRgb[1], fxVis.textRgb[2], fxVis.textRgb[3])
+	end
 	if (now - lastStarburstAt) < 0.16 then
 		return
 	end
@@ -304,10 +449,19 @@ local function spawnComicStarburst(
 		activeStarburstHost:Destroy()
 		activeStarburstHost = nil
 	end
-	local safeY = math.clamp(worldPos.Y + 2.5, 8, 56)
-	local host = makeFxHost(Vector3.new(worldPos.X, safeY, worldPos.Z), 0.45)
+	local safeY = math.clamp(worldPos.Y + 2.5 + UiLayout.COMIC_POPUP_OFFSET_Y * 0.4, 8, 56)
+	-- Row 100: render above flying panels (AlwaysOnTop), nudged toward centre.
+	local burstCenterW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+	local burstLocalX = worldPos.X - burstCenterW[1]
+	local burstX = burstCenterW[1]
+		+ math.clamp(
+			burstLocalX + UiLayout.comicPopupOffsetX(burstLocalX),
+			-UiLayout.POPUP_LANE_HALF_WIDTH,
+			UiLayout.POPUP_LANE_HALF_WIDTH
+		)
+	local host = makeFxHost(Vector3.new(burstX, safeY, worldPos.Z), PickupJuice.STARBURST_SECONDS) -- row 285: 0.4s pop-fade
 	activeStarburstHost = host
-	task.delay(0.45, function()
+	task.delay(PickupJuice.STARBURST_SECONDS, function()
 		if activeStarburstHost == host then
 			activeStarburstHost = nil
 		end
@@ -316,9 +470,24 @@ local function spawnComicStarburst(
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "ComicStarburst"
 	bb.Size = UDim2.fromOffset(180, 62)
-	bb.AlwaysOnTop = false
+	bb.AlwaysOnTop = UiLayout.COMIC_POPUP_ALWAYS_ON_TOP -- row 100: BillboardGui has no DisplayOrder; AlwaysOnTop is the high-priority layer
 	bb.MaxDistance = 260
 	bb.Parent = host
+
+	-- Row 285: comic starburst spikes behind the word plate (vector
+	-- starburst, capped to 1 active burst at a time by the singleton host).
+	for spike = 1, 8 do
+		local spikeFrame = Instance.new("Frame")
+		spikeFrame.Name = "StarburstSpike"
+		spikeFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		spikeFrame.Position = UDim2.fromScale(0.5, 0.5)
+		spikeFrame.Size = UDim2.fromOffset(14, 84)
+		spikeFrame.Rotation = (spike - 1) * 45
+		spikeFrame.BackgroundColor3 = bgColor
+		spikeFrame.BorderSizePixel = 0
+		spikeFrame.ZIndex = 1
+		spikeFrame.Parent = bb
+	end
 
 	local burstBg = Instance.new("Frame")
 	burstBg.Size = UDim2.fromScale(0.92, 0.84)
@@ -356,8 +525,12 @@ local function spawnComicStarburst(
 	lbl.TextStrokeTransparency = 0.05
 	lbl.TextScaled = true
 	lbl.Parent = burstBg
+	local burstConstraint = Instance.new("UITextSizeConstraint")
+	burstConstraint.MaxTextSize = 22 -- row 285: words never clip the burst
+	burstConstraint.MinTextSize = 10
+	burstConstraint.Parent = lbl
 
-	task.delay(0.24, function()
+	task.delay(PickupJuice.STARBURST_SECONDS - 0.16, function()
 		if burstBg.Parent ~= nil then
 			TweenService:Create(
 				burstBg,
@@ -377,7 +550,8 @@ end
 function EffectsController.checkDistanceMilestoneCelebration(
 	distance: number,
 	rocketWorldPos: Vector3
-)
+): string?
+	local crossedText: string? = nil
 	for _, m in MILESTONE_DISTANCES do
 		if distance >= m and not celebratedMilestones[m] then
 			celebratedMilestones[m] = true
@@ -398,15 +572,18 @@ function EffectsController.checkDistanceMilestoneCelebration(
 			pe.LightEmission = 0.7
 			pe.Enabled = false
 			pe.Parent = host
-			pe:Emit(if lowGraphicsMode then 18 else 40)
+			pe:Emit(PickupJuice.particleCount(40, lowGraphicsMode)) -- row 305 halved on LOW
+			local milestoneText = string.format("★ %dm MILESTONE!", m)
+			crossedText = milestoneText
 			spawnComicStarburst(
 				rocketWorldPos + Vector3.new(0, 5, -14),
-				string.format("★ %dm MILESTONE!", m),
+				milestoneText,
 				Color3.fromRGB(56, 189, 248),
 				Color3.fromRGB(255, 255, 255)
 			)
 		end
 	end
+	return crossedText
 end
 
 -- Distinct shatter VFX per material + explosive fireball/smoke ring (#18, #94)
@@ -428,7 +605,7 @@ function EffectsController.spawnImpactVfx(
 	pe.SpreadAngle = Vector2.new(180, 180)
 	pe.Parent = host
 
-	local emitScale = if lowGraphicsMode then 0.45 else 1.0
+	-- Row 305: LOW DEBRIS halves every emit count via PickupJuice.particleCount.
 	if isExplosive then
 		-- Toned-down fireball + crisp radial shockwave (no nose-front white-out, Row 39 & 44)
 		pe.Color = ColorSequence.new({
@@ -447,7 +624,7 @@ function EffectsController.spawnImpactVfx(
 		pe.Lifetime = NumberRange.new(0.35, 0.7)
 		pe.Speed = NumberRange.new(22, 46)
 		pe.LightEmission = 0.42
-		pe:Emit(math.floor(28 * emitScale))
+		pe:Emit(PickupJuice.particleCount(28, lowGraphicsMode))
 
 		local ring = Instance.new("Part")
 		ring.Name = "ShockwaveRing"
@@ -479,38 +656,77 @@ function EffectsController.spawnImpactVfx(
 		pe.Lifetime = NumberRange.new(0.25, 0.5)
 		pe.Speed = NumberRange.new(26, 48)
 		pe.LightEmission = 1
-		pe:Emit(28)
-	elseif materialId == "glass" then
-		-- Sparkling cyan glass shards (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(165, 243, 252))
-		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.9),
-			NumberSequenceKeypoint.new(1, 0.2),
-		})
-		pe.Lifetime = NumberRange.new(0.35, 0.7)
-		pe.Speed = NumberRange.new(18, 38)
-		pe.LightEmission = 0.65
-		pe:Emit(26)
-	elseif materialId == "wood" then
-		-- Warm wood splinters (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(196, 134, 72))
-		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.1),
-			NumberSequenceKeypoint.new(1, 0.3),
-		})
-		pe.Lifetime = NumberRange.new(0.4, 0.75)
-		pe.Speed = NumberRange.new(16, 34)
-		pe:Emit(22)
+		pe:Emit(PickupJuice.particleCount(28, lowGraphicsMode))
 	else
-		-- Concrete dust puffs / steel sparks (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(165, 170, 180))
+		-- Row 289: differentiated shatter per material from the Juice table:
+		-- glass = sparkling cyan shards, wood = spinning splinters,
+		-- stone = gray rubble chunks + dust, steel = bright orange sparks.
+		local vfx = PickupJuice.materialVfx(materialId)
+		pe.Color =
+			ColorSequence.new(Color3.fromRGB(vfx.colorRgb[1], vfx.colorRgb[2], vfx.colorRgb[3]))
 		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.8),
-			NumberSequenceKeypoint.new(1, 4.2),
+			NumberSequenceKeypoint.new(0, vfx.sizeStart),
+			NumberSequenceKeypoint.new(1, vfx.sizeEnd),
 		})
-		pe.Lifetime = NumberRange.new(0.45, 0.85)
-		pe.Speed = NumberRange.new(12, 26)
-		pe:Emit(20)
+		pe.Lifetime = NumberRange.new(vfx.lifetimeMin, vfx.lifetimeMax)
+		pe.Speed = NumberRange.new(vfx.speedMin, vfx.speedMax)
+		pe.LightEmission = if materialId == "glass" or materialId == "steel" then 0.9 else 0.35
+		pe:Emit(PickupJuice.particleCount(vfx.count, lowGraphicsMode))
+		if materialId == "stone" then
+			-- Stone adds a slow gray dust puff cloud behind the rubble chunks.
+			local dust = Instance.new("ParticleEmitter")
+			dust.Color = ColorSequence.new(Color3.fromRGB(178, 182, 190))
+			dust.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.45),
+				NumberSequenceKeypoint.new(1, 1.0),
+			})
+			dust.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 2.2),
+				NumberSequenceKeypoint.new(1, 4.6),
+			})
+			dust.Lifetime = NumberRange.new(0.5, 0.95)
+			dust.Speed = NumberRange.new(6, 14)
+			dust.SpreadAngle = Vector2.new(180, 180)
+			dust.Enabled = false
+			dust.Parent = host
+			dust:Emit(PickupJuice.particleCount(12, lowGraphicsMode))
+		end
+	end
+
+	-- Row 290: Landmark Core detonations get the same punchy radial
+	-- fireball ring as propane (the material emitter above still fires).
+	if isCore and not isExplosive then
+		local coreRing = Instance.new("Part")
+		coreRing.Name = "ShockwaveRing"
+		coreRing.Anchored = true
+		coreRing.CanCollide = false
+		coreRing.CanQuery = false
+		coreRing.CanTouch = false
+		coreRing.CastShadow = false
+		coreRing.Shape = Enum.PartType.Ball
+		coreRing.Material = Enum.Material.Neon
+		coreRing.Color = Color3.fromRGB(255, 180, 60)
+		coreRing.Transparency = 0.55
+		coreRing.Size = Vector3.new(3, 3, 3)
+		coreRing.CFrame = CFrame.new(pos)
+		coreRing.Parent = Workspace
+		Debris:AddItem(coreRing, PickupJuice.DETONATION_RING_SECONDS + 0.05)
+		TweenService:Create(
+			coreRing,
+			TweenInfo.new(
+				PickupJuice.DETONATION_RING_SECONDS,
+				Enum.EasingStyle.Quad,
+				Enum.EasingDirection.Out
+			),
+			{
+				Size = Vector3.new(
+					PickupJuice.DETONATION_RING_MAX_SIZE,
+					PickupJuice.DETONATION_RING_MAX_SIZE,
+					PickupJuice.DETONATION_RING_MAX_SIZE
+				),
+				Transparency = 1,
+			}
+		):Play()
 	end
 
 	-- Floating world-space comic-book starburst Shatter FX & Rubble popups (v2.3 Row 10/152)
@@ -518,7 +734,7 @@ function EffectsController.spawnImpactVfx(
 		spawnRoadScorch(pos)
 		spawnComicStarburst(
 			pos,
-			string.format("KABOOM! +%d R", rubbleGain),
+			"KABOOM! " .. CurrencyFormat.formatRubbleDelta(rubbleGain),
 			Color3.fromRGB(252, 200, 32),
 			Color3.fromRGB(255, 255, 255)
 		)
@@ -526,7 +742,7 @@ function EffectsController.spawnImpactVfx(
 		spawnRoadScorch(pos)
 		spawnComicStarburst(
 			pos,
-			string.format("BOOM! +%d R", rubbleGain),
+			"BOOM! " .. CurrencyFormat.formatRubbleDelta(rubbleGain),
 			Color3.fromRGB(246, 98, 24),
 			Color3.fromRGB(255, 248, 210)
 		)
@@ -545,7 +761,7 @@ function EffectsController.spawnImpactVfx(
 		pendingRubbleMat = materialId
 		if not pendingRubbleFlushScheduled then
 			pendingRubbleFlushScheduled = true
-			task.delay(0.12, function()
+			task.delay(PickupJuice.POPUP_MERGE_WINDOW_SECONDS, function()
 				pendingRubbleFlushScheduled = false
 				local sum = pendingRubbleSum
 				local pPos = pendingRubblePos
@@ -555,9 +771,7 @@ function EffectsController.spawnImpactVfx(
 				pendingRubblePos = nil
 				pendingRubbleChain = 1
 				if sum > 0 and pPos ~= nil then
-					local label = if cMult > 1
-						then string.format("+%d R (%dx)", sum, cMult)
-						else string.format("+%d R", sum)
+					local label = PickupJuice.mergedPopupText(sum, cMult) -- row 287
 					local col = if mId == "glass"
 						then Color3.fromRGB(235, 248, 255)
 						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(
@@ -619,36 +833,66 @@ function EffectsController.spawnPickupPopup(localPos: { number }, kind: string, 
 	else
 		EffectsController.spawnPopup(
 			pos,
-			string.format("+%d RUBBLE", math.floor(applied + 0.5)),
+			CurrencyFormat.formatRubbleDelta(applied),
 			Color3.fromRGB(250, 204, 21),
 			1.15
 		)
 	end
 end
 
--- Smoothly shifts ambient lighting per theme stretch (#80)
-function EffectsController.setThemeLighting(themeId: string)
-	if themeId == currentTheme then
+-- FP4 rows 252/254: smoothly shift sun/time, ambient, fog and atmosphere
+-- per theme stretch (and to sunset in the deepest band) from Landscape.
+function EffectsController.setThemeLighting(themeId: string, distance: number?)
+	local cfg = Landscape.lightingForDistance(themeId, distance or 0)
+	local key = themeId .. "|" .. tostring(cfg.clockTime)
+	if key == currentLightingKey then
 		return
 	end
-	local cfg = THEME_LIGHTING[themeId]
-	if cfg == nil then
-		return
+	currentLightingKey = key
+	if themeId == "suburbia" then
+		horizonHeight = 34
+		horizonColor = Color3.fromRGB(96, 140, 110)
+	elseif themeId == "construction" then
+		horizonHeight = 30
+		horizonColor = Color3.fromRGB(150, 132, 104)
+	else
+		horizonHeight = 66
+		horizonColor = Color3.fromRGB(72, 86, 106)
 	end
-	currentTheme = themeId
-	TweenService:Create(
-		Lighting,
-		TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-		{ ClockTime = cfg.clockTime, Ambient = cfg.ambient }
-	):Play()
+	if horizonL ~= nil then
+		horizonL.Color = horizonColor
+	end
+	if horizonR ~= nil then
+		horizonR.Color = horizonColor
+	end
+	if horizonFar ~= nil then
+		horizonFar.Color = horizonColor
+	end
+	TweenService
+		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			ClockTime = cfg.clockTime,
+			Ambient = rgb3(cfg.ambientRgb),
+			OutdoorAmbient = rgb3(cfg.outdoorRgb),
+			FogStart = cfg.fogStart,
+			FogEnd = cfg.fogEnd,
+		})
+		:Play()
 	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
 	if atm ~= nil and atm:IsA("Atmosphere") then
-		TweenService:Create(
-			atm,
-			TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-			{ Color = cfg.atmColor }
-		):Play()
+		TweenService
+			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				Color = rgb3(cfg.atmosphereRgb),
+				Decay = rgb3(cfg.atmosphereDecayRgb),
+				Glare = cfg.glare,
+				Haze = cfg.haze,
+			})
+			:Play()
 	end
+end
+
+-- FP4 row 197: set by ClientBootstrap from the run-start payload.
+function EffectsController.setEquippedShatterFX(fxId: string)
+	equippedShatterFxId = fxId
 end
 
 function EffectsController.onRunStarted(courseIndex: number)
@@ -688,27 +932,105 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 			local ly = p0.y + (p1.y - p0.y) * alpha
 			local lz = p0.z + (p1.z - p0.z) * alpha
 			local wPos = LaneLayout.toWorld(activeCourseIndex, { lx, ly, lz })
-			ghostModel.CFrame = CFrame.new(wPos[1], wPos[2], wPos[3])
+			local ghostWorldPos = Vector3.new(wPos[1], wPos[2], wPos[3])
+			ghostModel:PivotTo(CFrame.new(ghostWorldPos))
+			-- FP4 row 220: hide the tag inside 25 studs of the nose so it
+			-- can never block forward aim at the ghost/core ahead.
+			if ghostTag ~= nil then
+				local distToGhost = 999
+				if rocketWorldPosRef ~= nil then
+					distToGhost = (ghostWorldPos - rocketWorldPosRef).Magnitude
+				end
+				local tagState = FlightFeel.ghostTagState(distToGhost)
+				ghostTag.Enabled = tagState.visible and not worldTagsHidden
+				local sizeKey = tostring(tagState.widthPx) .. "x" .. tostring(tagState.heightPx)
+				if ghostTagSizeKey ~= sizeKey then
+					ghostTagSizeKey = sizeKey
+					ghostTag.Size = UDim2.fromOffset(
+						math.floor(tagState.widthPx + 0.5),
+						math.floor(tagState.heightPx + 0.5)
+					)
+					ghostTag.StudsOffset = Vector3.new(0, tagState.offsetY, 0)
+				end
+			end
 		end
 
 		local t = os.clock()
 		local cam = Workspace.CurrentCamera
 		local camPos = if cam ~= nil then cam.CFrame.Position else nil
 
+		-- Row 251: horizon silhouettes trail the rocket so the far end of
+		-- the canyon always closes into mountains/skyline, never void.
+		if rocketWorldPosRef ~= nil then
+			ensureHorizonParts()
+			local centerW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+			local centerX = centerW[1]
+			local rocketZ = rocketWorldPosRef.Z
+			if horizonL ~= nil then
+				horizonL.Size = Vector3.new(90, horizonHeight, 760)
+				horizonL.CFrame = CFrame.new(centerX - 185, horizonHeight * 0.5 - 4, rocketZ - 320)
+				horizonL.Color = horizonColor
+			end
+			if horizonR ~= nil then
+				horizonR.Size = Vector3.new(90, horizonHeight, 760)
+				horizonR.CFrame = CFrame.new(centerX + 185, horizonHeight * 0.5 - 4, rocketZ - 320)
+				horizonR.Color = horizonColor
+			end
+			if horizonFar ~= nil then
+				horizonFar.Size = Vector3.new(560, horizonHeight * 0.8, 70)
+				horizonFar.CFrame = CFrame.new(centerX, horizonHeight * 0.4 - 3, rocketZ - 470)
+				horizonFar.Color = horizonColor
+			end
+		end
+
 		-- Bob & spin 3D pickups + magnet lerp pull (Row 214) + hide CoreBullseye within 25 studs (Row 201)
 		-- + horizon fade-in (Row 183) + blinking rooftop beacons (Row 199) + fade exploding debris within 12 studs
 		local focusPos = rocketWorldPosRef or camPos
-		local beaconOn = (math.floor(t * 2) % 2) == 0
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
 				local ext = seg:FindFirstChild("ExteriorScenery")
 				if ext ~= nil then
 					for _, ePart in ext:GetChildren() do
-						if
-							ePart:IsA("BasePart")
-							and ePart:GetAttribute("BlinkingBeacon") == true
-						then
-							ePart.Transparency = if beaconOn then 0.05 else 0.85
+						if ePart:IsA("BasePart") then
+							-- Row 269: blinking rooftop beacons + slow crane sway.
+							if ePart:GetAttribute("BlinkingBeacon") == true then
+								ePart.Transparency = Landscape.beaconTransparency(t)
+							end
+							if ePart:GetAttribute("RotatingCraneBoom") == true then
+								local pivotX = ePart:GetAttribute("CranePivotX")
+								local pivotZ = ePart:GetAttribute("CranePivotZ")
+								local baseX = ePart:GetAttribute("CraneBaseOffsetX")
+								local baseZ = ePart:GetAttribute("CraneBaseOffsetZ")
+								local phase = ePart.Position.Z * 0.013
+								local yaw = Landscape.craneJibYaw(t, phase)
+								if
+									type(pivotX) == "number"
+									and type(pivotZ) == "number"
+									and type(baseX) == "number"
+									and type(baseZ) == "number"
+								then
+									-- Row 269: jib sweeps around the mast pivot from its
+									-- stored base offset, so it never detaches or spins up.
+									local cosY = math.cos(yaw)
+									local sinY = math.sin(yaw)
+									local offX = baseX * cosY + baseZ * sinY
+									local offZ = -baseX * sinY + baseZ * cosY
+									ePart.CFrame = CFrame.new(
+										pivotX + offX,
+										ePart.Position.Y,
+										pivotZ + offZ
+									) * CFrame.Angles(0, yaw, 0)
+								else
+									ePart.CFrame = CFrame.new(ePart.Position)
+										* CFrame.Angles(0, yaw, 0)
+								end
+							end
+							-- Row 253: pooled scenery fog-fades in like structures.
+							if focusPos ~= nil then
+								local extDist = (ePart.Position - focusPos).Magnitude
+								ePart.LocalTransparencyModifier =
+									Landscape.horizonFadeTransparency(extDist)
+							end
 						end
 					end
 				end
@@ -718,7 +1040,7 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 						local baseY = child:GetAttribute("BaseY")
 						if body ~= nil and type(baseY) == "number" then
 							local pos = body.Position
-							local bobY = baseY + math.sin(t * 3.2 + pos.Z * 0.1) * 0.9
+							local bobY = baseY + PickupJuice.pickupBobOffset(t, pos.Z * 0.1) -- row 277 bob
 							local targetPos = Vector3.new(pos.X, bobY, pos.Z)
 							-- Smooth visual magnet pull when within magnet radius (v2.3 Row 214)
 							if rocketWorldPosRef ~= nil then
@@ -730,14 +1052,48 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
 								end
 							end
-							body.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, t * 2.4, 0)
+							body.CFrame = CFrame.new(targetPos)
+								* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							-- Rows 124/279: badges hide under modals, fade/shrink on
+							-- approach (gone within 18 studs, capped at 250).
+							local pickupBB = child:FindFirstChildOfClass("BillboardGui", true)
+							if pickupBB ~= nil then
+								local badgeDist = 9999
+								if rocketWorldPosRef ~= nil then
+									badgeDist = (targetPos - rocketWorldPosRef).Magnitude
+								end
+								pickupBB.Enabled = not worldTagsHidden
+									and PickupJuice.badgeVisible(badgeDist)
+								local badgePx = PickupJuice.badgeSizePx(badgeDist)
+								if math.abs(pickupBB.Size.X.Offset - badgePx) > 0.5 then
+									pickupBB.Size = UDim2.fromOffset(badgePx, badgePx)
+								end
+							end
+						end
+					elseif child:IsA("Model") and child:GetAttribute("ToyKind") == "updraft" then
+						-- Row 283: chevrons rise through the column (animated).
+						local chevBB = child:FindFirstChild("UpdraftChevrons", true)
+						if chevBB ~= nil and chevBB:IsA("BillboardGui") then
+							local baseOff = chevBB:GetAttribute("BaseOffsetY")
+							if type(baseOff) == "number" then
+								local off = chevBB.StudsOffset
+								chevBB.StudsOffset = Vector3.new(
+									off.X,
+									baseOff + PickupJuice.chevronBobOffset(t),
+									off.Z
+								)
+							end
 						end
 					elseif child:IsA("BasePart") then
 						if child:GetAttribute("IsDebris") == true and camPos ~= nil then
 							local d = (child.Position - camPos).Magnitude
-							child.LocalTransparencyModifier = if d <= 12 then 0.85 else 0
+							child.LocalTransparencyModifier = FlightFeel.debrisLensTransparency(d) -- row 232
 						else
-							-- Hide CoreBullseye within 25 studs so 3D Core is unobstructed (v2.3 Row 201)
+							-- Rows 280-282: tanker/depot/propane base rings pulse.
+							if child:GetAttribute("PulsingBaseRing") == true then
+								child.Transparency = PickupJuice.pulsingRingTransparency(t)
+							end
+							-- Row 284: bullseye only between 25 and 160 studs.
 							local bullseye = child:FindFirstChild("CoreBullseye")
 							if
 								bullseye ~= nil
@@ -745,14 +1101,15 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 								and focusPos ~= nil
 							then
 								local distCore = (child.Position - focusPos).Magnitude
-								bullseye.Enabled = distCore > 25
+								bullseye.Enabled = not worldTagsHidden
+									and PickupJuice.coreBullseyeVisible(distCore)
 							end
 							-- Smooth horizon fade-in for far segments (v2.3 Row 183)
 							if focusPos ~= nil then
 								local distHoriz = (child.Position - focusPos).Magnitude
-								if distHoriz > 380 then
+								if distHoriz > Landscape.HORIZON_FADE_START_STUDS then
 									child.LocalTransparencyModifier =
-										math.clamp((distHoriz - 380) / 140, 0, 0.95)
+										Landscape.horizonFadeTransparency(distHoriz)
 								elseif child.LocalTransparencyModifier > 0 then
 									child.LocalTransparencyModifier = 0
 								end
@@ -794,7 +1151,7 @@ function EffectsController.checkDistanceGates(distance: number)
 					pe.LightEmission = 1
 					pe.Enabled = false
 					pe.Parent = host
-					pe:Emit(36)
+					pe:Emit(PickupJuice.GATE_SHATTER_PARTICLES) -- row 276 pixel shatter
 					EffectsController.spawnPopup(
 						ribbon.Position - Vector3.new(0, 18, 0),
 						"GATE CLEARED!",
@@ -818,6 +1175,27 @@ function EffectsController.checkDistanceGates(distance: number)
 			end
 		end
 	end
+end
+
+-- FP4 row 64: a rival smashed this part first -- client shatter burst plus a
+-- floating CLAIMED BY tag; the server already opened the hitbox in your run.
+function EffectsController.spawnRivalClaim(ev: { [string]: any })
+	if type(ev.pos) ~= "table" then
+		return
+	end
+	local matId = if type(ev.materialId) == "string" then ev.materialId else "wood"
+	EffectsController.spawnImpactVfx(ev.pos, matId, false, ev.isCore == true, false, 0, 1)
+	local w = LaneLayout.toWorld(activeCourseIndex, ev.pos)
+	local byName = if type(ev.byName) == "string" then ev.byName else "Rival"
+	local tag = if ev.isBot == true
+		then string.format("CLAIMED BY %s!", byName)
+		else string.format("CLAIMED BY @%s!", byName)
+	EffectsController.spawnPopup(
+		Vector3.new(w[1], w[2] + 4, w[3]),
+		tag,
+		Color3.fromRGB(250, 204, 21),
+		1.15
+	)
 end
 
 return EffectsController

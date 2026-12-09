@@ -163,6 +163,38 @@ function HitDetection.sweepField(
 	return hits
 end
 
+-- FP4 row 245: swept body samples (center + nose + wingtips, FlightFeel.
+-- bodySamples). Returns the EARLIEST hit across samples so a visual nose
+-- or wingtip graze can never ghost through the server collision volume.
+function HitDetection.sweepBodySamples(
+	p0: { number },
+	p1: { number },
+	samples: { { dx: number, dy: number, dz: number, radius: number } },
+	center: { number },
+	size: { number }
+): (boolean, number, { number }, { number })
+	local bestT = 2.0
+	local bestPos: { number } = p1
+	local bestNormal: { number } = { 0, 0, 0 }
+	local found = false
+	for _, smp in samples do
+		local s0 = { p0[1] + smp.dx, p0[2] + smp.dy, p0[3] + smp.dz }
+		local s1 = { p1[1] + smp.dx, p1[2] + smp.dy, p1[3] + smp.dz }
+		local hit, t, hitPos, normal =
+			HitDetection.sweepSphereAABB(s0, s1, smp.radius, center, size)
+		if hit and (not found or bestT > t) then
+			found = true
+			bestT = t
+			bestPos = hitPos
+			bestNormal = normal
+		end
+	end
+	if not found then
+		return false, 1, p1, { 0, 0, 0 }
+	end
+	return true, bestT, bestPos, bestNormal
+end
+
 function HitDetection.resolveVelocity(
 	vel: { number },
 	normal: { number },

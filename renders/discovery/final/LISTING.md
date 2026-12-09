@@ -30,6 +30,8 @@ FFA and 2v2 TEAM DEMOLITION races on a shared course — first hit claims the bu
 🌆 Courses rotate: Suburbia → Main Street → Construction Site → Downtown → Landmark Set-Piece
 ☠️ CONDEMN your rocket to prestige for a permanent +25% Rubble per level!
 
+🎁 LAUNCH REDEEM CODES: LAUNCH (100 Rubble), ROCKET (150 Rubble), DEMOLISH (250 Rubble) - type a code in the Hub code box!
+
 How far can YOU fly before the ground says hello?
 
 👍 LIKE and ⭐ FAVORITE for updates — new cosmetics, trails, and courses drop regularly!
@@ -40,3 +42,5 @@ How far can YOU fly before the ground says hello?
 - [x] Thumbnail #2 (races) 1920x1080 — thumbnail-2-races.png (Michael-supplied)
 - [ ] Thumbnails #3-4 — candidates A/C/B awaiting Michael.*
 - [ ] Maturity questionnaire: Ages 9+ / Mild (currently AGE_RATING_13_PLUS placeholder)
+
+> FP4 row 320: canonical description copy also lives in balance.LAUNCH.EXPERIENCE_DESCRIPTION (src/shared/balance.luau), asserted by LaunchReadiness.descriptionOk. Full pre-publish checklist: PRE_PUBLISH.md at repo root.
