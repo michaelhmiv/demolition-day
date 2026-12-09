@@ -18,7 +18,10 @@ local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
+local DamageModel = require(Shared:WaitForChild("DamageModel"))
+local FlightFeel = require(Shared:WaitForChild("FlightFeel"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
+local HitDetection = require(Shared:WaitForChild("HitDetection"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -778,7 +781,6 @@ local function checkV23Regressions(): SelfTest.CheckResult
 		maxLevels[line.id] = line.maxLevel
 	end
 	local maxStats = TrackSystem.computeStats(maxLevels)
-	local DamageModel = require(Shared:WaitForChild("DamageModel"))
 	local stoneImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
 	local stoneCost =
 		DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)
@@ -1092,7 +1094,6 @@ local function checkV24EconomyRebalance(): SelfTest.CheckResult
 			detail = "tanker impact did not fire the contract counter hook",
 		}
 	end
-	local DamageModel = require(Shared:WaitForChild("DamageModel"))
 	local starterStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
 	local stoneCost = DamageModel.computeHullCost("stone", 48, starterStats, false, false, 0)
 	if stoneCost > 34 then
@@ -1623,6 +1624,170 @@ local function checkV24GarageMorphing(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 8 (rows 216-245): third-person rocket, camera & flight feel
+-- — dorsal chase camera/FOV/spring/banking constants, exponential steer
+-- curve server-side, swept body samples (nose+wingtip grazes register),
+-- 1.0s pad takeoff / 0.6s crash beat / 0.75s glide timings, brake decel,
+-- tier-behavior firing flags, locked-camera + keyboard/gamepad mapping,
+-- CONDEMN helix geometry, ghost tag + damage/debris fade bands.
+local function checkV24FlightFeel(): SelfTest.CheckResult
+	local name = "FP4 Flight Feel (rows 216-245)"
+	if 6.5 > FlightFeel.CAMERA_HEIGHT or 17 > FlightFeel.CAMERA_PULLBACK_BASE then
+		return { name = name, passed = false, detail = "dorsal camera placement drifted (row 216)" }
+	end
+	if math.abs(FlightFeel.targetFov(100, false) - 84) > 0.01 then
+		return { name = name, passed = false, detail = "full-throttle FOV must cap at 84 (row 226)" }
+	end
+	if FlightFeel.targetFov(120, true) ~= 64 then
+		return { name = name, passed = false, detail = "air-brake FOV must be 64 (row 226)" }
+	end
+	local springCur, springVel = 0, 0
+	for _ = 1, 240 do
+		springCur, springVel = FlightFeel.springStepAxis(springCur, springVel, 4.2, 1 / 60)
+	end
+	if math.abs(springCur - 4.2) > 0.05 then
+		return {
+			name = name,
+			passed = false,
+			detail = "spring camera lag does not settle (row 223)",
+		}
+	end
+	if math.abs(FlightFeel.steerCurve(0.5) - 0.3375) > 0.001 then
+		return { name = name, passed = false, detail = "exponential steer curve drifted (row 235)" }
+	end
+	if FlightFeel.ghostTagState(25).visible or not FlightFeel.ghostTagState(26).visible then
+		return {
+			name = name,
+			passed = false,
+			detail = "ghost tag 25-stud hide rule broken (row 220)",
+		}
+	end
+	if FlightFeel.ghostTagState(300).widthPx ~= 56 then
+		return {
+			name = name,
+			passed = false,
+			detail = "ghost tag must shrink 60pct to 56px (row 220)",
+		}
+	end
+	if not FlightFeel.altWarnState(12).visible or FlightFeel.altWarnState(13).visible then
+		return {
+			name = name,
+			passed = false,
+			detail = "altitude ring must gate at 12 studs (row 219)",
+		}
+	end
+	if FlightFeel.LAUNCH_TAKEOFF_SECONDS ~= 1.0 or FlightFeel.CRASH_BEAT_SECONDS ~= 0.6 then
+		return {
+			name = name,
+			passed = false,
+			detail = "launch/crash beat timings drifted (rows 229/230)",
+		}
+	end
+	if math.abs(FlightFeel.launchEase(0.5) - 0.875) > 0.001 then
+		return { name = name, passed = false, detail = "launch ease curve drifted (row 229)" }
+	end
+	local glideRun = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), false, false)
+	glideRun.pos = { 0, 40, 0 }
+	glideRun.fuel = 0
+	for _ = 1, 7 do
+		RunCore.step(glideRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	if glideRun.ended then
+		return {
+			name = name,
+			passed = false,
+			detail = "engine-out glide ended before 0.75s (row 231)",
+		}
+	end
+	for _ = 1, 3 do
+		RunCore.step(glideRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	if not glideRun.ended or glideRun.endReason ~= "fuel" then
+		return { name = name, passed = false, detail = "glide-out must end as fuel (row 231)" }
+	end
+	local samples0 = FlightFeel.bodySamples(nil)
+	local noseHit = HitDetection.sweepBodySamples(
+		{ 0, 22, 0 },
+		{ 0, 22, -4 },
+		samples0,
+		{ 0, 22, -9 },
+		{ 2, 2, 2 }
+	)
+	if not noseHit then
+		return {
+			name = name,
+			passed = false,
+			detail = "nose graze ghosts through samples (row 245)",
+		}
+	end
+	local hullLevels = TrackSystem.defaultLevels()
+	hullLevels.max_integrity = 8
+	local ablCost, ablUsed = DamageModel.computeHullCost(
+		"stone",
+		90,
+		TrackSystem.computeStats(hullLevels),
+		false,
+		true,
+		0
+	)
+	if ablCost ~= 0 or not ablUsed then
+		return { name = name, passed = false, detail = "ablative firing flag broken (row 236)" }
+	end
+	local shockLevels = TrackSystem.defaultLevels()
+	shockLevels.mass_class = 8
+	local shockRun = RunCore.createRun(1, 4242, shockLevels, false, false)
+	local seg1 = shockRun.runtimes[1]
+	if seg1 == nil or #seg1.partOrder == 0 then
+		return { name = name, passed = false, detail = "segment 1 runtime missing (row 236)" }
+	end
+	local shockOut = RunCore.reportImpact(shockRun, 1, seg1.partOrder[1], nil, { 0, 0, 1 })
+	if shockOut == nil or not shockOut.usedShockwave then
+		return { name = name, passed = false, detail = "first impact must flag shockwave (row 236)" }
+	end
+	if FlightFeel.inputActionForKey("Space") ~= "throttle" then
+		return { name = name, passed = false, detail = "Space must be throttle (row 242)" }
+	end
+	if FlightFeel.inputActionForKey("LeftShift") ~= "air_brake" then
+		return { name = name, passed = false, detail = "Shift must be air-brake (row 242)" }
+	end
+	if math.abs(FlightFeel.gamepadAxis(0.575) - 0.5) > 0.001 then
+		return { name = name, passed = false, detail = "gamepad deadzone rescale broken (row 242)" }
+	end
+	if not FlightFeel.flightCameraLocked(true) or FlightFeel.canRotateFlightCamera(true) then
+		return { name = name, passed = false, detail = "flight camera lock broken (row 241)" }
+	end
+	local helix = FlightFeel.condemnHelixOffsets(16, 6, 2)
+	if #helix ~= 16 then
+		return { name = name, passed = false, detail = "condemn helix bead count wrong (row 244)" }
+	end
+	local helixMid = helix[8]
+	local helixR = math.sqrt(helixMid.x * helixMid.x + helixMid.y * helixMid.y)
+	if math.abs(helixR - 2) > 0.01 then
+		return {
+			name = name,
+			passed = false,
+			detail = "helix beads off the fuselage radius (row 244)",
+		}
+	end
+	if not FlightFeel.damageVisualState(0.32, 1).sparks then
+		return { name = name, passed = false, detail = "heavy damage band broken (row 233)" }
+	end
+	if
+		FlightFeel.debrisLensTransparency(3) ~= 0.85
+		or FlightFeel.debrisLensTransparency(14) ~= 0
+	then
+		return { name = name, passed = false, detail = "debris lens fade band broken (row 232)" }
+	end
+	if FlightFeel.sonicBoomActive(120, 1.65, false, false, true) ~= true then
+		return { name = name, passed = false, detail = "sonic cone gating broken (row 240)" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "dorsal camera/FOV/spring, steer curve, ghost+ring bands, launch/crash/glide timings, nose-sample sweep, ablative+shockwave flags, input mapping, camera lock, helix, damage/debris/sonic bands verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1640,6 +1805,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24RaceOverhaul)
 	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
 	SelfTest.RegisterCheck(checkV24GarageMorphing)
+	SelfTest.RegisterCheck(checkV24FlightFeel)
 end
 
 return DemolitionSelfTest

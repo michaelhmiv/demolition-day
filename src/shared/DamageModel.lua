@@ -93,6 +93,10 @@ export type ImpactOutcome = {
 	explosivesBrokenCount: number,
 	coresBrokenCount: number,
 	usedAblative: boolean,
+	-- FP4 row 236: tier-behavior firings surfaced for client VFX/haptics.
+	usedShockwave: boolean,
+	usedIgnition: boolean,
+	usedCoreLock: boolean,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -363,6 +367,9 @@ function DamageModel.applyImpact(
 			explosivesBrokenCount = 0,
 			coresBrokenCount = 0,
 			usedAblative = false,
+			usedShockwave = false,
+			usedIgnition = false,
+			usedCoreLock = false,
 		}
 	end
 
@@ -404,6 +411,9 @@ function DamageModel.applyImpact(
 			explosivesBrokenCount = 0,
 			coresBrokenCount = 0,
 			usedAblative = eval.usedAblative,
+			usedShockwave = false,
+			usedIgnition = false,
+			usedCoreLock = false,
 		}
 	end
 
@@ -433,12 +443,14 @@ function DamageModel.applyImpact(
 		appliedDamage = math.max(appliedDamage, target.health)
 	end
 	-- Ignition tier behavior: high-speed wood strikes add bonus burn damage
+	local usedIgnition = false
 	if
 		target.spec.materialId == "wood"
 		and stats.behaviors.warhead_ignition
 		and safeImpulse >= 40
 	then
 		appliedDamage *= 1.35
+		usedIgnition = true
 	end
 
 	local remainingHealth = math.max(0, target.health - appliedDamage)
@@ -559,6 +571,9 @@ function DamageModel.applyImpact(
 		explosivesBrokenCount = explosivesBrokenCount,
 		coresBrokenCount = coresBrokenCount,
 		usedAblative = eval.usedAblative,
+		usedShockwave = false,
+		usedIgnition = usedIgnition,
+		usedCoreLock = false,
 	}
 end
 

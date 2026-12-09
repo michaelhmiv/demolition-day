@@ -12,6 +12,7 @@
 local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
+local FlightFeel = require("./FlightFeel")
 local HitDetection = require("./HitDetection")
 local TrackSystem = require("./TrackSystem")
 
@@ -137,6 +138,10 @@ export type RunState = {
 	rooftopGraceUntil: number,
 	fuelGraceRemaining: number,
 	ricochetVelOffset: { number },
+	-- FP4 Section 8: morph drives tier-aware swept body samples (row 245);
+	-- throttleCurrent mirrors the last intent for audio/FOV telemetry.
+	morph: TrackSystem.MorphDescriptor,
+	throttleCurrent: number,
 	updraftBoostRemaining: number,
 	panelInvulnUntil: { [string]: number },
 	stepEvents: StepEvents,
@@ -281,6 +286,8 @@ function RunCore.createRun(
 		sputterActive = false,
 		rooftopGraceUntil = 0,
 		fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS,
+		morph = TrackSystem.computeMorph(effectiveLevels),
+		throttleCurrent = balance.FLIGHT.CRUISE_THROTTLE,
 		ricochetVelOffset = { 0, 0, 0 },
 		updraftBoostRemaining = 0,
 		panelInvulnUntil = {},
@@ -363,11 +370,8 @@ function RunCore.computeFuelBurnPerSec(
 	return burn
 end
 
-local function applySteerCurve(raw: number): number
-	local mag = math.abs(raw)
-	local curved = 0.35 * mag + 0.65 * mag * mag
-	return if raw < 0 then -curved else curved
-end
+-- FP4 row 235: exponential steering curve lives in FlightFeel (single source).
+local applySteerCurve = FlightFeel.steerCurve
 
 local function distPointToSegment(p0: { number }, p1: { number }, q: { number }): number
 	local vx = p1[1] - p0[1]
@@ -481,6 +485,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		f.MAX_THROTTLE
 	)
 	local airBrake = intent.airBrake == true
+	run.throttleCurrent = throttle
 
 	run.elapsed += safeDt
 
@@ -644,6 +649,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local p1 = { run.pos[1], run.pos[2], run.pos[3] }
 
 	-- Server-authoritative swept spherecast against structure parts (#11, #12, #15, #17, #20)
+	-- FP4 row 245: tier-aware body samples (center + nose + wingtips) swept
+	-- together so the collision volume matches the visible rocket exactly.
+	local bodySamples = FlightFeel.bodySamples(run.morph)
 	local sweptHits: {
 		{
 			segmentIndex: number,
@@ -663,10 +671,10 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				if partState ~= nil and not partState.broken then
 					local invulnKey = string.format("%d:%s", checkIdx, partId)
 					if run.elapsed >= (run.panelInvulnUntil[invulnKey] or 0) then
-						local hit, t, hitPos, normal = HitDetection.sweepSphereAABB(
+						local hit, t, hitPos, normal = HitDetection.sweepBodySamples(
 							p0,
 							p1,
-							f.ROCKET_RADIUS,
+							bodySamples,
 							partState.spec.position,
 							partState.spec.size
 						)
@@ -925,6 +933,7 @@ function RunCore.reportImpact(
 			and (partState.spec.isCore or partState.spec.kind == "core")
 		then
 			outcome.effectiveScoreDamage *= 1.15
+			outcome.usedCoreLock = true -- FP4 row 236: lock-on snap feedback
 		end
 	end
 
@@ -940,6 +949,7 @@ function RunCore.reportImpact(
 	then
 		run.shockwaveAvailable = false
 		outcome.effectiveScoreDamage *= 1.25
+		outcome.usedShockwave = true -- FP4 row 236: expanding pulse ring
 	end
 
 	run.damageDealt += outcome.effectiveScoreDamage

@@ -98,7 +98,9 @@ local function handleRunEnded(payload: any)
 	activeRunId = nil
 	activeRunIsRace = false
 	AudioController.setInFlight(false)
-	FlightController.onRunCrashBeat()
+	FlightController.onRunCrashBeat(
+		if type(payload.endReason) == "string" then payload.endReason else ""
+	)
 	if wasRace then
 		raceSpectateRunId = finishedId
 	end
@@ -107,7 +109,9 @@ local function handleRunEnded(payload: any)
 		then payload.chainMultiplier
 		else 1
 	local endReason = if type(payload.endReason) == "string" then payload.endReason else ""
-	task.delay(0.5, function()
+	-- FP4 row 230: the 0.6s crash/spin-out beat plays before any
+	-- Run Complete / Emergency Refuel surface takes over the screen.
+	task.delay(0.6, function()
 		if awaitingContinue and not wasCotD and not wasRace then
 			HudController.showEmergencyRefuel(false, function()
 				settleRunEv:FireServer({ runId = finishedId })
@@ -194,9 +198,10 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		end
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
-			false,
+			payload.airBrakeActive == true,
 			payload.sputterActive == true,
-			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1
+			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1,
+			FlightController.getEffectiveThrottle()
 		)
 		if type(payload.themeId) == "string" then
 			EffectsController.setThemeLighting(payload.themeId)
@@ -229,11 +234,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				then payload.rubbleGain
 				else 0
 
+			-- FP4 row 236: outcome carries usedAblative/Shockwave/Ignition/CoreLock.
 			FlightController.onImpactFeedback(
 				matId,
 				isCore,
 				isExplosive,
-				if type(payload.normal) == "table" then payload.normal else nil
+				if type(payload.normal) == "table" then payload.normal else nil,
+				out
 			)
 			AudioController.playImpact(matId, chainMult, isExplosive, isCore)
 			if type(out.hullCost) == "number" and out.hullCost > 0.5 then
@@ -268,7 +275,8 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		if type(payload.pos) == "table" then
 			EffectsController.spawnWallSpark(payload.pos)
 		end
-		FlightController.onImpactFeedback("steel", false, false, payload.normal)
+		-- FP4 row 238: graze spark (above) + gentle camera nudge.
+		FlightController.onBoundaryGraze(payload.normal)
 	elseif kind == "UpdraftBoost" then
 		if type(payload.pos) == "table" then
 			EffectsController.spawnUpdraftWhoosh(payload.pos)

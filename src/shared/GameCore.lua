@@ -1535,6 +1535,10 @@ function GameCore.handleFlightIntent(
 			nearestFuelAhead = nearestFuelAhead,
 			coreLockTargetPos = run.coreLockTargetPos,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
+			-- FP4 Section 8 rows 227/228/240: client audio/camera feel telemetry.
+			throttle = run.throttleCurrent or 1.0,
+			airBrakeActive = run.airBrakeActive == true,
+			afterburnerUnlocked = run.stats.behaviors.engine_afterburner == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
 			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is
 			-- epoch-based (os.time at purchase/co-op), so derive from os.time.

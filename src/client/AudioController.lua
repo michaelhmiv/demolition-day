@@ -243,19 +243,26 @@ function AudioController.updateFlight(
 	speed: number,
 	airBrake: boolean,
 	sputterActive: boolean,
-	chainMult: number
+	chainMult: number,
+	throttleNorm: number?
 )
 	if not inFlight or sfxMuted then
 		return
 	end
 	local speedNorm = math.clamp((speed - 25) / 85, 0, 1.3)
+	-- FP4 row 227: holding high throttle adds a turbine pitch rise on
+	-- top of the speed-based pitch (afterburner whine).
+	local afterburnerBoost = 0
+	if throttleNorm ~= nil and throttleNorm > 1.15 and not airBrake then
+		afterburnerBoost = 0.28
+	end
 	if thrusterSound ~= nil then
 		if airBrake then
 			thrusterSound.Volume = 0.10
 			thrusterSound.PlaybackSpeed = 0.62
 		else
-			thrusterSound.Volume = 0.22 + speedNorm * 0.28
-			thrusterSound.PlaybackSpeed = 0.85 + speedNorm * 0.65
+			thrusterSound.Volume = 0.22 + speedNorm * 0.28 + afterburnerBoost * 0.3
+			thrusterSound.PlaybackSpeed = 0.85 + speedNorm * 0.65 + afterburnerBoost
 		end
 	end
 

@@ -41,7 +41,7 @@ PASS FP4 rows 9-10: 2x This Run bonus locked to final post-multiplier total
 PASS FP4 rows 11-12: Starter Pack surfaces after Run 3, hides once claimed
 PASS FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks
 PASS FP4 rows 14-16: pass prices, launch-week strikethrough, pack tags
-[fp4-econ] teaching=74/69 starter777=104 medianVals=312,461,800,976,1051,2537 loanerVals=1063,1486,2045,2471,3580,8081
+[fp4-econ] teaching=78/83 starter777=99 medianVals=359,456,636,837,853,1349 loanerVals=1206,1702,2471,3820,4216,7881
 PASS FP4 rows 26/27: centre-line payouts land in row-27 bands (starter 40-120, deep 2000-5000)
 PASS FP4 rows 26/28/29/30: anchor costs exact, 20-level depth, denominators match, maxing takes sessions
 PASS FP4 rows 31/32: tier behaviors spaced 8/18/30/40 across every track with working effects
@@ -117,7 +117,15 @@ PASS FP4 rows 210/213: one FEATURED cosmetic rotates weekly; NEW! flags Live-Ops
 PASS FP4 row 211: try-before-you-buy trial (featured only, once/day, consumed at settle)
 PASS FP4 row 215: GIFT COSMETIC ships in the preview for giftable cosmetics only
 PASS FP4 rows 191-194: HubSurface wiring (spinning targets, drag spin, grid, studio lights)
-108 passed, 0 failed
+PASS FP4 rows 216/223/224/225/226: dorsal chase camera, spring lag, banking, roll/pitch, dynamic FOV
+PASS FP4 rows 217/218/219/220/221/222: thruster flame, tier silhouettes, drop-shadow ring, ghost hologram+tag, reticle
+PASS FP4 rows 245/235/234: swept body samples match nose+wings; exponential steer curve; auto-level
+PASS FP4 rows 227/228/240: afterburner diamonds, air-brake flaps+decel, sonic-boom cone gating
+PASS FP4 rows 229/230/231/243: 1.0s pad takeoff + hover-bob, 0.6s crash beat, 0.75s engine-out glide
+PASS FP4 rows 232/233/237/238: debris lens fade, damage progression, ground skim, boundary shimmer+graze
+PASS FP4 row 236: tier-behavior firings surface kinds + server flags (ablative/shockwave/ignition/core-lock)
+PASS FP4 rows 239/241/242/244 + tick telemetry: tapered ribbons, locked flight camera, keyboard/gamepad parity, CONDENM helix
+116 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

@@ -15,6 +15,7 @@ local Workspace = game:GetService("Workspace")
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
@@ -60,7 +61,9 @@ end
 -- Course of the Day Golden Ghost rocket/ribbon state (Row 22)
 local ghostWaypoints: { { t: number, x: number, y: number, z: number } }? = nil
 local ghostStartClock = 0
-local ghostModel: Part? = nil
+local ghostModel: Model? = nil
+local ghostTag: BillboardGui? = nil
+local ghostTagSizeKey = ""
 
 function EffectsController.setWorldTagsHidden(hidden: boolean)
 	worldTagsHidden = hidden
@@ -92,6 +95,8 @@ end
 
 function EffectsController.clearGhost()
 	ghostWaypoints = nil
+	ghostTag = nil
+	ghostTagSizeKey = ""
 	if ghostModel ~= nil then
 		ghostModel:Destroy()
 		ghostModel = nil
@@ -110,53 +115,104 @@ function EffectsController.startGoldenGhost(
 	ghostWaypoints = waypoints
 	ghostStartClock = os.clock()
 
-	local ghost = Instance.new("Part")
+	-- FP4 row 221: sleek translucent golden hologram rocket (wireframe
+	-- ribs + dotted gold trail) so racing the #1 ghost reads instantly.
+	local ghost = Instance.new("Model")
 	ghost.Name = "CotDGoldenGhost"
-	ghost.Anchored = true
-	ghost.CanCollide = false
-	ghost.CanQuery = false
-	ghost.CanTouch = false
-	ghost.CastShadow = false
-	ghost.Size = Vector3.new(2.2, 2.2, 6.4)
-	ghost.Color = Color3.fromRGB(252, 212, 44)
-	ghost.Material = Enum.Material.Neon
-	ghost.Transparency = 0.48
 	ghost.Parent = Workspace
-
-	local a0 = Instance.new("Attachment")
-	a0.Position = Vector3.new(0, 0.8, 2.8)
-	a0.Parent = ghost
-	local a1 = Instance.new("Attachment")
-	a1.Position = Vector3.new(0, -0.8, 2.8)
-	a1.Parent = ghost
-	local trail = Instance.new("Trail")
-	trail.Attachment0 = a0
-	trail.Attachment1 = a1
-	trail.Color = ColorSequence.new(Color3.fromRGB(252, 212, 44))
-	trail.Transparency = NumberSequence.new({
+	local function ghostPart(
+		name: string,
+		size: Vector3,
+		cf: CFrame,
+		transparency: number,
+		shape: Enum.PartType?
+	): Part
+		local gp = Instance.new("Part")
+		gp.Name = name
+		gp.Anchored = true
+		gp.CanCollide = false
+		gp.CanQuery = false
+		gp.CanTouch = false
+		gp.CastShadow = false
+		gp.Size = size
+		gp.Color = Color3.fromRGB(252, 212, 44)
+		gp.Material = Enum.Material.Neon
+		gp.Transparency = transparency
+		gp.CFrame = cf
+		if shape ~= nil then
+			gp.Shape = shape
+		end
+		gp.Parent = ghost
+		return gp
+	end
+	local fusePart = ghostPart(
+		"GhostFuselage",
+		Vector3.new(6.4, 2.0, 2.0),
+		CFrame.Angles(0, math.rad(90), 0),
+		0.62,
+		Enum.PartType.Cylinder
+	)
+	ghost.PrimaryPart = fusePart
+	ghostPart(
+		"GhostNose",
+		Vector3.new(1.8, 1.4, 1.4),
+		CFrame.new(0, 0, -3.9) * CFrame.Angles(0, math.rad(90), 0),
+		0.5,
+		Enum.PartType.Cylinder
+	)
+	for _, side in { -1, 1 } do
+		ghostPart(
+			if side > 0 then "GhostWingR" else "GhostWingL",
+			Vector3.new(4.6, 0.16, 1.8),
+			CFrame.new(side * 2.1, 0, 2.2),
+			0.68
+		)
+	end
+	for ri, ribZ in { -2.0, 0.2, 2.4 } do
+		ghostPart(
+			"GhostRib_" .. tostring(ri),
+			Vector3.new(0.22, 2.7, 2.7),
+			CFrame.new(0, 0, ribZ) * CFrame.Angles(0, math.rad(90), 0),
+			0.3,
+			Enum.PartType.Cylinder
+		)
+	end
+	-- Dotted golden ribbon: discrete glowing dots streaming behind.
+	local dotHost = ghostPart("GhostDotHost", Vector3.new(0.5, 0.5, 0.5), CFrame.new(0, 0, 3.2), 1)
+	local dotEmitter = Instance.new("ParticleEmitter")
+	dotEmitter.Name = "GhostDottedTrail"
+	dotEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 225, 110))
+	dotEmitter.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.25),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	trail.Lifetime = 0.9
-	trail.LightEmission = 0.7
-	trail.Parent = ghost
+	dotEmitter.Size = NumberSequence.new(0.55)
+	dotEmitter.Lifetime = NumberRange.new(0.4, 0.55)
+	dotEmitter.Rate = 22
+	dotEmitter.Speed = NumberRange.new(4, 7)
+	dotEmitter.SpreadAngle = Vector2.new(10, 10)
+	dotEmitter.EmissionDirection = Enum.NormalId.Back
+	dotEmitter.LightEmission = 0.8
+	dotEmitter.Parent = dotHost
 
+	-- FP4 row 220: tag is 60% smaller than the old 140x30 slab and sits
+	-- cleanly above the ghost; the render loop hides it within 25 studs.
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(140, 30)
-	bb.StudsOffset = Vector3.new(0, 3.2, 0)
+	local tag0 = FlightFeel.ghostTagState(999)
+	bb.Size = UDim2.fromOffset(math.floor(tag0.widthPx + 0.5), math.floor(tag0.heightPx + 0.5))
+	bb.StudsOffset = Vector3.new(0, tag0.offsetY, 0)
 	bb.MaxDistance = 320
-	bb.Parent = ghost
+	bb.Parent = fusePart
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.fromScale(1, 1)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.FredokaOne
-	lbl.Text = "★ #1 GHOST"
+	lbl.Text = "#1 GHOST"
 	lbl.TextColor3 = Color3.fromRGB(255, 236, 128)
 	lbl.TextStrokeTransparency = 0.2
 	lbl.TextScaled = true
 	lbl.Parent = bb
-
-	ghostModel = ghost
+	ghostTag = bb
 end
 
 local THEME_LIGHTING: {
@@ -766,7 +822,27 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 			local ly = p0.y + (p1.y - p0.y) * alpha
 			local lz = p0.z + (p1.z - p0.z) * alpha
 			local wPos = LaneLayout.toWorld(activeCourseIndex, { lx, ly, lz })
-			ghostModel.CFrame = CFrame.new(wPos[1], wPos[2], wPos[3])
+			local ghostWorldPos = Vector3.new(wPos[1], wPos[2], wPos[3])
+			ghostModel:PivotTo(CFrame.new(ghostWorldPos))
+			-- FP4 row 220: hide the tag inside 25 studs of the nose so it
+			-- can never block forward aim at the ghost/core ahead.
+			if ghostTag ~= nil then
+				local distToGhost = 999
+				if rocketWorldPosRef ~= nil then
+					distToGhost = (ghostWorldPos - rocketWorldPosRef).Magnitude
+				end
+				local tagState = FlightFeel.ghostTagState(distToGhost)
+				ghostTag.Enabled = tagState.visible and not worldTagsHidden
+				local sizeKey = tostring(tagState.widthPx) .. "x" .. tostring(tagState.heightPx)
+				if ghostTagSizeKey ~= sizeKey then
+					ghostTagSizeKey = sizeKey
+					ghostTag.Size = UDim2.fromOffset(
+						math.floor(tagState.widthPx + 0.5),
+						math.floor(tagState.heightPx + 0.5)
+					)
+					ghostTag.StudsOffset = Vector3.new(0, tagState.offsetY, 0)
+				end
+			end
 		end
 
 		local t = os.clock()
@@ -818,7 +894,7 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 					elseif child:IsA("BasePart") then
 						if child:GetAttribute("IsDebris") == true and camPos ~= nil then
 							local d = (child.Position - camPos).Magnitude
-							child.LocalTransparencyModifier = if d <= 12 then 0.85 else 0
+							child.LocalTransparencyModifier = FlightFeel.debrisLensTransparency(d) -- row 232
 						else
 							-- Hide CoreBullseye within 25 studs so 3D Core is unobstructed (v2.3 Row 201)
 							local bullseye = child:FindFirstChild("CoreBullseye")
