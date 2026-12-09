@@ -21,6 +21,7 @@ local balance = require(Shared:WaitForChild("balance"))
 local CurrencyFormat = require(Shared:WaitForChild("CurrencyFormat"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local UiLayout = require(Shared:WaitForChild("UiLayout"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -50,6 +51,9 @@ export type HubHandle = {
 	refresh: ({ [string]: any }) -> (),
 	openDrawer: (string) -> (),
 	openShopPacks: () -> (),
+	isFrenzyOpen: () -> boolean,
+	isDrawerOpen: () -> boolean,
+	closeTopModal: () -> (),
 }
 
 local SLOT_VISUALS: { [string]: { label: string, color: Color3, border: Color3 } } = {
@@ -112,18 +116,24 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	-- TOP-CENTER: Rubble Balance + Co-op Server Demolition Meter (Row 23)
 	------------------------------------------------------------------------
+	-- Row 101: this pill is the SINGLE home of the coop meter (the 3D
+	-- billboard in HubBuilder was removed so they cannot stack).
 	local topCenter = Instance.new("Frame")
 	topCenter.Name = "TopCenterCluster"
-	topCenter.Size = UDim2.new(0.56, 0, 0, 42)
+	topCenter.Size = UDim2.new(UiLayout.HUB_COOP_WIDTH_SCALE, 0, 0, 42)
 	topCenter.AnchorPoint = Vector2.new(0.5, 0)
 	topCenter.Position = UDim2.new(0.5, 0, 0, topInset + 4)
 	topCenter.BackgroundTransparency = 1
 	topCenter.ZIndex = 6
 	topCenter.Parent = root
 
+	-- Row 102: Rubble balance anchored top-left in the safe area, never
+	-- floating upper-mid-left next to the coop pill.
 	local rubblePill = Instance.new("TextLabel")
 	rubblePill.Name = "HubRubblePill"
-	rubblePill.Size = UDim2.new(0.32, -6, 1, 0)
+	rubblePill.Size =
+		UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_WIDTH, UiLayout.HUB_RUBBLE_PILL_HEIGHT)
+	rubblePill.Position = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_X, topInset + 4)
 	rubblePill.BackgroundColor3 = C.CARD_DARK
 	rubblePill.BackgroundTransparency = 0.14
 	rubblePill.Font = UiTheme.FONT_DISPLAY
@@ -131,15 +141,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	rubblePill.TextColor3 = C.GOLD
 	rubblePill.TextSize = 15
 	rubblePill.ZIndex = 7
-	rubblePill.Parent = topCenter
+	rubblePill.Parent = root
 	UiTheme.addCorner(rubblePill, 10)
 	local rubbleStroke = UiTheme.addStroke(rubblePill, C.GOLD, 2)
 	UiTheme.addTextStroke(rubblePill, 2)
 
 	local coopPill = Instance.new("Frame")
 	coopPill.Name = "CoopMeterPill"
-	coopPill.Size = UDim2.fromScale(0.68, 1)
-	coopPill.Position = UDim2.fromScale(0.32, 0)
+	coopPill.Size = UDim2.fromScale(1, 1)
+	coopPill.Position = UDim2.fromScale(0, 0)
 	coopPill.BackgroundColor3 = C.PANEL_NAVY
 	coopPill.BackgroundTransparency = 0.14
 	coopPill.ZIndex = 7
@@ -194,16 +204,19 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	-- LEFT CORNER RAIL: Compact square icon+label tiles (v2.3 Row 39/40/44)
 	------------------------------------------------------------------------
+	-- Row 103: compact 56x56 square icon tiles (2 columns x 3 rows) with
+	-- tiny labels underneath, instead of a full-height button column.
 	local leftRail = Instance.new("Frame")
 	leftRail.Name = "CornerNavRail"
-	leftRail.Size = UDim2.fromOffset(78, 340)
+	leftRail.Size = UDim2.fromOffset(UiLayout.hubNavRailWidth(), UiLayout.hubNavRailHeight())
 	leftRail.Position = UDim2.fromOffset(10, topInset + 52)
 	leftRail.BackgroundTransparency = 1
 	leftRail.ZIndex = 7
 	leftRail.Parent = root
 
-	local railLayout = Instance.new("UIListLayout")
-	railLayout.Padding = UDim.new(0, 6)
+	local railLayout = Instance.new("UIGridLayout")
+	railLayout.CellSize = UDim2.fromOffset(UiLayout.HUB_NAV_TILE_PX, UiLayout.HUB_NAV_TILE_PX)
+	railLayout.CellPadding = UDim2.fromOffset(UiLayout.HUB_NAV_GAP_PX, UiLayout.HUB_NAV_GAP_PX)
 	railLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	railLayout.Parent = leftRail
 
@@ -217,12 +230,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		activeDrawerName = ""
 		drawerBackdrop.Visible = false
 		UiTheme.setModalBlur(false)
+		-- Row 104: the mobile Jump button stays hidden under any modal.
+		UiTheme.hideJumpButtonAlways()
 	end
 
 	local function openDrawer(name: string)
 		activeDrawerName = name
 		activePreviewItem = nil
 		drawerBackdrop.Visible = true
+		UiTheme.hideJumpButtonAlways()
 		UiTheme.setModalBlur(true, 10)
 		if drawerCardScale ~= nil then
 			drawerCardScale.Scale = 0.92
@@ -265,15 +281,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		local btn = Instance.new("TextButton")
 		btn.Name = name
 		btn.LayoutOrder = order
-		btn.Size = UDim2.fromOffset(74, 48)
+		btn.Size = UDim2.fromOffset(UiLayout.HUB_NAV_TILE_PX, UiLayout.HUB_NAV_TILE_PX)
 		btn.Text = ""
 		btn.ZIndex = 8
 		btn.Parent = leftRail
 		UiTheme.styleButton(btn, color, nil, 10)
 
 		local glyph = Instance.new("TextLabel")
-		glyph.Size = UDim2.new(1, 0, 0, 22)
-		glyph.Position = UDim2.fromOffset(0, 3)
+		glyph.Size = UDim2.new(1, 0, 0, 24)
+		glyph.Position = UDim2.fromOffset(0, 2)
 		glyph.BackgroundTransparency = 1
 		glyph.Font = UiTheme.FONT_DISPLAY
 		glyph.Text = iconGlyph
@@ -283,8 +299,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		glyph.Parent = btn
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(1, -4, 0, 16)
-		lbl.Position = UDim2.fromOffset(2, 26)
+		lbl.Size = UDim2.new(1, -4, 0, 14)
+		lbl.Position = UDim2.fromOffset(2, 28)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = UiTheme.FONT_DISPLAY
 		lbl.Text = label
@@ -340,7 +356,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local starterPackBtn = Instance.new("TextButton")
 	starterPackBtn.Name = "StarterPackBadge"
 	starterPackBtn.LayoutOrder = 6
-	starterPackBtn.Size = UDim2.fromOffset(74, 48)
+	starterPackBtn.Size = UDim2.fromOffset(UiLayout.HUB_NAV_TILE_PX, UiLayout.HUB_NAV_TILE_PX)
 	starterPackBtn.Font = UiTheme.FONT_DISPLAY
 	starterPackBtn.Text = "STARTER\n"
 		.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
@@ -376,7 +392,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	------------------------------------------------------------------------
 	local bottomRight = Instance.new("Frame")
 	bottomRight.Name = "LaunchCluster"
-	bottomRight.Size = UDim2.fromOffset(330, 148)
+	bottomRight.Size =
+		UDim2.fromOffset(UiLayout.HUB_LAUNCH_CLUSTER_WIDTH, UiLayout.HUB_LAUNCH_CLUSTER_HEIGHT)
 	bottomRight.AnchorPoint = Vector2.new(1, 1)
 	bottomRight.Position = UDim2.new(1, -16, 1, -16)
 	bottomRight.BackgroundTransparency = 1
@@ -582,6 +599,28 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	drawerTitle.Parent = drawerCard
 	UiTheme.addTextStroke(drawerTitle, 2)
 
+	-- Row 93: ROTATES pill sits NEXT TO the shortened title (never under
+	-- the red CLOSE button). Visible only for the Cosmetic Shop drawer.
+	local rotatesPill = Instance.new("TextLabel")
+	rotatesPill.Name = "ShopRotatesPill"
+	rotatesPill.Size = UDim2.new(0.28, 0, 0, 24)
+	rotatesPill.Position = UDim2.new(0.42, 4, 0, 12)
+	rotatesPill.BackgroundColor3 = C.CARD_DARK
+	rotatesPill.Font = UiTheme.FONT_DISPLAY
+	rotatesPill.Text = "ROTATES: 00:00:00"
+	rotatesPill.TextColor3 = C.GOLD
+	rotatesPill.TextSize = 12
+	rotatesPill.TextScaled = true
+	rotatesPill.Visible = false
+	rotatesPill.ZIndex = 18
+	rotatesPill.Parent = drawerCard
+	UiTheme.addCorner(rotatesPill, UiLayout.SMALL_CORNER_RADIUS)
+	UiTheme.addStroke(rotatesPill, C.GOLD, UiLayout.BUTTON_STROKE_THICKNESS)
+	local rotatesConstraint = Instance.new("UITextSizeConstraint")
+	rotatesConstraint.MinTextSize = 8
+	rotatesConstraint.MaxTextSize = UiLayout.SHOP_TAB_MAX_TEXT_SIZE
+	rotatesConstraint.Parent = rotatesPill
+
 	local closeDrawerBtn = Instance.new("TextButton")
 	closeDrawerBtn.Name = "CloseDrawerButton"
 	closeDrawerBtn.Size = UDim2.fromOffset(84, 34)
@@ -744,6 +783,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			frenzyModalStatus.Text = "Not active yet — be the spark for the whole server!"
 			frenzyConfirmBtn.Text = "ACTIVATE 15 MIN — " .. UiTheme.formatRobux(price)
 		end
+		UiTheme.hideJumpButtonAlways()
 		frenzyModal.Visible = true
 	end)
 
@@ -830,6 +870,21 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	refreshDrawerContent = function()
 		previewVpModel = nil
 		previewVpRoot = nil
+		-- Row 93: shop header is the short title + its own ROTATES pill;
+		-- other drawers keep the wide title and hide the pill.
+		local isShopDrawer = activeDrawerName == "shop"
+		rotatesPill.Visible = isShopDrawer
+		drawerTitle.Size = if isShopDrawer
+			then UDim2.new(0.42, 0, 0, 42)
+			else UDim2.new(1, -110, 0, 42)
+		if isShopDrawer then
+			local rem = 86400 - (os.time() % 86400)
+			rotatesPill.Text = UiLayout.rotatesPillText(
+				math.floor(rem / 3600),
+				math.floor((rem % 3600) / 60),
+				rem % 60
+			)
+		end
 		for _, child in drawerBody:GetChildren() do
 			if child:IsA("GuiObject") then
 				child:Destroy()
@@ -1049,7 +1104,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			end)
 		elseif activeDrawerName == "shop" then
 			-- v2.3 Rows 13, 22, 76–85, 238, 240: Category Tabs, 3D Preview Modal, Rarity Borders, Passes, Packs, 7-Day Daily Calendar
-			drawerTitle.Text = "COSMETIC SHOP • " .. formatDailyCountdown()
+			drawerTitle.Text = UiLayout.shopHeaderTitle()
 
 			-- Interactive 3D PREVIEW modal overlay if user tapped PREVIEW (Rows 22 & 79)
 			if activePreviewItem ~= nil then
@@ -1153,13 +1208,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			}
 			local tabBar = Instance.new("Frame")
 			tabBar.LayoutOrder = 1
-			tabBar.Size = UDim2.new(1, 0, 0, 34)
+			tabBar.Size = UDim2.new(1, 0, 0, UiLayout.SHOP_TAB_BAR_HEIGHT)
 			tabBar.BackgroundTransparency = 1
 			tabBar.ZIndex = 19
 			tabBar.Parent = drawerBody
 			local tbLayout = Instance.new("UIListLayout")
 			tbLayout.FillDirection = Enum.FillDirection.Horizontal
-			tbLayout.Padding = UDim.new(0, 5)
+			tbLayout.Padding = UDim.new(0, UiLayout.SHOP_TAB_PADDING_PX)
 			tbLayout.Parent = tabBar
 			for _, tDef in shopTabs do
 				local tBtn = Instance.new("TextButton")
@@ -1169,8 +1224,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				tBtn.TextColor3 = C.TEXT_WHITE
 				tBtn.TextSize = 11
 				tBtn.TextScaled = true
+				tBtn.TextTruncate = Enum.TextTruncate.AtEnd
 				tBtn.ZIndex = 20
 				tBtn.Parent = tabBar
+				local tabConstraint = Instance.new("UITextSizeConstraint")
+				tabConstraint.MinTextSize = UiLayout.SHOP_TAB_MIN_TEXT_SIZE
+				tabConstraint.MaxTextSize = UiLayout.SHOP_TAB_MAX_TEXT_SIZE
+				tabConstraint.Parent = tBtn
 				UiTheme.styleButton(
 					tBtn,
 					if selectedShopTab == tDef.id then C.CYAN_DARK else C.CARD_ROW,
@@ -2583,6 +2643,19 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		openShopPacks = function()
 			selectedShopTab = "packs"
 			openDrawer("shop")
+		end,
+		isFrenzyOpen = function(): boolean
+			return frenzyModal.Visible
+		end,
+		isDrawerOpen = function(): boolean
+			return drawerBackdrop.Visible
+		end,
+		closeTopModal = function()
+			if frenzyModal.Visible then
+				frenzyModal.Visible = false
+			elseif drawerBackdrop.Visible then
+				closeDrawer()
+			end
 		end,
 		refresh = function(state: { [string]: any })
 			lastState = state

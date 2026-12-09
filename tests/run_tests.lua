@@ -22,6 +22,7 @@ local specs = {
 	require("./v24_economy.spec"),
 	require("./v24_economy2.spec"),
 	require("./v24_races.spec"),
+	require("./v24_ui_layout.spec"),
 }
 
 local passed = 0

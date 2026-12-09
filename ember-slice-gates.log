@@ -1,66 +1,4 @@
 == stylua ==
-Diff in src/shared/UiLayout.lua:
-131 131  | 	return 0
-132 132  | end
-133 133  | 
-134      |-function UiLayout.laneSlotsOverlap(aOffset: number, aHeight: number, bOffset: number, bHeight: number): boolean
-    134  |+function UiLayout.laneSlotsOverlap(
-    135  |+	aOffset: number,
-    136  |+	aHeight: number,
-    137  |+	bOffset: number,
-    138  |+	bHeight: number
-    139  |+): boolean
-135 140  | 	return aOffset < bOffset + bHeight and bOffset < aOffset + aHeight
-136 141  | end
-137 142  | 
---------------------------------------------------------------------------------
-212 217  | end
-213 218  | 
-214 219  | function UiLayout.runEndModalHeight(screenHeight: number): number
-215      |-	local h = if screenHeight > 0 then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE) else 0
-    220  |+	local h = if screenHeight > 0
-    221  |+		then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE)
-    222  |+		else 0
-216 223  | 	return math.clamp(h, UiLayout.RUN_END.MODAL_MIN_HEIGHT, UiLayout.RUN_END.MODAL_MAX_HEIGHT)
-217 224  | end
-218 225  | 
---------------------------------------------------------------------------------
-277 284  | function UiLayout.popupOffset(slot: number, localX: number, isCore: boolean): PopupOffset
-278 285  | 	local sign = towardCenterSign(localX, slot)
-279 286  | 	local mag = if isCore then 7.5 else 5 + (slot % 4) * 0.9
-280      |-	local x = math.clamp(localX + sign * mag, -UiLayout.POPUP_LANE_HALF_WIDTH, UiLayout.POPUP_LANE_HALF_WIDTH)
-    287  |+	local x = math.clamp(
-    288  |+		localX + sign * mag,
-    289  |+		-UiLayout.POPUP_LANE_HALF_WIDTH,
-    290  |+		UiLayout.POPUP_LANE_HALF_WIDTH
-    291  |+	)
-281 292  | 	local y = (if isCore then 6 else 4) + (slot % 2) * 1.5
-282 293  | 	return {
-283 294  | 		x = x,
---------------------------------------------------------------------------------
-511 522  | 		return { visible = false, side = "hidden", xScale = 0, yScale = 0, text = "" }
-512 523  | 	end
-513 524  | 	if dxToFuel < -4 then
-514      |-		return { visible = true, side = "left", xScale = 0.09, yScale = 0.50, text = "◀ FUEL CELL" }
-    525  |+		return {
-    526  |+			visible = true,
-    527  |+			side = "left",
-    528  |+			xScale = 0.09,
-    529  |+			yScale = 0.50,
-    530  |+			text = "◀ FUEL CELL",
-    531  |+		}
-515 532  | 	elseif dxToFuel > 4 then
-516      |-		return { visible = true, side = "right", xScale = 0.91, yScale = 0.50, text = "FUEL CELL ▶" }
-    533  |+		return {
-    534  |+			visible = true,
-    535  |+			side = "right",
-    536  |+			xScale = 0.91,
-    537  |+			yScale = 0.50,
-    538  |+			text = "FUEL CELL ▶",
-    539  |+		}
-517 540  | 	end
-518 541  | 	return { visible = true, side = "ahead", xScale = 0.50, yScale = 0.22, text = "▲ FUEL AHEAD" }
-519 542  | end
 == selene ==
 Results:
 0 errors
@@ -133,7 +71,21 @@ PASS FP4 rows 62/63/75/85: standings rows, gap to leader, rival states, progress
 PASS FP4 rows 69-73: lobby queue, ready toggle, invites, pad status, 15s bot backfill
 PASS FP4 rows 74/79/82/83/84/86/87: spectate-remaining, rematch streak, forfeit, emotes, daily race contract
 PASS FP4 row 79: multi-human REMATCH queues consenting racers into a fresh match together
-62 passed, 0 failed
+PASS FP4 rows 91/92: meter delta popups spawn below the bar and float up-and-fade clear of it
+PASS FP4 rows 97/98/99: one non-overlapping notification lane below Fuel/Hull/Score, frenzy pill clear
+PASS FP4 row 96: Run Complete normal-run content fits one screen on every aspect height
+PASS FP4 rows 93/94: Cosmetic Shop header pill clears CLOSE; tab bar lays out with padding + text constraints
+PASS FP4 rows 100/108: world popups are AlwaysOnTop, off dead-center, clamped in-lane, arcing up
+PASS FP4 rows 101-104: hub meter has one home, Rubble pill top-left, 56px nav tiles, spaced launch cluster
+PASS FP4 rows 105/106/107: BUILD loadout labels, drag hint docked bottom-right, IGNITION 0.8s fade
+PASS FP4 rows 95/109/110: centered dimmed Settings modal pauses solo runs; BACK closes topmost modal
+PASS FP4 rows 111/112: standardized corner/stroke tokens and 0.94 press scale
+PASS FP4 rows 113/114/115: throttle gauge charges while held, air-brake active state, ghost steer stick
+PASS FP4 rows 116/117/118: separate SFX toggle, sensitivity levels, minimal HUD hides secondary toasts
+PASS FP4 rows 119/120/122: frenzy pill timer + chain drain; server tick gates fuel arrows at <=35% fuel
+PASS FP4 rows 121/122/123/124: low-meter vignette thresholds, clamped fuel arrows, rival pin, world-tag hiding
+PASS FP4 row 125: all four mobile aspect ratios pass every layout budget
+76 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

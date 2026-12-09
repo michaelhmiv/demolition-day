@@ -19,6 +19,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local UiLayout = require(Shared:WaitForChild("UiLayout"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -38,6 +39,7 @@ export type ShopHandle = {
 	root: Frame,
 	setVisible: (boolean) -> (),
 	refresh: ({ [string]: any }) -> (),
+	closeFromBack: () -> (),
 }
 
 local TRACK_META: { [string]: { label: string, color: Color3, cardTint: Color3 } } = {
@@ -314,11 +316,13 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 
 	local dragHint = Instance.new("TextLabel")
 	dragHint.Name = "DragSpinHint"
-	dragHint.Size = UDim2.new(1, -12, 0, 16)
-	dragHint.Position = UDim2.new(0, 6, 1, -20)
+	dragHint.Size = UDim2.fromOffset(UiLayout.DRAG_HINT_WIDTH, UiLayout.DRAG_HINT_HEIGHT)
+	dragHint.AnchorPoint = Vector2.new(1, 1)
+	dragHint.Position = UDim2.new(1, -UiLayout.DRAG_HINT_MARGIN, 1, -UiLayout.DRAG_HINT_MARGIN)
 	dragHint.BackgroundTransparency = 1
 	dragHint.Font = UiTheme.FONT_BOLD
-	dragHint.Text = "⟳ Drag to spin"
+	dragHint.Text = UiLayout.DRAG_HINT_TEXT
+	dragHint.TextXAlignment = Enum.TextXAlignment.Right
 	dragHint.TextColor3 = C.TEXT_MUTED
 	dragHint.TextSize = 10
 	dragHint.ZIndex = 12
@@ -707,12 +711,10 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			btn.Name = "Loadout_" .. tostring(slot)
 			btn.LayoutOrder = slot
 			btn.Font = UiTheme.FONT_BOLD
-			btn.Text = string.format(
-				"%s%d • %s",
-				if isAct then "✓ " else "",
-				slot,
-				string.upper(loName)
-			)
+			-- Row 105: clean BUILD labels (saved names stay in the profile;
+			-- the button face is always the scannable "✓ BUILD n" form).
+			local _ = loName
+			btn.Text = UiLayout.loadoutButtonLabel(slot, isAct)
 			btn.TextColor3 = C.TEXT_WHITE
 			btn.TextSize = 11
 			btn.TextTruncate = Enum.TextTruncate.AtEnd
@@ -952,6 +954,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 					buyBtn.Active = false
 					UiTheme.addCorner(buyBtn, 10)
 					UiTheme.addStroke(buyBtn, C.GOLD, 1.5)
+					UiTheme.attachPressBounce(buyBtn)
 				elseif rubble >= cost then
 					if buyMaxMode and maxPreview.levelsToBuy > 0 then
 						buyBtn.Text = string.format(
@@ -976,6 +979,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 					buyBtn.TextColor3 = Color3.fromRGB(255, 118, 128)
 					UiTheme.addCorner(buyBtn, 10)
 					UiTheme.addStroke(buyBtn, Color3.fromRGB(120, 48, 56), 1.5)
+					UiTheme.attachPressBounce(buyBtn)
 					-- Fix Pass 4 row 21: tapping an unaffordable upgrade offers
 					-- the scaled Rubble Packs tab instead of a dead button.
 					buyBtn.Activated:Connect(function()
@@ -1002,6 +1006,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			lastState = state
 			if root.Visible then
 				refreshUI()
+			end
+		end,
+		closeFromBack = function()
+			if root.Visible then
+				root.Visible = false
+				callbacks.onClose()
 			end
 		end,
 	}

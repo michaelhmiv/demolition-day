@@ -15,6 +15,7 @@ local Workspace = game:GetService("Workspace")
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local RocketVisuals = require(script.Parent.RocketVisuals)
 
@@ -27,6 +28,10 @@ local steerY = 0
 local touchSteerX = 0
 local touchSteerY = 0
 local invertY = false
+-- Row 117: thumbstick sensitivity level (Settings slider Low/Med/High).
+local steerSensitivityLevel = "MEDIUM"
+-- Row 95: solo Settings pause — intent sending halts, server run does not step.
+local pausedBySettings = false
 local throttle = balance.FLIGHT.CRUISE_THROTTLE
 local touchThrottle = false
 local airBrake = false
@@ -77,6 +82,26 @@ end
 
 function FlightController.getInvertY(): boolean
 	return invertY
+end
+
+-- Row 117: sensitivity applies to the mobile thumbstick path only.
+function FlightController.setSteerSensitivity(level: string)
+	if level == "LOW" or level == "MEDIUM" or level == "HIGH" then
+		steerSensitivityLevel = level
+	end
+end
+
+function FlightController.getSteerSensitivity(): string
+	return steerSensitivityLevel
+end
+
+-- Row 95: Settings opened mid solo-run pauses intent; races/spectate never pause.
+function FlightController.setPausedBySettings(paused: boolean)
+	pausedBySettings = paused
+end
+
+function FlightController.isPausedBySettings(): boolean
+	return pausedBySettings
 end
 
 function FlightController.getRocketWorldPosition(): Vector3
@@ -140,6 +165,7 @@ function FlightController.init()
 
 		if
 			activeRunId ~= nil
+			and not pausedBySettings
 			and not spectatingActive
 			and flightIntentEv ~= nil
 			and (now - lastSendAt) >= (1 / 30)
@@ -295,8 +321,9 @@ function FlightController.init()
 end
 
 function FlightController.setTouchSteer(x: number, y: number)
-	touchSteerX = math.clamp(x, -1, 1)
-	touchSteerY = math.clamp(y, -1, 1)
+	local mult = UiLayout.sensitivityMultiplier(steerSensitivityLevel)
+	touchSteerX = math.clamp(x * mult, -1, 1)
+	touchSteerY = math.clamp(y * mult, -1, 1)
 end
 
 function FlightController.setTouchThrottle(active: boolean)
@@ -356,6 +383,7 @@ local function makeRivalRig(entry: { [string]: any }): any
 	return {
 		rig = rig,
 		plate = plate,
+		nameplate = bb,
 		targetPos = Vector3.zero,
 		renderPos = Vector3.zero,
 		speed = 56,
@@ -454,6 +482,16 @@ renderRivalRigs = function(dt: number)
 			state.speed,
 			camCF
 		)
+	end
+end
+
+-- Row 124: rival nameplates are floating world BillboardGuis too.
+function FlightController.setWorldTagsHidden(hidden: boolean)
+	for _, rivalState in rivalRigs do
+		local bb = rivalState.nameplate
+		if bb ~= nil then
+			bb.Enabled = not hidden
+		end
 	end
 end
 

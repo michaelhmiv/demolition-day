@@ -16,7 +16,10 @@
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local UiTheme = require(script.Parent.UiTheme)
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local RunHudSurface = {}
 
@@ -38,6 +41,7 @@ export type RunHudHandle = {
 	triggerPickupFlash: (string, number?) -> (),
 	triggerChainDrop: () -> (),
 	showContractToast: (string, number) -> (),
+	showMilestoneToast: (string) -> (),
 	showGateToast: (string) -> (),
 	showIgnitionBeat: (boolean?) -> (),
 	setModePill: (boolean, boolean?, boolean?) -> (),
@@ -168,7 +172,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local fuelDeltaLbl = Instance.new("TextLabel")
 	fuelDeltaLbl.Name = "FuelDelta"
 	fuelDeltaLbl.Size = UDim2.fromOffset(104, 20)
-	fuelDeltaLbl.Position = UDim2.new(0.02, 8, 0, topY + 42)
+	fuelDeltaLbl.Position = UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 	fuelDeltaLbl.BackgroundTransparency = 1
 	fuelDeltaLbl.Font = UiTheme.FONT_DISPLAY
 	fuelDeltaLbl.Text = ""
@@ -248,7 +252,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local hullDeltaLbl = Instance.new("TextLabel")
 	hullDeltaLbl.Name = "HullDelta"
 	hullDeltaLbl.Size = UDim2.fromOffset(104, 20)
-	hullDeltaLbl.Position = UDim2.new(0.30, 8, 0, topY + 42)
+	hullDeltaLbl.Position = UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 	hullDeltaLbl.BackgroundTransparency = 1
 	hullDeltaLbl.Font = UiTheme.FONT_DISPLAY
 	hullDeltaLbl.Text = ""
@@ -308,7 +312,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local frenzyBadge = Instance.new("TextLabel")
 	frenzyBadge.Name = "FrenzyMiniBadge"
 	frenzyBadge.Size = UDim2.fromOffset(92, 20)
-	frenzyBadge.Position = UDim2.new(0.58, 0, 0, topY + 66)
+	frenzyBadge.Position =
+		UDim2.new(UiLayout.SCORE_CAPSULE_X_SCALE, 0, 0, topY + UiLayout.FRENZY_PILL_OFFSET)
 	frenzyBadge.BackgroundColor3 = C.ORANGE_HEADER -- Fix Pass 4 row 22: purple reserved for Robux buttons
 	frenzyBadge.Font = UiTheme.FONT_DISPLAY
 	frenzyBadge.Text = "⚡ 2x FRENZY"
@@ -478,7 +483,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local minimap = Instance.new("Frame")
 	minimap.Name = "RaceMinimap"
 	minimap.Size = UDim2.new(0.36, 0, 0, 24)
-	minimap.Position = UDim2.new(0.28, 0, 0, topY + 76)
+	minimap.Position = UDim2.new(0.28, 0, 0, topY + 198) -- below the sonic lane (row 97)
 	minimap.BackgroundColor3 = C.CARD_DARK
 	minimap.BackgroundTransparency = 0.25
 	minimap.Visible = false
@@ -692,9 +697,10 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	-- Non-blocking mid-run CONTRACT COMPLETE! slide-in toast below HUD (Rows 1, 54)
 	local contractToast = Instance.new("Frame")
 	contractToast.Name = "ContractToast"
-	contractToast.Size = UDim2.new(0.46, 0, 0, 36)
+	contractToast.Size =
+		UDim2.new(UiLayout.TOAST_MAX_WIDTH_SCALE, 0, 0, UiLayout.LANE_CONTRACT_HEIGHT)
 	contractToast.AnchorPoint = Vector2.new(0.5, 0)
-	contractToast.Position = UDim2.new(0.5, 0, 0, topY + 52)
+	contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET)
 	contractToast.BackgroundColor3 = C.GREEN_DARK
 	contractToast.Visible = false
 	contractToast.ZIndex = 12
@@ -719,7 +725,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	themeSubtitle.Name = "ThemeTransitionSubtitle"
 	themeSubtitle.Size = UDim2.new(0.56, 0, 0, 28)
 	themeSubtitle.AnchorPoint = Vector2.new(0.5, 0)
-	themeSubtitle.Position = UDim2.new(0.5, 0, 0, topY + 94)
+	themeSubtitle.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_THEME_OFFSET)
 	themeSubtitle.BackgroundTransparency = 1
 	themeSubtitle.Font = UiTheme.FONT_DISPLAY
 	themeSubtitle.Text = ""
@@ -730,11 +736,28 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	themeSubtitle.Parent = root
 	UiTheme.addTextStroke(themeSubtitle, 2.5)
 
+	-- Row 99: dedicated sonic slot below the theme/milestone slot so speed
+	-- callouts can never smear over a milestone banner (milestone outranks).
+	local sonicLabel = Instance.new("TextLabel")
+	sonicLabel.Name = "SonicBoostLabel"
+	sonicLabel.Size = UDim2.new(0.40, 0, 0, UiLayout.LANE_SONIC_HEIGHT)
+	sonicLabel.AnchorPoint = Vector2.new(0.5, 0)
+	sonicLabel.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_SONIC_OFFSET)
+	sonicLabel.BackgroundTransparency = 1
+	sonicLabel.Font = UiTheme.FONT_DISPLAY
+	sonicLabel.Text = "SONIC BOOST!"
+	sonicLabel.TextColor3 = C.CYAN
+	sonicLabel.TextSize = 15
+	sonicLabel.Visible = false
+	sonicLabel.ZIndex = 10
+	sonicLabel.Parent = root
+	UiTheme.addTextStroke(sonicLabel, 2.5)
+
 	local glideBadge = Instance.new("TextLabel")
 	glideBadge.Name = "GlideIndicator"
 	glideBadge.Size = UDim2.fromOffset(146, 30)
 	glideBadge.AnchorPoint = Vector2.new(0.5, 0.5)
-	glideBadge.Position = UDim2.fromScale(0.5, 0.64)
+	glideBadge.Position = UDim2.new(0.5, 0, 0, topY + 240) -- below the notification lane (row 97)
 	glideBadge.BackgroundColor3 = C.ORANGE_DARK
 	glideBadge.BackgroundTransparency = 0.15
 	glideBadge.Font = UiTheme.FONT_ARCADE
@@ -767,7 +790,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	onboardingHint.Name = "OnboardingHint"
 	onboardingHint.Size = UDim2.new(0.52, 0, 0, 32)
 	onboardingHint.AnchorPoint = Vector2.new(0.5, 0)
-	onboardingHint.Position = UDim2.fromScale(0.5, 0.24)
+	onboardingHint.Position =
+		UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_SONIC_OFFSET + UiLayout.LANE_SONIC_HEIGHT + 6)
 	onboardingHint.BackgroundColor3 = C.GREEN_DARK
 	onboardingHint.BackgroundTransparency = 0.18
 	onboardingHint.Font = UiTheme.FONT_DISPLAY
@@ -797,7 +821,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	stickBase.AnchorPoint = Vector2.new(0.5, 0.5)
 	stickBase.Position = stickHomePos
 	stickBase.BackgroundColor3 = Color3.fromRGB(32, 42, 58)
-	stickBase.BackgroundTransparency = 0.68
+	stickBase.BackgroundTransparency = UiLayout.STEER_STICK_IDLE_TRANSPARENCY
 	stickBase.ZIndex = 4
 	stickBase.Parent = root
 	UiTheme.addCorner(stickBase, 60)
@@ -856,7 +880,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			stickOrigin = Vector2.new(input.Position.X, input.Position.Y)
 			stickBase.Position =
 				UDim2.fromOffset(math.floor(stickOrigin.X), math.floor(stickOrigin.Y))
-			stickBase.BackgroundTransparency = 0.22
+			stickBase.BackgroundTransparency = UiLayout.STEER_STICK_ACTIVE_TRANSPARENCY
 			updateStickFromPos(input.Position)
 		end
 	end)
@@ -871,7 +895,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if activeStickInput ~= nil and input == activeStickInput then
 			activeStickInput = nil
 			stickBase.Position = stickHomePos
-			stickBase.BackgroundTransparency = 0.68
+			stickBase.BackgroundTransparency = UiLayout.STEER_STICK_IDLE_TRANSPARENCY
 			stickKnob.Position = UDim2.fromScale(0.5, 0.5)
 			callbacks.onTouchSteer(0, 0)
 		end
@@ -926,7 +950,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	speedBarFill.Parent = speedBarBg
 	UiTheme.addCorner(speedBarFill, 4)
 
+	local throttleHeld = false
+	local throttlePressClock = 0
 	local function setThrottleVisual(active: boolean)
+		throttleHeld = active
+		if active then
+			throttlePressClock = os.clock()
+		end
 		TweenService:Create(
 			throttleScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -987,7 +1017,37 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	brakeLbl.Parent = brakeBtn
 	UiTheme.addTextStroke(brakeLbl, 2.5)
 
+	local brakeFlaps = Instance.new("TextLabel")
+	brakeFlaps.Name = "AirBrakeFlaps"
+	brakeFlaps.Size = UDim2.fromOffset(44, 24)
+	brakeFlaps.Position = UDim2.new(0.5, -22, 1, -18)
+	brakeFlaps.BackgroundTransparency = 1
+	brakeFlaps.Font = UiTheme.FONT_DISPLAY
+	brakeFlaps.Text = "\u{25C0}\u{25B6}"
+	brakeFlaps.TextColor3 = Color3.fromRGB(220, 248, 255)
+	brakeFlaps.TextSize = 12
+	brakeFlaps.Visible = false
+	brakeFlaps.ZIndex = 8
+	brakeFlaps.Parent = brakeBtn
+	UiTheme.addTextStroke(brakeFlaps, 2)
+	local brakeFlapTween: Tween? = nil
+
 	local function setBrakeVisual(active: boolean)
+		brakeFlaps.Visible = active
+		if brakeFlapTween ~= nil then
+			brakeFlapTween:Cancel()
+			brakeFlapTween = nil
+		end
+		if active then
+			brakeFlaps.Position = UDim2.new(0.5, -22, 1, -18)
+			local flapTween = TweenService:Create(
+				brakeFlaps,
+				TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+				{ Position = UDim2.new(0.5, -15, 1, -18) }
+			)
+			brakeFlapTween = flapTween
+			flapTween:Play()
+		end
 		TweenService:Create(
 			brakeScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -1091,6 +1151,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local toastNonce = 0
 	local themeNonce = 0
 	local minimalHudMode = false
+	local milestonePriorityUntil = 0
+	local milestoneNonce = 0
 
 	local THEME_DISPLAY_NAMES: { [string]: string } = {
 		suburbia = "ENTERING SUBURBIA",
@@ -1115,6 +1177,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		rubblePill.Text = "+0 RBL"
 		distPill.Text = "0m"
 		speedBarFill.Size = UDim2.fromScale(0.35, 1)
+		throttleHeld = false
 		chainBadge.Visible = false
 		lastChainMult = 1
 		lastChainHits = 0
@@ -1134,6 +1197,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		glideBadge.Visible = false
 		ignitionBanner.Visible = false
 		contractToast.Visible = false
+		sonicLabel.Visible = false
 		fuelDeltaLbl.Visible = false
 		hullDeltaLbl.Visible = false
 		themeSubtitle.Visible = false
@@ -1218,25 +1282,47 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				local pct = math.max(1, math.floor((amount or 6) + 0.5))
 				fuelDeltaLbl.Text = string.format("+%d%% FUEL", pct)
 				fuelDeltaLbl.TextTransparency = 0
-				fuelDeltaLbl.Position = UDim2.new(0.02, 8, 0, topY + 42)
+				fuelDeltaLbl.Position =
+					UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				fuelDeltaLbl.Visible = true
-				TweenService:Create(
-					fuelDeltaLbl,
-					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ Position = UDim2.new(0.02, 8, 0, topY + 28), TextTransparency = 1 }
-				):Play()
+				TweenService
+					:Create(
+						fuelDeltaLbl,
+						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+						{
+							Position = UDim2.new(
+								0.02,
+								8,
+								0,
+								topY + UiLayout.DELTA_POPUP_END_OFFSET
+							),
+							TextTransparency = 1,
+						}
+					)
+					:Play()
 			elseif kind == "shield" then
 				flashVignette(C.CYAN, 0.55, 0.25)
 				local pct = math.max(1, math.floor((amount or 7) + 0.5))
 				hullDeltaLbl.Text = string.format("+%d%% HULL", pct)
 				hullDeltaLbl.TextTransparency = 0
-				hullDeltaLbl.Position = UDim2.new(0.30, 8, 0, topY + 42)
+				hullDeltaLbl.Position =
+					UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				hullDeltaLbl.Visible = true
-				TweenService:Create(
-					hullDeltaLbl,
-					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ Position = UDim2.new(0.30, 8, 0, topY + 28), TextTransparency = 1 }
-				):Play()
+				TweenService
+					:Create(
+						hullDeltaLbl,
+						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+						{
+							Position = UDim2.new(
+								0.30,
+								8,
+								0,
+								topY + UiLayout.DELTA_POPUP_END_OFFSET
+							),
+							TextTransparency = 1,
+						}
+					)
+					:Play()
 			else
 				flashVignette(C.GOLD, 0.50, 0.25)
 			end
@@ -1257,7 +1343,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			end
 		end,
 		showContractToast = function(label: string, reward: number)
-			if label == "" or reward <= 0 then
+			if label == "" or reward <= 0 or not UiLayout.toastVisibleInMode(minimalHudMode) then
 				return
 			end
 			toastNonce += 1
@@ -1267,12 +1353,12 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				label,
 				UiTheme.formatRubbleDelta(reward)
 			)
-			contractToast.Position = UDim2.new(0.5, 0, 0, topY + 26)
+			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
 			TweenService:Create(
 				contractToast,
 				TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-				{ Position = UDim2.new(0.5, 0, 0, topY + 54) }
+				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
 			):Play()
 			task.delay(2.0, function()
 				if toastNonce == myNonce then
@@ -1281,21 +1367,41 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			end)
 		end,
 		showGateToast = function(gateText: string)
+			if not UiLayout.toastVisibleInMode(minimalHudMode) then
+				return
+			end
 			toastNonce += 1
 			local myNonce = toastNonce
 			contractToastText.Text = "GATE SHATTERED! " .. gateText
 			contractToast.BackgroundColor3 = Color3.fromRGB(116, 82, 12)
-			contractToast.Position = UDim2.new(0.5, 0, 0, topY + 26)
+			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
 			TweenService:Create(
 				contractToast,
 				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-				{ Position = UDim2.new(0.5, 0, 0, topY + 54) }
+				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
 			):Play()
 			task.delay(2.0, function()
 				if toastNonce == myNonce then
 					contractToast.Visible = false
 					contractToast.BackgroundColor3 = C.GREEN_DARK
+				end
+			end)
+		end,
+		showMilestoneToast = function(text: string)
+			if text == "" or not UiLayout.toastVisibleInMode(minimalHudMode) then
+				return
+			end
+			milestonePriorityUntil = os.clock() + 2.0
+			milestoneNonce += 1
+			local myMilestone = milestoneNonce
+			themeSubtitle.Text = text
+			themeSubtitle.TextColor3 = C.GOLD
+			themeSubtitle.TextTransparency = 0
+			themeSubtitle.Visible = true
+			task.delay(1.8, function()
+				if milestoneNonce == myMilestone then
+					themeSubtitle.Visible = false
 				end
 			end)
 		end,
@@ -1308,13 +1414,16 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			ignitionBanner.Text = "IGNITION!"
 			ignitionBanner.TextTransparency = 0
 			ignitionBanner.Visible = true
-			task.delay(0.85, function()
+			-- Row 107: bold-outlined ScreenGui banner, fully faded by 0.8s total.
+			task.delay(UiLayout.IGNITION_FADE_START_SECONDS, function()
+				local fadeSpan = UiLayout.IGNITION_TOTAL_SECONDS
+					- UiLayout.IGNITION_FADE_START_SECONDS
 				TweenService:Create(
 					ignitionBanner,
-					TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					TweenInfo.new(fadeSpan, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 					{ TextTransparency = 1 }
 				):Play()
-				task.delay(0.26, function()
+				task.delay(fadeSpan + 0.02, function()
 					ignitionBanner.Visible = false
 				end)
 			end)
@@ -1329,19 +1438,28 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end,
 		setMinimalMode = function(minimal: boolean)
 			minimalHudMode = minimal
-			local bgT = if minimal then 0.65 else 0.22
+			-- Row 118: Fuel/Hull/Score stay crisp and solid; secondary toasts hide.
+			local bgT = if minimal
+				then UiLayout.MINIMAL_HUD_CARD_TRANSPARENCY
+				else UiLayout.NORMAL_HUD_CARD_TRANSPARENCY
 			fuelCard.BackgroundTransparency = bgT
 			hullCard.BackgroundTransparency = bgT
 			scoreCard.BackgroundTransparency = bgT
 			distPill.BackgroundTransparency = if minimal then 0.72 else 0.28
+			if minimal then
+				contractToast.Visible = false
+				themeSubtitle.Visible = false
+				sonicLabel.Visible = false
+			end
 		end,
 		showLaunchReady = function(show: boolean)
 			launchOverlay.Visible = show
 		end,
 		updateRivalPin = function(rivalName: string?, metersAhead: number?)
-			if rivalName ~= nil and rivalName ~= "" and metersAhead ~= nil and metersAhead > 0 then
-				rivalText.Text =
-					string.format("▲ @%s — %dm", rivalName, math.floor(metersAhead + 0.5))
+			local ahead = if type(metersAhead) == "number" then metersAhead else 0
+			local pinText = UiLayout.rivalPinText(rivalName or "", ahead)
+			if pinText ~= "" then
+				rivalText.Text = pinText
 				rivalPin.Visible = true
 			else
 				rivalPin.Visible = false
@@ -1520,8 +1638,6 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				fuelWarn.Visible = true
 				fuelFill.BackgroundColor3 = C.CRIMSON:Lerp(Color3.fromRGB(255, 130, 60), pulse)
 				fuelStroke.Color = C.CRIMSON
-				vigStroke.Color = C.CRIMSON
-				vigStroke.Transparency = 0.55 + pulse * 0.35
 			else
 				fuelWarn.Visible = false
 				fuelFill.BackgroundColor3 = C.ORANGE
@@ -1538,6 +1654,18 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			hullPctLabel.Text = string.format("%d%%", math.floor(hRatio * 100 + 0.5))
 			hullFill.BackgroundColor3 = if hRatio <= 0.30 then C.CRIMSON else C.CYAN
 
+			-- Row 121: pulsing red edge vignette on low fuel OR low hull.
+			if UiLayout.lowMeterDanger(fRatio, hRatio) then
+				local dangerPulse = (math.sin(os.clock() * 10) + 1) * 0.5
+				vigStroke.Color = C.CRIMSON
+				vigStroke.Transparency = 0.82 - dangerPulse * 0.30
+				vignette.BackgroundColor3 = C.CRIMSON
+				vignette.BackgroundTransparency = 0.94 - dangerPulse * 0.05
+			else
+				vigStroke.Transparency = 1
+				vignette.BackgroundTransparency = 1
+			end
+
 			local dmg = if type(state.damageDealt) == "number" then state.damageDealt else 0
 			local estR = if type(state.estimatedRubble) == "number"
 				then state.estimatedRubble
@@ -1551,21 +1679,29 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			distPill.Text =
 				string.format("%sm • %d m/s", UiTheme.formatNumber(dist), math.floor(spd + 0.5))
 			local spdRatio = math.clamp((spd - 30) / 110, 0.08, 1)
-			speedBarFill.Size = UDim2.fromScale(spdRatio, 1)
+			-- Row 113: gauge charges 0->100% while THROTTLE is held.
+			local heldSecs = if throttleHeld then os.clock() - throttlePressClock else 0
+			speedBarFill.Size = UDim2.fromScale(UiLayout.throttleGaugeFill(heldSecs, spdRatio), 1)
 			speedBarFill.BackgroundColor3 = if spd >= 78 then C.CYAN else C.GOLD
 			if spd >= 78 and not sonicBoostTriggered then
 				sonicBoostTriggered = true
-				themeSubtitle.Text = "⚡ SONIC BOOST!"
-				themeSubtitle.TextColor3 = C.CYAN
-				themeSubtitle.TextTransparency = 0
-				themeSubtitle.Visible = true
-				themeNonce += 1
-				local myT = themeNonce
-				task.delay(1.2, function()
-					if themeNonce == myT then
-						themeSubtitle.Visible = false
-					end
-				end)
+				-- Row 99: sonic owns the slot below theme/milestone; a live
+				-- milestone banner outranks it (UiLayout.bannerPriority).
+				if
+					UiLayout.toastVisibleInMode(minimalHudMode)
+					and os.clock() >= milestonePriorityUntil
+				then
+					sonicLabel.TextTransparency = 0
+					sonicLabel.Visible = true
+					sonicBoostTriggered = true
+					themeNonce += 1
+					local myT = themeNonce
+					task.delay(1.2, function()
+						if themeNonce == myT then
+							sonicLabel.Visible = false
+						end
+					end)
+				end
 			elseif spd < 68 then
 				sonicBoostTriggered = false
 			end
@@ -1595,13 +1731,23 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			end
 
 			frenzyBadge.Visible = state.frenzyActive == true
+			if state.frenzyActive == true then
+				local frenzySecs = if type(state.frenzySecondsLeft) == "number"
+					then state.frenzySecondsLeft
+					else 0
+				frenzyBadge.Text = UiLayout.frenzyPillText(frenzySecs)
+			end
 			applyModePill(state.isCotD == true, state.isLoaner == true, state.isRace == true)
 			glideBadge.Visible = state.glidingEmpty == true
 
 			-- Theme transition subtle subtitle (v2.3 Row 115)
 			local tId = if type(state.themeId) == "string" then state.themeId else ""
 			if tId ~= "" and tId ~= lastThemeId then
-				if lastThemeId ~= "" then
+				if
+					lastThemeId ~= ""
+					and UiLayout.toastVisibleInMode(minimalHudMode)
+					and os.clock() >= milestonePriorityUntil
+				then
 					local bandNum = if dist >= 6000
 						then 4
 						elseif dist >= 3000 then 3
@@ -1638,10 +1784,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			if chain > 1 then
 				chainBadge.Visible = true
 				chainText.Text = string.format("%dx CHAIN!", chain)
+				-- Row 120: badge hugs its text (no dark empty gap on the right).
+				chainBadge.Size = UDim2.fromOffset(UiLayout.chainBadgeMinWidth(chainText.Text), 54)
 				local winRem = if type(state.chainWindowRemaining) == "number"
 					then state.chainWindowRemaining
 					else 0
-				chainBarFill.Size = UDim2.fromScale(math.clamp(winRem / winDur, 0, 1), 1)
+				chainBarFill.Size =
+					UDim2.fromScale(UiLayout.chainTimerFillFraction(winRem, winDur), 1) -- drains right-to-left
 				if chain >= 5 then
 					local glow = (math.sin(os.clock() * 16) + 1) * 0.5
 					chainStroke.Color = C.ORANGE:Lerp(C.GOLD, glow)
@@ -1673,17 +1822,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				and type(state.pos) == "table"
 			then
 				local dx = (state.nearestFuelAhead[1] :: number) - (state.pos[1] :: number)
-				fuelChevron.Visible = true
-				if dx < -4 then
-					fuelChevron.Position = UDim2.fromScale(0.09, 0.50)
-					fuelChevron.Text = "◀ FUEL CELL"
-				elseif dx > 4 then
-					fuelChevron.Position = UDim2.fromScale(0.91, 0.50)
-					fuelChevron.Text = "FUEL CELL ▶"
-				else
-					fuelChevron.Position = UDim2.fromScale(0.50, 0.22)
-					fuelChevron.Text = "▲ FUEL AHEAD"
-				end
+				-- Row 122: clamped mid-screen safe-zone arrow from UiLayout.
+				local arrow = UiLayout.fuelArrowState(fRatio, dx)
+				fuelChevron.Visible = arrow.visible
+				fuelChevron.Position = UDim2.fromScale(arrow.xScale, arrow.yScale)
+				fuelChevron.Text = arrow.text
 			else
 				fuelChevron.Visible = false
 			end

@@ -81,7 +81,7 @@ function AudioController.init()
 	task.spawn(function()
 		while true do
 			task.wait(11)
-			if not inFlight and not musicMuted then
+			if not inFlight and not musicMuted and not sfxMuted then
 				if windSound ~= nil then
 					windSound.Volume = 0.04
 					windSound.PlaybackSpeed = 0.65
@@ -132,8 +132,32 @@ function AudioController.toggleSfxMute(): boolean
 		if sputterSound ~= nil then
 			sputterSound.Volume = 0
 		end
+	else
+		-- Unmuting restores the flight loops when a run is live.
+		if inFlight and thrusterSound ~= nil and not thrusterSound.IsPlaying then
+			thrusterSound.Volume = 0.28
+			pcall(function()
+				thrusterSound:Play()
+			end)
+		end
+		if inFlight and windSound ~= nil and not windSound.IsPlaying then
+			windSound.Volume = 0.14
+			pcall(function()
+				windSound:Play()
+			end)
+		end
 	end
 	return sfxMuted
+end
+
+function AudioController.setSfxMuted(muted: boolean)
+	if muted ~= sfxMuted then
+		AudioController.toggleSfxMute()
+	end
+end
+
+function AudioController.isMusicMuted(): boolean
+	return musicMuted
 end
 
 function AudioController.isSfxMuted(): boolean

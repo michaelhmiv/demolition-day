@@ -19,6 +19,7 @@ local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("b
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local MetaSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MetaSystem"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local UiTheme = require(script.Parent.UiTheme)
 
@@ -174,7 +175,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	-- Main Run Complete Modal (Row 4 inset-safe, Row 10 tactile depth, Row 12 pop-in)
 	local modal = Instance.new("Frame")
 	modal.Name = "Modal"
-	modal.Size = UDim2.fromScale(0.76, 0.82)
+	modal.Size = UDim2.fromScale(0.76, UiLayout.RUN_END.MODAL_HEIGHT_SCALE) -- row 96: taller modal, content fits
 	modal.AnchorPoint = Vector2.new(0.5, 0.5)
 	modal.Position = UDim2.new(0.5, 0, 0.5, math.floor(UiTheme.getSafeTopInset() * 0.35))
 	modal.BackgroundColor3 = C.PANEL_NAVY
@@ -186,14 +187,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	modalScale.Parent = modal
 
 	local sizeConstraint = Instance.new("UISizeConstraint")
-	sizeConstraint.MaxSize = Vector2.new(720, 520)
-	sizeConstraint.MinSize = Vector2.new(340, 260)
+	sizeConstraint.MaxSize = Vector2.new(720, UiLayout.RUN_END.MODAL_MAX_HEIGHT)
+	sizeConstraint.MinSize = Vector2.new(340, UiLayout.RUN_END.MODAL_MIN_HEIGHT)
 	sizeConstraint.Parent = modal
 
 	-- Top Header Banner
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 50)
+	header.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.HEADER_HEIGHT)
 	header.BackgroundColor3 = C.ORANGE_HEADER
 	header.ZIndex = 12
 	header.Parent = modal
@@ -209,7 +210,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	headerTitle.Font = UiTheme.FONT_ARCADE
 	headerTitle.Text = "RUN COMPLETE — FUEL EMPTY"
 	headerTitle.TextColor3 = C.TEXT_WHITE
-	headerTitle.TextSize = 22
+	headerTitle.TextSize = 19
 	headerTitle.TextScaled = true
 	headerTitle.ZIndex = 13
 	headerTitle.Parent = header
@@ -218,8 +219,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	-- Scrollable auto-layout body between Header (50px) and Pinned CTA Footer (76px) (Row 3)
 	local bodyScroll = Instance.new("ScrollingFrame")
 	bodyScroll.Name = "BodyScroll"
-	bodyScroll.Size = UDim2.new(1, -28, 1, -138)
-	bodyScroll.Position = UDim2.fromOffset(14, 56)
+	bodyScroll.Size = UDim2.new(1, -28, 1, -UiLayout.RUN_END.BODY_CHROME_PX)
+	bodyScroll.Position = UDim2.fromOffset(14, UiLayout.RUN_END.BODY_TOP)
 	bodyScroll.BackgroundTransparency = 1
 	bodyScroll.BorderSizePixel = 0
 	bodyScroll.ScrollBarThickness = 4
@@ -229,10 +230,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	bodyScroll.ZIndex = 12
 	bodyScroll.Parent = modal
 
-	UiTheme.addPadding(bodyScroll, 4, 6, 10, 6)
+	UiTheme.addPadding(bodyScroll, 2, 6, 2, 6)
 
 	local bodyList = Instance.new("UIListLayout")
-	bodyList.Padding = UDim.new(0, 8)
+	bodyList.Padding = UDim.new(0, UiLayout.RUN_END.BODY_LIST_GAP)
 	bodyList.SortOrder = Enum.SortOrder.LayoutOrder
 	bodyList.Parent = bodyScroll
 
@@ -240,12 +241,12 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local modePill = Instance.new("TextLabel")
 	modePill.Name = "ModePill"
 	modePill.LayoutOrder = 0
-	modePill.Size = UDim2.new(1, 0, 0, 24)
+	modePill.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.MODE_PILL_HEIGHT)
 	modePill.BackgroundColor3 = C.CARD_DARK
 	modePill.Font = UiTheme.FONT_DISPLAY
 	modePill.Text = "NORMAL RUN"
 	modePill.TextColor3 = C.CYAN
-	modePill.TextSize = 13
+	modePill.TextSize = 11
 	modePill.TextScaled = true
 	modePill.ZIndex = 13
 	modePill.Parent = bodyScroll
@@ -257,12 +258,12 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local highlightBadge = Instance.new("TextLabel")
 	highlightBadge.Name = "HighlightBadge"
 	highlightBadge.LayoutOrder = 1
-	highlightBadge.Size = UDim2.new(1, 0, 0, 30)
+	highlightBadge.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.HIGHLIGHT_HEIGHT)
 	highlightBadge.BackgroundColor3 = C.GREEN
 	highlightBadge.Font = UiTheme.FONT_DISPLAY
 	highlightBadge.Text = "NEW PERSONAL BEST!"
 	highlightBadge.TextColor3 = C.TEXT_DARK
-	highlightBadge.TextSize = 15
+	highlightBadge.TextSize = 12
 	highlightBadge.Visible = false
 	highlightBadge.ZIndex = 13
 	highlightBadge.Parent = bodyScroll
@@ -273,13 +274,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local rowsFrame = Instance.new("Frame")
 	rowsFrame.Name = "BreakdownRows"
 	rowsFrame.LayoutOrder = 2
-	rowsFrame.Size = UDim2.new(1, 0, 0, 112)
+	rowsFrame.Size =
+		UDim2.new(1, 0, 0, UiLayout.RUN_END.STAT_ROWS * UiLayout.RUN_END.STAT_ROW_HEIGHT)
 	rowsFrame.BackgroundTransparency = 1
 	rowsFrame.ZIndex = 12
 	rowsFrame.Parent = bodyScroll
 
 	local rowsLayout = Instance.new("UIListLayout")
-	rowsLayout.Padding = UDim.new(0, 2)
+	rowsLayout.Padding = UDim.new(0, 0) -- rows are exactly STAT_ROW_HEIGHT (row 96)
 	rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rowsLayout.Parent = rowsFrame
 
@@ -288,7 +290,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local function makeRow(order: number, leftText: string): (TextLabel, TextLabel)
 		local row = Instance.new("Frame")
 		row.LayoutOrder = order
-		row.Size = UDim2.new(1, 0, 0, 26)
+		row.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.STAT_ROW_HEIGHT)
 		row.BackgroundTransparency = 1
 		row.ZIndex = 12
 		row.Parent = rowsFrame
@@ -300,7 +302,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		left.Font = UiTheme.FONT_BOLD
 		left.Text = leftText
 		left.TextColor3 = C.TEXT_MUTED
-		left.TextSize = 14
+		left.TextSize = 12
 		left.TextXAlignment = Enum.TextXAlignment.Left
 		left.ZIndex = 13
 		left.Parent = row
@@ -312,7 +314,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		right.Font = UiTheme.FONT_DISPLAY
 		right.Text = "0"
 		right.TextColor3 = C.TEXT_WHITE
-		right.TextSize = 15
+		right.TextSize = 13
 		right.TextXAlignment = Enum.TextXAlignment.Right
 		right.ZIndex = 13
 		right.Parent = row
@@ -338,27 +340,27 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local milestoneBox = Instance.new("Frame")
 	milestoneBox.Name = "NextMilestoneBox"
 	milestoneBox.LayoutOrder = 5
-	milestoneBox.Size = UDim2.new(1, 0, 0, 38)
+	milestoneBox.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.MILESTONE_HEIGHT)
 	milestoneBox.BackgroundColor3 = C.CARD_DARK
 	milestoneBox.ZIndex = 12
 	milestoneBox.Parent = bodyScroll
 	UiTheme.styleCard(milestoneBox, C.CYAN, 8, 1.5)
 
 	local milestoneLbl = Instance.new("TextLabel")
-	milestoneLbl.Size = UDim2.new(1, -16, 0, 16)
-	milestoneLbl.Position = UDim2.fromOffset(8, 4)
+	milestoneLbl.Size = UDim2.new(1, -16, 0, 11)
+	milestoneLbl.Position = UDim2.fromOffset(8, 2)
 	milestoneLbl.BackgroundTransparency = 1
 	milestoneLbl.Font = UiTheme.FONT_BOLD
 	milestoneLbl.Text = "NEXT MILESTONE: 0m / 1,000m"
 	milestoneLbl.TextColor3 = C.CYAN
-	milestoneLbl.TextSize = 11
+	milestoneLbl.TextSize = 10
 	milestoneLbl.TextXAlignment = Enum.TextXAlignment.Left
 	milestoneLbl.ZIndex = 13
 	milestoneLbl.Parent = milestoneBox
 
 	local milestoneBarBg = Instance.new("Frame")
-	milestoneBarBg.Size = UDim2.new(1, -16, 0, 8)
-	milestoneBarBg.Position = UDim2.fromOffset(8, 24)
+	milestoneBarBg.Size = UDim2.new(1, -16, 0, 7)
+	milestoneBarBg.Position = UDim2.fromOffset(8, 14)
 	milestoneBarBg.BackgroundColor3 = C.PANEL_NAVY
 	milestoneBarBg.ClipsDescendants = true
 	milestoneBarBg.ZIndex = 13
@@ -435,7 +437,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local totalRow = Instance.new("Frame")
 	totalRow.Name = "TotalRow"
 	totalRow.LayoutOrder = 3
-	totalRow.Size = UDim2.new(1, 0, 0, 50)
+	totalRow.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.TOTAL_ROW_HEIGHT)
 	totalRow.BackgroundTransparency = 1
 	totalRow.ZIndex = 12
 	totalRow.Parent = bodyScroll
@@ -455,7 +457,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	totalLeft.Font = UiTheme.FONT_DISPLAY
 	totalLeft.Text = "TOTAL RUBBLE"
 	totalLeft.TextColor3 = C.GOLD
-	totalLeft.TextSize = 16
+	totalLeft.TextSize = 14
 	totalLeft.TextXAlignment = Enum.TextXAlignment.Left
 	totalLeft.ZIndex = 13
 	totalLeft.Parent = totalBox
@@ -468,7 +470,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	totalRight.Font = UiTheme.FONT_ARCADE
 	totalRight.Text = "+0 RBL"
 	totalRight.TextColor3 = C.GOLD
-	totalRight.TextSize = 22
+	totalRight.TextSize = 19
 	totalRight.TextXAlignment = Enum.TextXAlignment.Right
 	totalRight.ZIndex = 13
 	totalRight.Parent = totalBox
@@ -506,17 +508,18 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleCard(contractsBox, C.BORDER_SUBTLE, 10, 1.5)
 
 	local contractsLayout = Instance.new("UIListLayout")
-	contractsLayout.Padding = UDim.new(0, 5)
+	contractsLayout.Padding = UDim.new(0, UiLayout.RUN_END.CONTRACT_LIST_GAP)
 	contractsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	contractsLayout.Parent = contractsBox
 
-	UiTheme.addPadding(contractsBox, 8, 10, 8, 10)
+	UiTheme.addPadding(contractsBox, 2, 10, 2, 10)
 
 	-- Pinned Bottom CTA Footer (never collides with contractsBox — Row 3)
 	local ctaRow = Instance.new("Frame")
 	ctaRow.Name = "CtaRow"
-	ctaRow.Size = UDim2.new(1, -28, 0, 68)
-	ctaRow.Position = UDim2.new(0, 14, 1, -76)
+	ctaRow.Size = UDim2.new(1, -28, 0, UiLayout.RUN_END.CTA_HEIGHT)
+	ctaRow.Position =
+		UDim2.new(0, 14, 1, -(UiLayout.RUN_END.CTA_HEIGHT + UiLayout.RUN_END.CTA_BOTTOM_MARGIN))
 	ctaRow.BackgroundTransparency = 1
 	ctaRow.ZIndex = 12
 	ctaRow.Parent = modal
@@ -530,25 +533,25 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleButton(flyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 12)
 
 	local flyTitle = Instance.new("TextLabel")
-	flyTitle.Size = UDim2.new(1, -12, 0, 32)
-	flyTitle.Position = UDim2.fromOffset(6, 10)
+	flyTitle.Size = UDim2.new(1, -12, 0, 22)
+	flyTitle.Position = UDim2.fromOffset(6, 4)
 	flyTitle.BackgroundTransparency = 1
 	flyTitle.Font = UiTheme.FONT_ARCADE
 	flyTitle.Text = "FLY AGAIN"
 	flyTitle.TextColor3 = C.TEXT_WHITE
-	flyTitle.TextSize = 24
+	flyTitle.TextSize = 19
 	flyTitle.ZIndex = 13
 	flyTitle.Parent = flyBtn
 	UiTheme.addTextStroke(flyTitle, 2.5)
 
 	local flySub = Instance.new("TextLabel")
-	flySub.Size = UDim2.new(1, -12, 0, 16)
-	flySub.Position = UDim2.fromOffset(6, 44)
+	flySub.Size = UDim2.new(1, -12, 0, 12)
+	flySub.Position = UDim2.fromOffset(6, 28)
 	flySub.BackgroundTransparency = 1
 	flySub.Font = UiTheme.FONT_BOLD
 	flySub.Text = "Normal run • fresh seed"
 	flySub.TextColor3 = Color3.fromRGB(220, 255, 232)
-	flySub.TextSize = 11
+	flySub.TextSize = 10
 	flySub.ZIndex = 13
 	flySub.Parent = flyBtn
 
@@ -572,25 +575,25 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleButton(hubBtn, C.BLUE, Color3.fromRGB(150, 206, 255), 12)
 
 	local hubTitle = Instance.new("TextLabel")
-	hubTitle.Size = UDim2.new(1, -12, 0, 32)
-	hubTitle.Position = UDim2.fromOffset(6, 10)
+	hubTitle.Size = UDim2.new(1, -12, 0, 22)
+	hubTitle.Position = UDim2.fromOffset(6, 4)
 	hubTitle.BackgroundTransparency = 1
 	hubTitle.Font = UiTheme.FONT_ARCADE
 	hubTitle.Text = "HUB / UPGRADES"
 	hubTitle.TextColor3 = C.TEXT_WHITE
-	hubTitle.TextSize = 20
+	hubTitle.TextSize = 17
 	hubTitle.ZIndex = 13
 	hubTitle.Parent = hubBtn
 	UiTheme.addTextStroke(hubTitle, 2.5)
 
 	local hubSub = Instance.new("TextLabel")
-	hubSub.Size = UDim2.new(1, -12, 0, 16)
-	hubSub.Position = UDim2.fromOffset(6, 44)
+	hubSub.Size = UDim2.new(1, -12, 0, 12)
+	hubSub.Position = UDim2.fromOffset(6, 28)
 	hubSub.BackgroundTransparency = 1
 	hubSub.Font = UiTheme.FONT_BOLD
 	hubSub.Text = "Rocket Garage & Hub"
 	hubSub.TextColor3 = Color3.fromRGB(205, 226, 255)
-	hubSub.TextSize = 11
+	hubSub.TextSize = 10
 	hubSub.ZIndex = 13
 	hubSub.Parent = hubBtn
 
@@ -607,26 +610,26 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleButton(switchBtn, C.CYAN_DARK, Color3.fromRGB(170, 232, 255), 12)
 
 	local switchTitle = Instance.new("TextLabel")
-	switchTitle.Size = UDim2.new(1, -10, 0, 32)
-	switchTitle.Position = UDim2.fromOffset(5, 10)
+	switchTitle.Size = UDim2.new(1, -10, 0, 22)
+	switchTitle.Position = UDim2.fromOffset(5, 4)
 	switchTitle.BackgroundTransparency = 1
 	switchTitle.Font = UiTheme.FONT_DISPLAY
 	switchTitle.Text = "SWITCH TO NORMAL RUN"
 	switchTitle.TextColor3 = C.TEXT_WHITE
-	switchTitle.TextSize = 13
+	switchTitle.TextSize = 12
 	switchTitle.TextScaled = true
 	switchTitle.ZIndex = 13
 	switchTitle.Parent = switchBtn
 	UiTheme.addTextStroke(switchTitle, 2)
 
 	local switchSub = Instance.new("TextLabel")
-	switchSub.Size = UDim2.new(1, -10, 0, 16)
-	switchSub.Position = UDim2.fromOffset(5, 44)
+	switchSub.Size = UDim2.new(1, -10, 0, 12)
+	switchSub.Position = UDim2.fromOffset(5, 28)
 	switchSub.BackgroundTransparency = 1
 	switchSub.Font = UiTheme.FONT_BOLD
 	switchSub.Text = "Exit Daily Course"
 	switchSub.TextColor3 = Color3.fromRGB(205, 240, 255)
-	switchSub.TextSize = 11
+	switchSub.TextSize = 10
 	switchSub.ZIndex = 13
 	switchSub.Parent = switchBtn
 
@@ -699,7 +702,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			local doneLabel = Instance.new("Frame")
 			doneLabel.Name = "CompletedContractBanner"
 			doneLabel.LayoutOrder = 0
-			doneLabel.Size = UDim2.new(1, 0, 0, 24)
+			doneLabel.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.CONTRACT_BANNER_HEIGHT)
 			doneLabel.BackgroundColor3 = C.GREEN_DARK
 			doneLabel.ZIndex = 13
 			doneLabel.Parent = contractsBox
@@ -717,7 +720,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				UiTheme.formatRubbleDelta(validCompletions[1].reward)
 			)
 			txt.TextColor3 = Color3.fromRGB(172, 255, 204)
-			txt.TextSize = 12
+			txt.TextSize = 11
 			txt.TextTruncate = Enum.TextTruncate.AtEnd
 			txt.ZIndex = 14
 			txt.Parent = doneLabel
@@ -760,7 +763,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			local row = Instance.new("Frame")
 			row.Name = "ContractRow_" .. tostring(idx)
 			row.LayoutOrder = idx
-			row.Size = UDim2.new(1, 0, 0, 22)
+			row.Size = UDim2.new(1, 0, 0, UiLayout.RUN_END.CONTRACT_ROW_HEIGHT)
 			row.BackgroundTransparency = 1
 			row.ZIndex = 13
 			row.Parent = contractsBox
@@ -776,7 +779,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				math.floor(c.target)
 			)
 			lbl.TextColor3 = C.TEXT_WHITE
-			lbl.TextSize = 12
+			lbl.TextSize = 11
 			lbl.TextXAlignment = Enum.TextXAlignment.Left
 			lbl.TextTruncate = Enum.TextTruncate.AtEnd
 			lbl.ZIndex = 14
@@ -1388,6 +1391,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			hubSub.Text = if canUpgrade then "Upgrade Ready in Garage!" else "Rocket Garage & Hub"
 
 			refuelOverlay.Visible = false
+			-- Row 96: always open at the top stats, never auto-scrolled past them.
+			bodyScroll.CanvasPosition = Vector2.new(0, 0)
 			modal.Visible = true
 			backdrop.Visible = true
 			UiTheme.setModalBlur(true, 14)

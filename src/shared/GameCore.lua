@@ -1528,6 +1528,11 @@ function GameCore.handleFlightIntent(
 			coreLockTargetPos = run.coreLockTargetPos,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
+			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is
+			-- epoch-based (os.time at purchase/co-op), so derive from os.time.
+			frenzySecondsLeft = if core.frenzy.activeUntil > 0
+				then math.clamp(core.frenzy.activeUntil - os.time(), 0, 86400)
+				else 0,
 			nextRivalName = nextRivalName,
 			nextRivalAhead = nextRivalAhead,
 			serverKingUserId = core.serverKingUserId,

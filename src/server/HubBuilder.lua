@@ -559,24 +559,8 @@ function HubBuilder.ensureSocialHub(
 		)
 	end
 
-	-- Co-op Server Demolition Meter gantry cleanly mounted above Leaderboard Plaza
-	local coopSign = makeHubPart(
-		"CoopDemolitionMeter",
-		Vector3.new(34, 4.6, 1.2),
-		CFrame.new(0, 17.5, -31),
-		Color3.fromRGB(22, 33, 52),
-		Enum.Material.Metal,
-		hub,
-		false
-	)
-	makeSurfaceBoard(
-		coopSign,
-		Enum.NormalId.Back,
-		"CO-OP SERVER DEMOLITION METER",
-		"0 / 50,000 → FREE 5-MIN 2x RUBBLE FRENZY!",
-		Color3.fromRGB(252, 212, 44),
-		95
-	)
+	-- Row 101: the co-op meter lives ONLY in the top HUD pill (HubSurface).
+	-- No 3D billboard here, so the two can never stack/collide from spawn.
 
 	-- 3) EAST ZONE: Glowing COURSE OF THE DAY 3D Archway (Rows 33, 35)
 	local cotdArch = Instance.new("Model")
@@ -1207,23 +1191,10 @@ function HubBuilder.triggerFrenzyCelebration()
 	end
 end
 
-function HubBuilder.updateCoopMeter(progress: number, goal: number, frenzyActive: boolean)
-	local hub = Workspace:FindFirstChild("Hub")
-	local sign = if hub ~= nil then hub:FindFirstChild("CoopDemolitionMeter") else nil
-	local sg = if sign ~= nil then sign:FindFirstChild("BoardGui_Back") else nil
-	local frame = if sg ~= nil then sg:FindFirstChildOfClass("Frame") else nil
-	local body = if frame ~= nil then frame:FindFirstChild("Body") else nil
-	if body ~= nil and body:IsA("TextLabel") then
-		if frenzyActive then
-			body.Text = "⚡ 2x SERVER RUBBLE FRENZY ACTIVE! FLY NOW!"
-		else
-			body.Text = string.format(
-				"SERVER DESTRUCTION: %d / %d → FREE 5-MIN 2x FRENZY!",
-				math.floor(progress),
-				math.floor(goal)
-			)
-		end
-	end
+function HubBuilder.updateCoopMeter(_progress: number, _goal: number, _frenzyActive: boolean)
+	-- Row 101 retired: single home is the HubSurface top HUD pill; this 3D
+	-- sign was removed so it cannot collide with that pill from spawn.
+	-- Kept as a no-op so GameServer's call sites remain harmless.
 end
 
 local JUMBO_TIPS = {

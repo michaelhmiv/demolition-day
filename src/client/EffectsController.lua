@@ -15,6 +15,7 @@ local Workspace = game:GetService("Workspace")
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local EffectsController = {}
 
@@ -43,6 +44,8 @@ local MILESTONE_DISTANCES = { 1000, 2500, 5000, 10000 }
 -- Live rocket world position + magnet radius for visual pickup pull & CoreBullseye near-hide (v2.3 Rows 201, 214)
 local rocketWorldPosRef: Vector3? = nil
 local rocketMagnetRadiusRef = 12
+-- Row 124: floating world BillboardGuis hide while Run Complete / Settings is up.
+local worldTagsHidden = false
 
 function EffectsController.setRocketPosition(worldPos: Vector3?, magnetRadius: number?)
 	rocketWorldPosRef = worldPos
@@ -55,6 +58,30 @@ end
 local ghostWaypoints: { { t: number, x: number, y: number, z: number } }? = nil
 local ghostStartClock = 0
 local ghostModel: Part? = nil
+
+function EffectsController.setWorldTagsHidden(hidden: boolean)
+	worldTagsHidden = hidden
+	local function applyTags(root: Instance?)
+		if root == nil then
+			return
+		end
+		for _, desc in root:GetDescendants() do
+			if desc:IsA("BillboardGui") then
+				desc.Enabled = not hidden
+			end
+		end
+	end
+	local courses = Workspace:FindFirstChild("Courses")
+	local course = if courses ~= nil
+		then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
+		else nil
+	applyTags(course)
+	applyTags(ghostModel)
+end
+
+function EffectsController.isWorldTagsHidden(): boolean
+	return worldTagsHidden
+end
 
 function EffectsController.setLowGraphicsMode(low: boolean)
 	lowGraphicsMode = low
@@ -187,10 +214,21 @@ function EffectsController.spawnPopup(
 	activePopupCount += 1
 	popupSlotIndex = (popupSlotIndex % 4) + 1
 	local s = scaleMult or 1.0
-	local sideSign = if (popupSlotIndex % 2) == 0 then 1 else -1
-	local radialOff =
-		Vector3.new(sideSign * (3.2 + popupSlotIndex * 0.9), 2.8 + (popupSlotIndex % 2) * 1.8, 0)
-	local startPos = worldPos + radialOff
+	-- Row 108: offset toward canyon centre (never the rocket / screen edge),
+	-- core hits render larger, clamped inside the popup lane.
+	local centerW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+	local localX = worldPos.X - centerW[1]
+	local isCorePop = s >= 1.3
+	local off = UiLayout.popupOffset(popupSlotIndex, localX, isCorePop)
+	s = s * off.scale
+	local endLocalX = off.x + off.x * 0.08
+	local startPos = Vector3.new(centerW[1] + off.x, worldPos.Y + off.y, worldPos.Z)
+	local midPos = Vector3.new(
+		centerW[1] + (off.x + endLocalX) * 0.5,
+		worldPos.Y + off.y + 3.6 + UiLayout.popupArcLift(0.5),
+		worldPos.Z
+	)
+	local endPos = Vector3.new(centerW[1] + endLocalX, worldPos.Y + off.y + 7.2, worldPos.Z)
 	local host = makeFxHost(startPos, 0.95)
 	task.delay(0.95, function()
 		activePopupCount = math.max(0, activePopupCount - 1)
@@ -212,11 +250,21 @@ function EffectsController.spawnPopup(
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
+	-- Upward arc: rise to the arc peak, then settle (never dead-center).
 	TweenService:Create(
 		host,
-		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ CFrame = CFrame.new(startPos + Vector3.new(sideSign * 1.4, 7.5, 0)) }
+		TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ CFrame = CFrame.new(midPos) }
 	):Play()
+	task.delay(0.41, function()
+		if host.Parent ~= nil then
+			TweenService:Create(
+				host,
+				TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{ CFrame = CFrame.new(endPos) }
+			):Play()
+		end
+	end)
 	TweenService:Create(
 		lbl,
 		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
@@ -306,8 +354,17 @@ local function spawnComicStarburst(
 		activeStarburstHost:Destroy()
 		activeStarburstHost = nil
 	end
-	local safeY = math.clamp(worldPos.Y + 2.5, 8, 56)
-	local host = makeFxHost(Vector3.new(worldPos.X, safeY, worldPos.Z), 0.45)
+	local safeY = math.clamp(worldPos.Y + 2.5 + UiLayout.COMIC_POPUP_OFFSET_Y * 0.4, 8, 56)
+	-- Row 100: render above flying panels (AlwaysOnTop), nudged toward centre.
+	local burstCenterW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+	local burstLocalX = worldPos.X - burstCenterW[1]
+	local burstX = burstCenterW[1]
+		+ math.clamp(
+			burstLocalX + UiLayout.comicPopupOffsetX(burstLocalX),
+			-UiLayout.POPUP_LANE_HALF_WIDTH,
+			UiLayout.POPUP_LANE_HALF_WIDTH
+		)
+	local host = makeFxHost(Vector3.new(burstX, safeY, worldPos.Z), 0.45)
 	activeStarburstHost = host
 	task.delay(0.45, function()
 		if activeStarburstHost == host then
@@ -318,7 +375,7 @@ local function spawnComicStarburst(
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "ComicStarburst"
 	bb.Size = UDim2.fromOffset(180, 62)
-	bb.AlwaysOnTop = false
+	bb.AlwaysOnTop = UiLayout.COMIC_POPUP_ALWAYS_ON_TOP -- row 100: BillboardGui has no DisplayOrder; AlwaysOnTop is the high-priority layer
 	bb.MaxDistance = 260
 	bb.Parent = host
 
@@ -379,7 +436,8 @@ end
 function EffectsController.checkDistanceMilestoneCelebration(
 	distance: number,
 	rocketWorldPos: Vector3
-)
+): string?
+	local crossedText: string? = nil
 	for _, m in MILESTONE_DISTANCES do
 		if distance >= m and not celebratedMilestones[m] then
 			celebratedMilestones[m] = true
@@ -401,14 +459,17 @@ function EffectsController.checkDistanceMilestoneCelebration(
 			pe.Enabled = false
 			pe.Parent = host
 			pe:Emit(if lowGraphicsMode then 18 else 40)
+			local milestoneText = string.format("★ %dm MILESTONE!", m)
+			crossedText = milestoneText
 			spawnComicStarburst(
 				rocketWorldPos + Vector3.new(0, 5, -14),
-				string.format("★ %dm MILESTONE!", m),
+				milestoneText,
 				Color3.fromRGB(56, 189, 248),
 				Color3.fromRGB(255, 255, 255)
 			)
 		end
 	end
+	return crossedText
 end
 
 -- Distinct shatter VFX per material + explosive fireball/smoke ring (#18, #94)
@@ -733,6 +794,11 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 								end
 							end
 							body.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, t * 2.4, 0)
+							-- Row 124: pickup icon badges hide under modals too.
+							local pickupBB = child:FindFirstChildOfClass("BillboardGui", true)
+							if pickupBB ~= nil then
+								pickupBB.Enabled = not worldTagsHidden
+							end
 						end
 					elseif child:IsA("BasePart") then
 						if child:GetAttribute("IsDebris") == true and camPos ~= nil then
@@ -747,7 +813,7 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 								and focusPos ~= nil
 							then
 								local distCore = (child.Position - focusPos).Magnitude
-								bullseye.Enabled = distCore > 25
+								bullseye.Enabled = (not worldTagsHidden) and distCore > 25
 							end
 							-- Smooth horizon fade-in for far segments (v2.3 Row 183)
 							if focusPos ~= nil then

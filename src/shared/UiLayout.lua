@@ -83,18 +83,22 @@ end
 --------------------------------------------------------------------------------
 -- Rows 97/98/99: single non-overlapping notification lane.
 -- Offsets are px below the top HUD row's top edge (topY = safe inset + 6).
--- Contract slot: 48 (36 tall) -> theme/milestone slot 90 (28 tall) ->
--- sonic slot 124 (24 tall). Server callouts sit below the whole lane.
+-- Frenzy pill slot: 66 (20 tall, directly under the Score capsule) ->
+-- contract slot: 92 (36 tall) -> theme/milestone slot 134 (28 tall) ->
+-- sonic slot 168 (24 tall). Server callouts sit below the whole lane.
+-- The contract lane starts BELOW the frenzy pill (row 98), not on it.
 --------------------------------------------------------------------------------
-UiLayout.LANE_CONTRACT_OFFSET = 48
+UiLayout.LANE_CONTRACT_OFFSET = 92
 UiLayout.LANE_CONTRACT_HEIGHT = 36
-UiLayout.LANE_THEME_OFFSET = 90
+UiLayout.LANE_THEME_OFFSET = 134
 UiLayout.LANE_THEME_HEIGHT = 28
-UiLayout.LANE_SONIC_OFFSET = 124
+UiLayout.LANE_SONIC_OFFSET = 168
 UiLayout.LANE_SONIC_HEIGHT = 24
 UiLayout.LANE_GAP = 6
 UiLayout.TOAST_MAX_WIDTH_SCALE = 0.42
-UiLayout.CALLOUT_OFFSET_FROM_INSET = 158
+UiLayout.CALLOUT_OFFSET_FROM_INSET = 204
+UiLayout.FRENZY_PILL_OFFSET = 66 -- under the Score capsule, clear of the contract lane
+UiLayout.FRENZY_PILL_HEIGHT = 20
 
 function UiLayout.laneOffset(kind: string): number
 	if kind == "contract" or kind == "gate" then
@@ -131,7 +135,12 @@ function UiLayout.bannerPriority(kind: string): number
 	return 0
 end
 
-function UiLayout.laneSlotsOverlap(aOffset: number, aHeight: number, bOffset: number, bHeight: number): boolean
+function UiLayout.laneSlotsOverlap(
+	aOffset: number,
+	aHeight: number,
+	bOffset: number,
+	bHeight: number
+): boolean
 	return aOffset < bOffset + bHeight and bOffset < aOffset + aHeight
 end
 
@@ -165,36 +174,39 @@ end
 -- CanvasPosition resets to the top so the key stats are never scrolled past.
 --------------------------------------------------------------------------------
 UiLayout.RUN_END = {
-	HEADER_HEIGHT = 40,
-	BODY_TOP = 46,
-	MODE_PILL_HEIGHT = 17,
-	HIGHLIGHT_HEIGHT = 24,
-	STAT_ROW_HEIGHT = 19,
+	HEADER_HEIGHT = 38,
+	BODY_TOP = 40,
+	MODE_PILL_HEIGHT = 16,
+	HIGHLIGHT_HEIGHT = 20,
+	STAT_ROW_HEIGHT = 17,
 	STAT_ROWS = 4,
-	TOTAL_ROW_HEIGHT = 36,
-	MILESTONE_HEIGHT = 26,
-	CONTRACT_ROW_HEIGHT = 17,
-	CONTRACT_BANNER_HEIGHT = 20,
+	TOTAL_ROW_HEIGHT = 32,
+	MILESTONE_HEIGHT = 24,
+	CONTRACT_ROW_HEIGHT = 15,
+	CONTRACT_BANNER_HEIGHT = 18,
 	CONTRACT_MAX_ROWS = 2,
-	CONTRACTS_PADDING = 8,
-	BODY_LIST_GAP = 3,
-	BODY_BOTTOM_PADDING = 4,
-	CTA_HEIGHT = 56,
-	CTA_BOTTOM_MARGIN = 12,
-	MODAL_HEIGHT_SCALE = 0.94,
+	CONTRACTS_PADDING = 4, -- top+bottom padding inside the contracts box
+	CONTRACT_LIST_GAP = 2,
+	BODY_LIST_GAP = 2,
+	BODY_BOTTOM_PADDING = 2,
+	CTA_HEIGHT = 48,
+	CTA_BOTTOM_MARGIN = 6,
+	MODAL_HEIGHT_SCALE = 0.88,
 	MODAL_MAX_HEIGHT = 560,
 	MODAL_MIN_HEIGHT = 300,
-	BODY_CHROME_PX = 114, -- body frame offset: top 46 + bottom 68 (CTA stack)
+	BODY_CHROME_PX = 94, -- body frame offset: top 40 + bottom 54 (CTA stack)
 }
 
 function UiLayout.runEndBodyContentHeight(): number
 	local r = UiLayout.RUN_END
 	local contracts = r.CONTRACTS_PADDING
 		+ r.CONTRACT_BANNER_HEIGHT
-		+ r.BODY_LIST_GAP
+		+ r.CONTRACT_LIST_GAP
 		+ r.CONTRACT_MAX_ROWS * r.CONTRACT_ROW_HEIGHT
-	-- mode pill + stats + total + milestone + contracts, 4 gaps, bottom pad
+	-- mode pill + highlight + stats + total + milestone + contracts, gaps, pad
 	return r.MODE_PILL_HEIGHT
+		+ r.BODY_LIST_GAP
+		+ r.HIGHLIGHT_HEIGHT
 		+ r.BODY_LIST_GAP
 		+ r.STAT_ROWS * r.STAT_ROW_HEIGHT
 		+ r.BODY_LIST_GAP
@@ -212,7 +224,9 @@ function UiLayout.runEndNormalContentHeight(): number
 end
 
 function UiLayout.runEndModalHeight(screenHeight: number): number
-	local h = if screenHeight > 0 then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE) else 0
+	local h = if screenHeight > 0
+		then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE)
+		else 0
 	return math.clamp(h, UiLayout.RUN_END.MODAL_MIN_HEIGHT, UiLayout.RUN_END.MODAL_MAX_HEIGHT)
 end
 
@@ -252,8 +266,7 @@ end
 --------------------------------------------------------------------------------
 -- Rows 100/108: world popups — AlwaysOnTop, off dead-center, arcing upward
 --------------------------------------------------------------------------------
-UiLayout.COMIC_POPUP_ALWAYS_ON_TOP = true
-UiLayout.COMIC_POPUP_DISPLAY_ORDER = 20
+UiLayout.COMIC_POPUP_ALWAYS_ON_TOP = true -- BillboardGui has no DisplayOrder; AlwaysOnTop is its top layer (row 100)
 UiLayout.COMIC_POPUP_OFFSET_X = 6
 UiLayout.COMIC_POPUP_OFFSET_Y = 5
 UiLayout.POPUP_LANE_HALF_WIDTH = 38 -- clamp so popups never leave the canyon view
@@ -277,7 +290,11 @@ end
 function UiLayout.popupOffset(slot: number, localX: number, isCore: boolean): PopupOffset
 	local sign = towardCenterSign(localX, slot)
 	local mag = if isCore then 7.5 else 5 + (slot % 4) * 0.9
-	local x = math.clamp(localX + sign * mag, -UiLayout.POPUP_LANE_HALF_WIDTH, UiLayout.POPUP_LANE_HALF_WIDTH)
+	local x = math.clamp(
+		localX + sign * mag,
+		-UiLayout.POPUP_LANE_HALF_WIDTH,
+		UiLayout.POPUP_LANE_HALF_WIDTH
+	)
 	local y = (if isCore then 6 else 4) + (slot % 2) * 1.5
 	return {
 		x = x,
@@ -366,6 +383,7 @@ UiLayout.SETTINGS_MODAL_HEIGHT = 356
 UiLayout.SETTINGS_BACKDROP_TRANSPARENCY = 0.45
 UiLayout.SETTINGS_ROW_COUNT = 7
 UiLayout.SETTINGS_ROW_HEIGHT = 38
+UiLayout.SETTINGS_WARNING_HEIGHT = 16
 
 function UiLayout.settingsPausesRun(isRace: boolean, isSpectating: boolean): boolean
 	return not isRace and not isSpectating
@@ -416,6 +434,12 @@ function UiLayout.throttleGaugeFill(heldSeconds: number, speedRatio: number): nu
 end
 
 UiLayout.AIR_BRAKE_ACTIVE_COLOR = "cyan"
+
+--------------------------------------------------------------------------------
+-- Row 115: steer stick idle/active transparency (semi-transparent untouched)
+--------------------------------------------------------------------------------
+UiLayout.STEER_STICK_IDLE_TRANSPARENCY = 0.68
+UiLayout.STEER_STICK_ACTIVE_TRANSPARENCY = 0.22
 
 --------------------------------------------------------------------------------
 -- Row 117: steering sensitivity levels for the thumbstick
@@ -511,9 +535,21 @@ function UiLayout.fuelArrowState(fuelRatio: number, dxToFuel: number): FuelArrow
 		return { visible = false, side = "hidden", xScale = 0, yScale = 0, text = "" }
 	end
 	if dxToFuel < -4 then
-		return { visible = true, side = "left", xScale = 0.09, yScale = 0.50, text = "◀ FUEL CELL" }
+		return {
+			visible = true,
+			side = "left",
+			xScale = 0.09,
+			yScale = 0.50,
+			text = "◀ FUEL CELL",
+		}
 	elseif dxToFuel > 4 then
-		return { visible = true, side = "right", xScale = 0.91, yScale = 0.50, text = "FUEL CELL ▶" }
+		return {
+			visible = true,
+			side = "right",
+			xScale = 0.91,
+			yScale = 0.50,
+			text = "FUEL CELL ▶",
+		}
 	end
 	return { visible = true, side = "ahead", xScale = 0.50, yScale = 0.22, text = "▲ FUEL AHEAD" }
 end

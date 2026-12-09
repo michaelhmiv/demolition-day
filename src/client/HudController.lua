@@ -9,17 +9,20 @@
 	- Coordinates RunHudSurface, RunEndSurface, ShopSurface, HubSurface, and Modal Blur (Row 14).
 ]]
 
+local ContextActionService = game:GetService("ContextActionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
+local EffectsController = require(script.Parent.EffectsController)
 local FlightController = require(script.Parent.FlightController)
 local HubSurface = require(script.Parent.ui.HubSurface)
 local RunEndSurface = require(script.Parent.ui.RunEndSurface)
 local RunHudSurface = require(script.Parent.ui.RunHudSurface)
 local ShopSurface = require(script.Parent.ui.ShopSurface)
 local UiTheme = require(script.Parent.ui.UiTheme)
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local HudController = {}
 
@@ -46,6 +49,20 @@ local settingsGearRef: TextButton? = nil
 local settingsPopoverRef: Frame? = nil
 local abortRunBtnRef: TextButton? = nil
 local onMusicMuteToggle: (() -> boolean)? = nil
+local onSfxMuteToggle: (() -> boolean)? = nil
+local settingsBackdropRef: Frame? = nil
+local sensitivityLevel = "MEDIUM"
+local currentIsRace = false
+-- Forward-declared: assigned in init() once the settings modal exists.
+local setSettingsOpen: (boolean) -> () = function(_open: boolean) end
+
+-- Row 124: world BillboardGuis hide under Run Complete / Settings.
+local function updateWorldTagsHidden()
+	local hidden = isRunEndVisible
+		or (settingsPopoverRef ~= nil and settingsPopoverRef.Visible == true)
+	EffectsController.setWorldTagsHidden(hidden)
+	FlightController.setWorldTagsHidden(hidden)
+end
 local onOdometerTickCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
 local onAbortRunCb: (() -> ())? = nil
@@ -70,12 +87,17 @@ local function updateSettingsVisibility(visible: boolean)
 	if settingsGearRef ~= nil then
 		settingsGearRef.Visible = visible
 	end
-	if not visible and settingsPopoverRef ~= nil then
-		settingsPopoverRef.Visible = false
+	if not visible then
+		setSettingsOpen(false)
 	end
 	if abortRunBtnRef ~= nil then
 		abortRunBtnRef.Visible = isFlying
 	end
+end
+
+-- Row 116: separate SFX mute hook (AudioController.toggleSfxMute).
+function HudController.setSfxHook(toggleSfx: () -> boolean)
+	onSfxMuteToggle = toggleSfx
 end
 
 function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
@@ -103,7 +125,7 @@ function HudController.showServerCallout(message: string)
 	end
 	local topInset = UiTheme.getSafeTopInset()
 	-- Slim non-blocking toast anchored strictly BELOW Fuel/Hull/Score capsules (topInset + 56)
-	local targetY = topInset + 56
+	local targetY = topInset + UiLayout.CALLOUT_OFFSET_FROM_INSET
 	banner.Position = UDim2.new(0.5, 0, 0, targetY - 10)
 	calloutNonce += 1
 	local myNonce = calloutNonce
@@ -154,7 +176,7 @@ function HudController.init()
 	banner.Name = "ServerCalloutBanner"
 	banner.Size = UDim2.new(0.54, 0, 0, 30)
 	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.Position = UDim2.new(0.5, 0, 0, topInset + 56)
+	banner.Position = UDim2.new(0.5, 0, 0, topInset + UiLayout.CALLOUT_OFFSET_FROM_INSET)
 	banner.BackgroundColor3 = Color3.fromRGB(118, 46, 14)
 	banner.BackgroundTransparency = 0.10
 	banner.Visible = false
@@ -192,10 +214,31 @@ function HudController.init()
 	UiTheme.styleButton(settingsGearBtn, C.PANEL_NAVY, C.BORDER_SUBTLE, 18)
 	settingsGearRef = settingsGearBtn
 
+	-- Row 109: subtle dim backdrop behind the centered Settings modal.
+	local settingsBackdrop = Instance.new("Frame")
+	settingsBackdrop.Name = "SettingsBackdrop"
+	settingsBackdrop.Size = UDim2.fromScale(1, 1)
+	settingsBackdrop.BackgroundColor3 = C.BG_DARK
+	settingsBackdrop.BackgroundTransparency = UiLayout.SETTINGS_BACKDROP_TRANSPARENCY
+	settingsBackdrop.Visible = false
+	settingsBackdrop.ZIndex = 27
+	settingsBackdrop.Parent = screen
+	settingsBackdropRef = settingsBackdrop
+	local backdropDismissBtn = Instance.new("TextButton")
+	backdropDismissBtn.Name = "SettingsBackdropDismiss"
+	backdropDismissBtn.Size = UDim2.fromScale(1, 1)
+	backdropDismissBtn.BackgroundTransparency = 1
+	backdropDismissBtn.Text = ""
+	backdropDismissBtn.ZIndex = 27
+	backdropDismissBtn.Parent = settingsBackdrop
+
+	-- Row 95: centered modal (never a dropdown over THROTTLE / AIR-BRAKE).
 	local settingsPopover = Instance.new("Frame")
 	settingsPopover.Name = "SettingsPopover"
-	settingsPopover.Size = UDim2.fromOffset(204, 240)
-	settingsPopover.Position = UDim2.new(1, -214, 0, topInset + 48)
+	settingsPopover.Size =
+		UDim2.fromOffset(UiLayout.SETTINGS_MODAL_WIDTH, UiLayout.SETTINGS_MODAL_HEIGHT)
+	settingsPopover.AnchorPoint = Vector2.new(0.5, 0.5)
+	settingsPopover.Position = UDim2.fromScale(0.5, 0.5)
 	settingsPopover.BackgroundColor3 = C.PANEL_NAVY
 	settingsPopover.Visible = false
 	settingsPopover.ZIndex = 28
@@ -207,7 +250,22 @@ function HudController.init()
 	popLayout.Padding = UDim.new(0, 8)
 	popLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	popLayout.Parent = settingsPopover
-	UiTheme.addPadding(settingsPopover, 10, 10, 10, 10)
+	UiTheme.addPadding(settingsPopover, 6, 10, 6, 10)
+
+	-- Row 95: in races the run cannot pause, so say so instead of lying.
+	local settingsWarning = Instance.new("TextLabel")
+	settingsWarning.Name = "SettingsRaceWarning"
+	settingsWarning.LayoutOrder = 0
+	settingsWarning.Size = UDim2.new(1, 0, 0, UiLayout.SETTINGS_WARNING_HEIGHT)
+	settingsWarning.BackgroundTransparency = 1
+	settingsWarning.Font = UiTheme.FONT_BOLD
+	settingsWarning.Text = ""
+	settingsWarning.TextColor3 = C.GOLD
+	settingsWarning.TextSize = 11
+	settingsWarning.TextScaled = true
+	settingsWarning.Visible = false
+	settingsWarning.ZIndex = 29
+	settingsWarning.Parent = settingsPopover
 
 	local function makeSettingToggle(
 		name: string,
@@ -240,14 +298,23 @@ function HudController.init()
 		end
 	end)
 
-	makeSettingToggle("InvertYToggle", 2, "INVERT-Y: OFF", function(btn)
+	-- Row 116: SFX ON/OFF, fully separate from MUSIC above.
+	makeSettingToggle("SfxToggle", 2, "SFX: ON", function(btn)
+		if onSfxMuteToggle ~= nil then
+			local muted = onSfxMuteToggle()
+			btn.Text = if muted then "SFX: OFF" else "SFX: ON"
+			btn.BackgroundColor3 = if muted then C.CARD_DARK else C.GREEN_DARK
+		end
+	end)
+
+	makeSettingToggle("InvertYToggle", 3, "INVERT-Y: OFF", function(btn)
 		local nextVal = not FlightController.getInvertY()
 		FlightController.setInvertY(nextVal)
 		btn.Text = if nextVal then "INVERT-Y: ON" else "INVERT-Y: OFF"
 		btn.BackgroundColor3 = if nextVal then C.ORANGE_DARK else C.CARD_ROW
 	end)
 
-	makeSettingToggle("GraphicsQualityToggle", 3, "GRAPHICS: HIGH", function(btn)
+	makeSettingToggle("GraphicsQualityToggle", 4, "GRAPHICS: HIGH", function(btn)
 		lowGraphicsMode = not lowGraphicsMode
 		Lighting.GlobalShadows = not lowGraphicsMode
 		btn.Text = if lowGraphicsMode then "GRAPHICS: LOW" else "GRAPHICS: HIGH"
@@ -257,8 +324,23 @@ function HudController.init()
 		end
 	end)
 
+	-- Row 117: thumbstick sensitivity Low / Medium / High.
+	makeSettingToggle(
+		"SensitivityToggle",
+		5,
+		UiLayout.sensitivityButtonText(sensitivityLevel),
+		function(btn)
+			sensitivityLevel = UiLayout.nextSensitivityLevel(sensitivityLevel)
+			FlightController.setSteerSensitivity(sensitivityLevel)
+			btn.Text = UiLayout.sensitivityButtonText(sensitivityLevel)
+			btn.BackgroundColor3 = if sensitivityLevel == "MEDIUM"
+				then C.CARD_ROW
+				else C.ORANGE_DARK
+		end
+	)
+
 	-- v2.3 Row 122: Minimal HUD opacity toggle
-	makeSettingToggle("MinimalHudToggle", 4, "MINIMAL HUD: OFF", function(btn)
+	makeSettingToggle("MinimalHudToggle", 6, "MINIMAL HUD: OFF", function(btn)
 		minimalHudMode = not minimalHudMode
 		btn.Text = if minimalHudMode then "MINIMAL HUD: ON" else "MINIMAL HUD: OFF"
 		btn.BackgroundColor3 = if minimalHudMode then C.CYAN_DARK else C.CARD_ROW
@@ -268,8 +350,8 @@ function HudController.init()
 	end)
 
 	-- v2.3 Row 124: Abort Run button (visible only during active flight)
-	local abortBtn = makeSettingToggle("AbortRunButton", 5, "ABORT RUN → HUB", function()
-		settingsPopover.Visible = false
+	local abortBtn = makeSettingToggle("AbortRunButton", 7, "ABORT RUN → HUB", function()
+		setSettingsOpen(false)
 		if onAbortRunCb ~= nil then
 			onAbortRunCb()
 		end
@@ -278,12 +360,68 @@ function HudController.init()
 	abortBtn.Visible = false
 	abortRunBtnRef = abortBtn
 
+	setSettingsOpen = function(open: boolean)
+		if settingsPopoverRef ~= nil then
+			settingsPopoverRef.Visible = open
+		end
+		if settingsBackdropRef ~= nil then
+			settingsBackdropRef.Visible = open
+		end
+		if open then
+			settingsWarning.Visible = currentIsRace
+			settingsWarning.Text = UiLayout.settingsRaceWarning(currentIsRace)
+		end
+		-- Solo runs pause (intent halted); races/spectate keep flying warned.
+		local paused = open and isFlying and UiLayout.settingsPausesRun(currentIsRace, isSpectating)
+		FlightController.setPausedBySettings(paused)
+		updateWorldTagsHidden()
+	end
+	backdropDismissBtn.Activated:Connect(function()
+		setSettingsOpen(false)
+	end)
+
 	settingsGearBtn.Activated:Connect(function()
 		if abortRunBtnRef ~= nil then
 			abortRunBtnRef.Visible = isFlying
 		end
-		settingsPopover.Visible = not settingsPopover.Visible
+		setSettingsOpen(not settingsPopover.Visible)
 	end)
+
+	-- Row 110: BACK / ESC / Android back closes the topmost modal only.
+	local function handleBackNav(): boolean
+		local action = UiLayout.topModalAction({
+			frenzyOpen = hub ~= nil and hub.isFrenzyOpen(),
+			settingsOpen = settingsPopover.Visible,
+			shopVisible = shop ~= nil and shop.root.Visible,
+			hubDrawerOpen = hub ~= nil and hub.isDrawerOpen(),
+		})
+		if action == "close_frenzy" or action == "close_hub_drawer" then
+			if hub ~= nil then
+				hub.closeTopModal()
+			end
+		elseif action == "close_settings" then
+			setSettingsOpen(false)
+		elseif action == "close_shop" then
+			if shop ~= nil then
+				shop.closeFromBack()
+			end
+		else
+			return false
+		end
+		return true
+	end
+	ContextActionService:BindAction(
+		"DemolitionBackNav",
+		function(_actionName: string, inputState: Enum.UserInputState, _inputObject: InputObject)
+			if inputState == Enum.UserInputState.Begin and handleBackNav() then
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end,
+		false,
+		Enum.KeyCode.Escape,
+		Enum.KeyCode.ButtonB
+	)
 
 	-- Surface 1: Flight Run HUD + Phone Touch Controls
 	runHud = RunHudSurface.create(screen, {
@@ -453,15 +591,15 @@ function HudController.init()
 	-- Surface 4: Hub Surface
 	hub = HubSurface.create(screen, {
 		onLaunchNormal = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			startRunEv:FireServer({ isCotD = false })
 		end,
 		onLaunchCotD = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			startRunEv:FireServer({ isCotD = true })
 		end,
 		onOpenShop = function()
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			updateSettingsVisibility(false)
 			if hub ~= nil then
 				hub.setVisible(false)
@@ -494,7 +632,7 @@ function HudController.init()
 			end)
 		end,
 		onSpectate = function(targetUserId: number)
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			spectateTargetEv:FireServer({ targetUserId = targetUserId })
 		end,
 		onRedeemCode = function(code: string)
@@ -600,7 +738,7 @@ function HudController.init()
 			autoBackfill: boolean?,
 			raceKind: string?
 		)
-			settingsPopover.Visible = false
+			setSettingsOpen(false)
 			startRunEv:FireServer({
 				isCotD = false,
 				raceMode = mode,
@@ -678,6 +816,7 @@ function HudController.setInFlight(
 	isRace: boolean?
 )
 	isFlying = inFlight
+	currentIsRace = inFlight and isRace == true
 	if inFlight then
 		isSpectating = false
 		isRunEndVisible = false
@@ -698,6 +837,7 @@ function HudController.setInFlight(
 		if runEnd ~= nil then
 			runEnd.hide()
 		end
+		updateWorldTagsHidden()
 	else
 		if runHud ~= nil then
 			runHud.setVisible(false)
@@ -729,6 +869,13 @@ function HudController.showContractToast(label: string, reward: number)
 	end
 end
 
+-- Row 99: milestone banners ride the theme lane and outrank sonic callouts.
+function HudController.showMilestoneToast(text: string)
+	if runHud ~= nil then
+		runHud.showMilestoneToast(text)
+	end
+end
+
 function HudController.showGateToast(gateText: string)
 	if runHud ~= nil then
 		runHud.showGateToast(gateText)
@@ -747,6 +894,8 @@ function HudController.showEmergencyRefuel(
 		runHud.setVisible(false)
 	end
 	updateSettingsVisibility(false)
+	EffectsController.setWorldTagsHidden(true)
+	FlightController.setWorldTagsHidden(true)
 	if runEnd ~= nil then
 		local bestDist = if latestState ~= nil
 				and type(latestState.profile) == "table"
@@ -810,6 +959,9 @@ function HudController.showPurchaseCelebration(itemName: string)
 end
 
 function HudController.onFlightTick(state: { [string]: any })
+	if type(state.isRace) == "boolean" then
+		currentIsRace = state.isRace
+	end
 	if runHud ~= nil then
 		runHud.updateTick(state)
 	end
@@ -851,6 +1003,7 @@ function HudController.onRunSettled(res: { [string]: any })
 	isRunEndVisible = true
 	-- v2.3 Row 23: Hide Settings gear while full-screen RUN COMPLETE modal is open
 	updateSettingsVisibility(false)
+	updateWorldTagsHidden()
 	if calloutBanner ~= nil then
 		calloutBanner.Visible = false
 	end

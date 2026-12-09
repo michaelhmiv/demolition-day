@@ -33,6 +33,9 @@ AudioController.init()
 FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
+-- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
+HudController.setSfxHook(AudioController.toggleSfxMute)
+UiTheme.setButtonClickHook(AudioController.playUiClick)
 HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
 HudController.setPurchaseHook(function(_itemName: string)
 	AudioController.playPurchaseChime()
@@ -191,7 +194,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			local rPos = FlightController.getRocketWorldPosition()
 			EffectsController.setRocketPosition(rPos, 14)
 			EffectsController.checkDistanceGates(payload.distance)
-			EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
+			local milestoneText =
+				EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
+			if milestoneText ~= nil then
+				-- Row 99: milestone banner (theme lane) outranks SONIC BOOST!.
+				HudController.showMilestoneToast(milestoneText)
+			end
 		end
 		if payload.ended == true then
 			handleRunEnded(payload)
