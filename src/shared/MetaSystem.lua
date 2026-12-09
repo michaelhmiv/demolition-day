@@ -37,6 +37,13 @@ export type DistanceGate = {
 	ownerUserId: number?,
 }
 
+export type MilestoneUnlock = {
+	id: string,
+	name: string,
+	rewardRubble: number,
+	badgeId: number,
+}
+
 -- Computes dynamic progression + CONDEMN + recent run tier scale so Contracts & Rubble Packs never go stale (v2.3 Row 230)
 function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): number
 	local condemnMult = math.max(1.0, (profile.CondemnMultiplier :: number?) or 1.0)
@@ -267,20 +274,12 @@ function MetaSystem.claimDailyLogin(
 end
 
 -- Milestone Achievements / Badges evaluator (v2.3 Row 237).
-function MetaSystem.evaluateMilestones(profile: { [string]: any }): {
-	{
-		id: string,
-		name: string,
-		rewardRubble: number,
-		badgeId: number,
-	}
-}
+function MetaSystem.evaluateMilestones(profile: { [string]: any }): { MilestoneUnlock }
 	if type(profile.UnlockedMilestones) ~= "table" then
 		profile.UnlockedMilestones = {}
 	end
 	local unlocked = profile.UnlockedMilestones :: { [string]: boolean }
-	local newlyUnlocked: { { id: string, name: string, rewardRubble: number, badgeId: number } } =
-		{}
+	local newlyUnlocked: { MilestoneUnlock } = {}
 	for _, m in balance.MILESTONES do
 		if not unlocked[m.id] then
 			local curVal = 0
@@ -403,9 +402,11 @@ function MetaSystem.applyRunSummary(
 	utcDate: string
 ): {
 	isNewPB: boolean,
+	pbDistanceDelta: number,
 	offer2xThisRun: boolean,
 	contractCompletions: { ContractCompletion },
 	cotdThresholdReward: number,
+	newMilestones: { MilestoneUnlock },
 }
 	-- Compute recent average BEFORE pushing this run's payout
 	local recent = profile.RecentRunPayouts

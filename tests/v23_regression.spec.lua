@@ -29,52 +29,58 @@ return {
 			profile.ActiveContracts = {
 				{
 					id = "t_tanker",
-					kind = "tankers",
+					metric = "tankers_destroyed",
 					title = "Pop 3 Fuel Tankers",
 					target = 3,
 					progress = 0,
 					rewardRubble = 150,
-					completed = false,
 				},
 				{
 					id = "t_core",
-					kind = "cores",
+					metric = "cores_destroyed",
 					title = "Destroy 2 Cores",
 					target = 2,
 					progress = 0,
 					rewardRubble = 200,
-					completed = false,
 				},
 				{
 					id = "t_propane",
-					kind = "explosives",
+					metric = "explosives_detonated",
 					title = "Detonate 4 Propane Barrels",
 					target = 4,
 					progress = 0,
 					rewardRubble = 180,
-					completed = false,
 				},
 			}
 
 			local completed = MetaSystem.applyRunToContracts(profile, {
-				distance = 1200,
-				maxChainMultiplier = 3,
-				coresDestroyed = 1,
-				tankersDestroyed = 2,
-				explosivesDetonated = 3,
-				glassShattered = 5,
-				woodShattered = 2,
-				stoneShattered = 1,
-				updraftsUsed = 1,
+				runId = 1,
+				seed = 9001,
 				endReason = "fuel",
+				distance = 1200,
+				elapsed = 35,
+				damageDealt = 600,
+				bankedScorePickups = 0,
+				maxChainMultiplier = 3,
+				partsBroken = 14,
+				glassBroken = 5,
+				woodBroken = 2,
+				stoneBroken = 1,
+				steelBroken = 0,
+				coresDestroyed = 1,
+				explosivesDetonated = 3,
+				tankersDestroyed = 2,
+				depotsDestroyed = 0,
+				updraftsUsed = 1,
+				pickupsCollected = 0,
+				tankerDropsCollected = 0,
+				bestSingleStructurePayout = 120,
 				baseRubble = 400,
 				finalRubble = 400,
-				isNewPB = false,
+				usedEmergencyRefuel = false,
+				nonQualifying = false,
 				isCotD = false,
-				cotdRank = nil,
-				rubbleBySource = {},
-				offer2xThisRun = false,
-				pbDistanceDelta = 0,
+				isFirstRun = false,
 			})
 			assertTrue(#completed == 0, "none should complete yet")
 			assertTrue(
@@ -92,21 +98,22 @@ return {
 		name = "v2.3 Row 247b: Maxed hull + Nano-Hull Patch still takes net stone damage at 3,000m",
 		run = function()
 			local levels = TrackSystem.defaultLevels()
-			for lineId, def in balance.TRACK_LINES do
-				levels[lineId] = def.maxLevel
+			for _, line in balance.UPGRADE_LINES do
+				levels[line.id] = line.maxLevel
 			end
 			local stats = TrackSystem.computeStats(levels)
-			local hullCost, _, _ =
-				DamageModel.computeImpactIntegrityCost("stone", stats, false, false, 3000)
+			local stoneImpulse = stats.massClass * math.max(15, stats.cruiseSpeed) * 0.52
+			local hullCost =
+				DamageModel.computeHullCost("stone", stoneImpulse, stats, false, false, 3000)
 			assertTrue(
 				hullCost >= 30,
 				string.format("expected heavy stone hull cost >= 30 at 3,000m, got %.2f", hullCost)
 			)
 			assertTrue(
-				stats.integrityRegenPerSec < 1.0,
+				stats.hullRegenPerSec < 1.0,
 				string.format(
 					"expected nerfed Nano-Hull regen < 1.0 HP/s, got %.2f",
-					stats.integrityRegenPerSec
+					stats.hullRegenPerSec
 				)
 			)
 		end,
@@ -115,13 +122,14 @@ return {
 		name = "v2.3 Row 247c: 5X CHAIN! resets to 1x after >3s of no impacts",
 		run = function()
 			local levels = TrackSystem.defaultLevels()
-			local run = RunCore.createRun(1, 1, 9001, levels, 0, false, false, nil)
+			local run = RunCore.createRun(1, 9001, levels, false, false)
+			run.pos[2] = 60
 			run.chainHits = 9
 			run.chainMultiplier = 5
 			run.lastHitTime = run.elapsed
 
 			for _ = 1, 35 do
-				RunCore.step(run, { steerX = 0, steerY = 0, throttle = 1, airBrake = false }, 0.1)
+				RunCore.step(run, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
 			end
 			assertTrue(
 				run.chainMultiplier == 1 and run.chainHits == 0,

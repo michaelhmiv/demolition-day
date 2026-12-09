@@ -520,3 +520,33 @@ Supervisor published the Rojo 7.7.1 CI build of b962fdb as **place version 10** 
 **Progress:** ████████████████████ 100% coverage closed; ship gate separate.
 **Supervisor / CI:** PR #10 OPEN, MERGEABLE; latest CI run 48228302238 (04:24Z) FAILURE at luau-lsp type check only — the same error set above (format/lint/persistence/sourcemap PASS, SelfTest SKIPPED). That run predates builder #5's partial diff, which is not yet committed. No merge, publish, or SelfTest yet.
 **Ship gate: NOT passed.** CI red on types only; place remains v10. Next: builder #6 finishes types fix → supervisor commits/pushes (including #5's preserved diff) → CI to green → merge → Rojo build → publish → SelfTest failed=0.
+
+## Fix Pass 3 — Narrow Types Fix (Builder #6, continuing from Builder #5's partial diff)
+
+Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.luau` and `src/shared/MetaSystem.lua`, verified all 19 CI `luau-lsp` type errors (run 48228302238 / 48225427334, PR #10), and fixed the remaining errors without altering gameplay behavior or weakening Row 247/248 assertions:
+
+1. **`src/shared/balance.luau` (lines 970/980/990/1000 — 4 errors):** Preserved Builder #5's `export type MilestoneDef` (with `cosmeticSlot: string?`, `cosmeticId: string?`) and typed `local milestones: { MilestoneDef }` assigned to `balance.MILESTONES`, resolving the literal `nil`-vs-`string` mismatches on elements 2–5.
+2. **`src/shared/MetaSystem.lua` (lines 308/313 — 2 errors):** With `balance.MILESTONES` now typed as `{ MilestoneDef }`, `m.cosmeticSlot` has type `string?` at its source rather than narrowing to `never?`, so the `"trail"` and `"shatter_fx"` comparisons in `evaluateMilestones` type-check cleanly.
+3. **`src/shared/GameCore.lua` (lines 664/668 — 2 errors):** Preserved Builder #5's `export type MilestoneUnlock` and expanded `MetaSystem.applyRunSummary` return type with `pbDistanceDelta: number` and `newMilestones: { MilestoneUnlock }`, matching the actual returned table consumed by `GameCore.lua`.
+4. **`src/server/DemolitionSelfTest.lua` (lines 733, 767, 772, 773, 780, 786, 791 — 11 errors) & matching `tests/v23_regression.spec.lua`:** Rewrote `checkV23Regressions` (Row 247) and the corresponding Lune spec against the real APIs while keeping every assertion intact:
+   - Line 733 (`RunSummary` missing fields) + contract schema: replaced `kind` with real `ContractState.metric` (`"tankers_destroyed"`, `"cores_destroyed"`, `"explosives_detonated"`) and supplied a complete `RunCore.RunSummary` literal (all 27 fields).
+   - Line 767 (`balance.TRACK_LINES`): switched to iterating `balance.UPGRADE_LINES` (`maxLevels[line.id] = line.maxLevel`).
+   - Line 772 (`DamageModel.computeImpactIntegrityCost`): switched to `DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)` using `RunCore.lua`'s server impulse formula (`maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52`).
+   - Lines 773/780 (`RocketStats.integrityRegenPerSec`): switched to real field `maxStats.hullRegenPerSec`.
+   - Line 786 (`RunCore.createRun` arg count/types): fixed to 5-arg signature `RunCore.createRun(1, 9002, TrackSystem.defaultLevels(), false, false)` and set `run.pos[2] = 60` for deterministic open-air chain decay.
+   - Line 791 (`RunCore.step` swapped args): fixed argument order to `RunCore.step(run, 0.1, intent)`.
+
+**Local gates:**
+- `stylua` (`~/.cache/roblox-tools/stylua/stylua`): ran two write passes over `src tests`, then `--check src tests` passed (exit 0).
+- `selene` (`~/.cache/roblox-tools/selene/selene src tests`): **0 errors, 0 warnings, 0 parse errors** (exit 0).
+- `luau-lsp`: not installed locally and `rokit install` / `globalTypes.d.luau` download cannot reach GitHub in this offline environment; type-check verification will run on CI.
+- Did not commit, push, or publish.
+
+## Watchdog Note — 2026-12-08 ~23:36 ET (Fix Pass 3 — types-fix builder #6 COMPLETED, supervisor committing)
+
+**Liveness:** No agy builder running (only remote-control daemon pid 1785). Builder #6 finished — `agy-output-fix3-types-r6.log` last activity 23:33 ET with a completion summary; GAME.md appended by builder at 23:33 ET. Main FP3 log last activity 22:03:56 ET.
+**Builder #6 result:** All 19 CI luau-lsp errors addressed, preserving builder #5's partial diff: balance.luau MilestoneDef, MetaSystem MilestoneUnlock + expanded applyRunSummary return, DemolitionSelfTest/tests Row 247 checks re-pointed at real APIs (ContractState.metric, UPGRADE_LINES, DamageModel.computeHullCost, hullRegenPerSec, correct RunCore.createRun/step signatures). Builder did not commit/push/publish, per its task.
+**Supervisor verification (this run, fresh):** StyLua --check exit 0; Selene 0 errors/0 warnings exit 0. Coverage status-column count: 247 (a) / 3 (b) / 0 (c) = 250 closed. Spot-verify PASS: MilestoneDef balance.luau:959, MilestoneUnlock MetaSystem.lua:40, pbDistanceDelta MetaSystem.lua:405, checkV23Regressions DemolitionSelfTest.lua:701 + checkV23LayoutAndHubCleanliness :839, registered :870-871. (b) rows remain 239/249/250.
+**Progress:** ████████████████████ 100% coverage closed; ship gate separate.
+**Supervisor action:** Committing + pushing this diff to origin demolition-day-v23 (PR #10), then watching CI to green. No merge/publish/SelfTest until CI green on the exact commit.
+**Ship gate: NOT passed yet.** Place remains v10.

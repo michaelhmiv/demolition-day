@@ -956,7 +956,18 @@ balance.DAILY_LOGIN_REWARDS = {
 }
 
 -- v2.3 Row 237: Milestone Achievements & Badges (badgeId = 0 until Creator Hub setup)
-balance.MILESTONES = {
+export type MilestoneDef = {
+	id: string,
+	name: string,
+	metric: string,
+	target: number,
+	badgeId: number,
+	rewardRubble: number,
+	cosmeticSlot: string?,
+	cosmeticId: string?,
+}
+
+local milestones: { MilestoneDef } = {
 	{
 		id = "dist_1000",
 		name = "First 1,000m",
@@ -1008,5 +1019,6 @@ balance.MILESTONES = {
 		cosmeticId = "champion_gold",
 	},
 }
+balance.MILESTONES = milestones
 
 return balance

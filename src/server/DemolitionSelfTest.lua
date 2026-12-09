@@ -704,52 +704,59 @@ local function checkV23Regressions(): SelfTest.CheckResult
 	prof.ActiveContracts = {
 		{
 			id = "st_t",
-			kind = "tankers",
+			metric = "tankers_destroyed",
 			title = "Tankers",
 			target = 3,
 			progress = 0,
 			rewardRubble = 100,
-			completed = false,
 		},
 		{
 			id = "st_c",
-			kind = "cores",
+			metric = "cores_destroyed",
 			title = "Cores",
 			target = 3,
 			progress = 0,
 			rewardRubble = 100,
-			completed = false,
 		},
 		{
 			id = "st_e",
-			kind = "explosives",
+			metric = "explosives_detonated",
 			title = "Propane",
 			target = 3,
 			progress = 0,
 			rewardRubble = 100,
-			completed = false,
 		},
 	}
-	MetaSystem.applyRunToContracts(prof, {
-		distance = 1000,
-		maxChainMultiplier = 2,
-		coresDestroyed = 1,
-		tankersDestroyed = 2,
-		explosivesDetonated = 2,
-		glassShattered = 0,
-		woodShattered = 0,
-		stoneShattered = 0,
-		updraftsUsed = 0,
+	local testSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 9001,
 		endReason = "fuel",
+		distance = 1000,
+		elapsed = 30,
+		damageDealt = 500,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 5,
+		glassBroken = 0,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 1,
+		explosivesDetonated = 2,
+		tankersDestroyed = 2,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 100,
 		baseRubble = 300,
 		finalRubble = 300,
-		isNewPB = false,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
 		isCotD = false,
-		cotdRank = nil,
-		rubbleBySource = {},
-		offer2xThisRun = false,
-		pbDistanceDelta = 0,
-	})
+		isFirstRun = false,
+	}
+	MetaSystem.applyRunToContracts(prof, testSummary)
 	if
 		prof.ActiveContracts[1].progress ~= 2
 		or prof.ActiveContracts[2].progress ~= 1
@@ -764,31 +771,34 @@ local function checkV23Regressions(): SelfTest.CheckResult
 
 	-- (b) Hull takes net damage on heavy stone impacts at 3,000m even with maxed Nano-Hull Patch
 	local maxLevels = TrackSystem.defaultLevels()
-	for lineId, def in balance.TRACK_LINES do
-		maxLevels[lineId] = def.maxLevel
+	for _, line in balance.UPGRADE_LINES do
+		maxLevels[line.id] = line.maxLevel
 	end
 	local maxStats = TrackSystem.computeStats(maxLevels)
 	local DamageModel = require(Shared:WaitForChild("DamageModel"))
-	local stoneCost = DamageModel.computeImpactIntegrityCost("stone", maxStats, false, false, 3000)
-	if stoneCost < 30 or maxStats.integrityRegenPerSec >= 1.0 then
+	local stoneImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
+	local stoneCost =
+		DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)
+	if stoneCost < 30 or maxStats.hullRegenPerSec >= 1.0 then
 		return {
 			name = "v2.3 Regressions (Row 247)",
 			passed = false,
 			detail = string.format(
 				"stone hull cost=%.2f regen=%.2f failed net-damage gate",
 				stoneCost,
-				maxStats.integrityRegenPerSec
+				maxStats.hullRegenPerSec
 			),
 		}
 	end
 
 	-- (c) 5X CHAIN! resets to 1x after >3s of no impacts
-	local run = RunCore.createRun(1, 1, 9002, TrackSystem.defaultLevels(), 0, false, false, nil)
+	local run = RunCore.createRun(1, 9002, TrackSystem.defaultLevels(), false, false)
+	run.pos[2] = 60
 	run.chainHits = 9
 	run.chainMultiplier = 5
 	run.lastHitTime = run.elapsed
 	for _ = 1, 35 do
-		RunCore.step(run, { steerX = 0, steerY = 0, throttle = 1, airBrake = false }, 0.1)
+		RunCore.step(run, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
 	end
 	if run.chainMultiplier ~= 1 or run.chainHits ~= 0 then
 		return {
