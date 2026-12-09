@@ -13,7 +13,6 @@
 	- Includes Rival Distance Tracker pin (Row 21) and Live Race Standings Pill (Row 29).
 ]]
 
-local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
