@@ -41,7 +41,7 @@ PASS FP4 rows 9-10: 2x This Run bonus locked to final post-multiplier total
 PASS FP4 rows 11-12: Starter Pack surfaces after Run 3, hides once claimed
 PASS FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks
 PASS FP4 rows 14-16: pass prices, launch-week strikethrough, pack tags
-[fp4-econ] teaching=81/81 starter777=77 medianVals=508,558,660,806,1001,1141 loanerVals=1133,2001,2134,4882,5155,7233
+[fp4-econ] teaching=81/81 starter777=77 medianVals=508,660,708,881,1001,1141 loanerVals=1133,2226,2359,5107,5155,7233
 PASS FP4 rows 26/27: centre-line payouts land in row-27 bands (starter 40-120, deep 2000-5000)
 PASS FP4 rows 26/28/29/30: anchor costs exact, 20-level depth, denominators match, maxing takes sessions
 PASS FP4 rows 31/32: tier behaviors spaced 8/18/30/40 across every track with working effects
@@ -135,7 +135,18 @@ PASS FP4 rows 262/267/271: landmark variants, teaching stretch, endless generato
 PASS FP4 rows 255/256/257/259/270/273: building architecture, cores, roofs, materials, shadows
 PASS FP4 rows 248/269/274: pooled recycling + zero-physics background animation
 PASS FP4 rows 251/260: daytime skybox/clouds + roadside dressing present
-126 passed, 0 failed
+PASS FP4 row 276: thin translucent holo distance gates with overhead banners + pixel shatter
+PASS FP4 rows 277-279: chunky 3D pickups, 250-stud beacons, fading icon badges
+PASS FP4 rows 280-282: red/white tankers, capacitor depots, propane clusters with pulsing rings
+PASS FP4 rows 283/302: updraft surge + whoosh; Sky Bonus Rings collect through the hole
+PASS FP4 rows 284-287: bullseye band, starburst words/clamp, crack styles, merged popups
+PASS FP4 row 288: load-bearing cascade — breaking the support topples what stands on it
+PASS FP4 rows 289-290: per-material shatter VFX + core/propane detonation rings
+PASS FP4 rows 291-294: hitstop tiers, directional shake, magnet curve, pickup flash
+PASS FP4 rows 295-299: pickup chimes, pentatonic chain pitch, material audio, loop pitches, sputter
+PASS FP4 rows 300/301/305: haptics + sputter double-pulse, debris shrink-out, LOW DEBRIS caps
+PASS FP4 rows 303/304: ablative nose shimmer + forgiving +20% pickup hitbox
+137 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

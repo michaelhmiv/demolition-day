@@ -37,6 +37,8 @@ export type PlayerSession = {
 	inFlightOp: boolean,
 	lastActionAt: { [string]: number },
 	spectatingUserId: number?,
+	-- FP4 row 305: client GRAPHICS LOW echoed in flight intent.
+	lowDebrisMode: boolean,
 	raceMatchId: string?,
 	raceSpectate: boolean,
 	raceInviteFromUserId: number?,
@@ -200,6 +202,7 @@ function GameCore.addPlayer(
 		inFlightOp = false,
 		lastActionAt = {},
 		spectatingUserId = nil,
+		lowDebrisMode = false,
 		raceMatchId = nil,
 		raceSpectate = false,
 		raceInviteFromUserId = nil,
@@ -1263,6 +1266,12 @@ function GameCore.handleFlightIntent(
 		or not isFiniteNumber(payload.throttle)
 	then
 		return false, "nan_or_invalid_intent", nil
+	end
+	if payload.lowDebris ~= nil and type(payload.lowDebris) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	if type(payload.lowDebris) == "boolean" then
+		session.lowDebrisMode = payload.lowDebris == true
 	end
 	if not checkBurst(session, "FlightIntent", now) then
 		return false, "rate_limited", nil

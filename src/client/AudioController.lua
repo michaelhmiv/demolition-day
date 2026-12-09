@@ -11,6 +11,7 @@
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local AudioController = {}
 
@@ -25,6 +26,10 @@ AudioController.SOUND_IDS = {
 	explosion = "rbxasset://sounds/impact_explosion_03.mp3",
 	sputter = "rbxasset://sounds/action_footsteps_plastic.mp3",
 	pickup = "rbxasset://sounds/electronicpingshort.wav",
+	-- FP4 rows 295/283: distinct pickup-chime rows + updraft whoosh.
+	pickupLow = "rbxasset://sounds/impact_generic.mp3",
+	pickupHigh = "rbxasset://sounds/electronicpingshort.wav",
+	updraftWhoosh = "rbxasset://sounds/Rocket whoosh 01.wav",
 	gateChime = "rbxasset://sounds/victory.wav",
 	odometerTick = "rbxasset://sounds/button.wav",
 	bgmLoop = "rbxasset://sounds/music_loop.mp3",
@@ -36,8 +41,7 @@ AudioController.SOUND_IDS = {
 	hornTrain = "rbxasset://sounds/electronicpingshort.wav",
 }
 
--- Pentatonic pitch ratios for Destruction Chain escalation (#88)
-local CHAIN_PITCH_SCALE = { 1.0, 1.122, 1.26, 1.498, 1.682, 2.0 }
+-- Row 296: pentatonic chain pitch lives in PickupJuice.chainPitch.
 
 local audioFolder: Folder? = nil
 local thrusterSound: Sound? = nil
@@ -259,16 +263,17 @@ function AudioController.updateFlight(
 	if thrusterSound ~= nil then
 		if airBrake then
 			thrusterSound.Volume = 0.10
-			thrusterSound.PlaybackSpeed = 0.62
 		else
 			thrusterSound.Volume = 0.22 + speedNorm * 0.28 + afterburnerBoost * 0.3
-			thrusterSound.PlaybackSpeed = 0.85 + speedNorm * 0.65 + afterburnerBoost
 		end
+		-- Row 298: pitch tracks throttle speed, drops sharply on air-brake.
+		thrusterSound.PlaybackSpeed = PickupJuice.thrusterPitch(speedNorm, airBrake)
+			+ if airBrake then 0 else afterburnerBoost
 	end
 
 	if windSound ~= nil then
 		windSound.Volume = math.clamp(speedNorm * 0.28, 0.04, 0.36)
-		windSound.PlaybackSpeed = 0.75 + speedNorm * 0.6
+		windSound.PlaybackSpeed = PickupJuice.windPitch(speedNorm, airBrake)
 	end
 
 	if sputterSound ~= nil then
@@ -328,33 +333,46 @@ function AudioController.playImpact(
 	isExplosive: boolean,
 	isCore: boolean
 )
-	local idx = math.clamp(math.floor(chainMult), 1, #CHAIN_PITCH_SCALE)
-	local pitchMult = CHAIN_PITCH_SCALE[idx]
+	-- Rows 296/297: pentatonic chain pitch x distinct per-material base.
+	local pitchMult = PickupJuice.chainPitch(chainMult)
 	if isExplosive then
 		duckUntil = os.clock() + 0.9
 		playOneShot(AudioController.SOUND_IDS.explosion, 0.72, 0.85)
 		return
 	end
-	if materialId == "glass" then
-		playOneShot(AudioController.SOUND_IDS.glassImpact, 0.45, 1.35 * pitchMult)
-	elseif materialId == "wood" then
-		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.55, 1.05 * pitchMult)
-	elseif materialId == "stone" then
-		playOneShot(AudioController.SOUND_IDS.stoneImpact, 0.65, 0.75 * pitchMult)
-	elseif materialId == "steel" then
-		playOneShot(AudioController.SOUND_IDS.steelImpact, 0.62, 0.95 * pitchMult)
-	else
-		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.5, pitchMult)
+	local matAudio = PickupJuice.materialAudio(materialId)
+	local soundId = AudioController.SOUND_IDS[matAudio.soundKey]
+	if type(soundId) ~= "string" then
+		soundId = AudioController.SOUND_IDS.woodImpact
 	end
+	playOneShot(soundId, matAudio.volume, matAudio.basePitch * pitchMult)
 	if isCore then
 		duckUntil = os.clock() + 0.6
 		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.1)
 	end
 end
 
+-- Row 295: distinct musical chimes — fuel glugs, shield hums crystalline,
+-- score rings bright (two-note Juice patterns).
 function AudioController.playPickup(kind: string)
-	local pitch = if kind == "fuel" then 1.15 elseif kind == "shield" then 1.35 else 1.55
-	playOneShot(AudioController.SOUND_IDS.pickup, 0.45, pitch)
+	for _, note in PickupJuice.pickupChimePattern(kind) do
+		local soundId = AudioController.SOUND_IDS[note.soundKey]
+		if type(soundId) ~= "string" then
+			soundId = AudioController.SOUND_IDS.pickup
+		end
+		if note.delaySeconds <= 0.01 then
+			playOneShot(soundId, note.volume, note.pitch)
+		else
+			task.delay(note.delaySeconds, function()
+				playOneShot(soundId, note.volume, note.pitch)
+			end)
+		end
+	end
+end
+
+-- Row 283: wind-whoosh when entering an updraft column.
+function AudioController.playUpdraftWhoosh()
+	playOneShot(AudioController.SOUND_IDS.updraftWhoosh, 0.5, PickupJuice.UPDRAFT_WHOOSH_PITCH)
 end
 
 function AudioController.playGateShatter()

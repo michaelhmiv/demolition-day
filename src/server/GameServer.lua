@@ -776,6 +776,10 @@ function GameServer.start()
 				if ev.updraftEntered == true then
 					serverEvent:FireClient(player, "UpdraftBoost", { pos = state.pos })
 				end
+				if type(ev.skyBonus) == "table" then
+					FieldBuilder.removeSkyRing(built, ev.skyBonus.segmentIndex)
+					serverEvent:FireClient(player, "SkyBonusCollected", ev.skyBonus)
+				end
 				if ev.chainDropped == true then
 					serverEvent:FireClient(player, "ChainDropped", {})
 				end
@@ -1326,8 +1330,13 @@ function GameServer.start()
 	-- FP4 Section 3 race engine: bot ticks, claim broadcasts, spectate
 	-- streaming, and deferred settles for spectating racers.
 	RunService.Heartbeat:Connect(function(dt: number)
-		for _, built in builtCourses do
-			FieldBuilder.stepProgressiveUnanchor(built)
+		for ownerUid, built in builtCourses do
+			-- Row 305: GRAPHICS LOW players cap awake debris at 75.
+			local ownerSess = core.sessions[ownerUid]
+			FieldBuilder.stepProgressiveUnanchor(
+				built,
+				ownerSess ~= nil and ownerSess.lowDebrisMode == true
+			)
 		end
 		local botEvents = GameCore.tickRaceBots(core, dt, os.clock())
 		for _, pending in botEvents do

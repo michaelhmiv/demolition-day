@@ -38,7 +38,10 @@ HudController.setBoltOnHook(AudioController.playPurchaseChime)
 -- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
 HudController.setSfxHook(AudioController.toggleSfxMute)
 UiTheme.setButtonClickHook(AudioController.playUiClick)
-HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
+HudController.setGraphicsHook(function(low: boolean) -- row 305: LOW DEBRIS everywhere
+	EffectsController.setLowGraphicsMode(low)
+	FlightController.setLowDebrisMode(low)
+end)
 HudController.setPurchaseHook(function(_itemName: string)
 	AudioController.playPurchaseChime()
 end)
@@ -286,6 +289,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		if type(payload.pos) == "table" then
 			EffectsController.spawnUpdraftWhoosh(payload.pos)
 		end
+		AudioController.playUpdraftWhoosh() -- row 283 whoosh
 	elseif kind == "ChainDropped" then
 		HudController.triggerChainDrop()
 	elseif kind == "ContractToast" then
@@ -295,6 +299,14 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				if type(payload.reward) == "number" then payload.reward else 0
 			)
 		end
+	elseif kind == "SkyBonusCollected" then
+		-- Row 302: threaded a Sky Bonus Ring — payout popup + score chime.
+		local skyRubble = if type(payload.rubble) == "number" then payload.rubble else 0
+		if type(payload.pos) == "table" then
+			EffectsController.spawnPickupPopup(payload.pos, "score", skyRubble)
+		end
+		AudioController.playPickup("score")
+		HudController.triggerPickupFlash("score", skyRubble)
 	elseif kind == "RunEnded" then
 		handleRunEnded(payload)
 	elseif kind == "PurchaseCompleted" then

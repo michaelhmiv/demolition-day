@@ -19,6 +19,7 @@ local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local EffectsController = {}
 
@@ -366,13 +367,34 @@ function EffectsController.spawnRefillBurst(
 			orb.CFrame = CFrame.new(fromWorldPos + spread)
 			orb.Parent = Workspace
 			Debris:AddItem(orb, 0.34)
-			TweenService
-				:Create(orb, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					CFrame = CFrame.new(toWorldPos),
-					Size = Vector3.new(0.35, 0.35, 0.35),
-					Transparency = 0.65,
-				})
-				:Play()
+			-- Row 293: 0.2s curved pull (arc midpoint) into the rocket tail.
+			local midPos = fromWorldPos:Lerp(toWorldPos, 0.5) + Vector3.new(0, 4, 0)
+			TweenService:Create(
+				orb,
+				TweenInfo.new(
+					PickupJuice.MAGNET_PULL_SECONDS * 0.5,
+					Enum.EasingStyle.Quad,
+					Enum.EasingDirection.Out
+				),
+				{ CFrame = CFrame.new(midPos) }
+			):Play()
+			task.delay(PickupJuice.MAGNET_PULL_SECONDS * 0.5, function()
+				if orb.Parent ~= nil then
+					TweenService:Create(
+						orb,
+						TweenInfo.new(
+							PickupJuice.MAGNET_PULL_SECONDS * 0.5,
+							Enum.EasingStyle.Quad,
+							Enum.EasingDirection.In
+						),
+						{
+							CFrame = CFrame.new(toWorldPos),
+							Size = Vector3.new(0.35, 0.35, 0.35),
+							Transparency = 0.65,
+						}
+					):Play()
+				end
+			end)
 		end)
 	end
 end
@@ -437,9 +459,9 @@ local function spawnComicStarburst(
 			-UiLayout.POPUP_LANE_HALF_WIDTH,
 			UiLayout.POPUP_LANE_HALF_WIDTH
 		)
-	local host = makeFxHost(Vector3.new(burstX, safeY, worldPos.Z), 0.45)
+	local host = makeFxHost(Vector3.new(burstX, safeY, worldPos.Z), PickupJuice.STARBURST_SECONDS) -- row 285: 0.4s pop-fade
 	activeStarburstHost = host
-	task.delay(0.45, function()
+	task.delay(PickupJuice.STARBURST_SECONDS, function()
 		if activeStarburstHost == host then
 			activeStarburstHost = nil
 		end
@@ -451,6 +473,21 @@ local function spawnComicStarburst(
 	bb.AlwaysOnTop = UiLayout.COMIC_POPUP_ALWAYS_ON_TOP -- row 100: BillboardGui has no DisplayOrder; AlwaysOnTop is the high-priority layer
 	bb.MaxDistance = 260
 	bb.Parent = host
+
+	-- Row 285: comic starburst spikes behind the word plate (vector
+	-- starburst, capped to 1 active burst at a time by the singleton host).
+	for spike = 1, 8 do
+		local spikeFrame = Instance.new("Frame")
+		spikeFrame.Name = "StarburstSpike"
+		spikeFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		spikeFrame.Position = UDim2.fromScale(0.5, 0.5)
+		spikeFrame.Size = UDim2.fromOffset(14, 84)
+		spikeFrame.Rotation = (spike - 1) * 45
+		spikeFrame.BackgroundColor3 = bgColor
+		spikeFrame.BorderSizePixel = 0
+		spikeFrame.ZIndex = 1
+		spikeFrame.Parent = bb
+	end
 
 	local burstBg = Instance.new("Frame")
 	burstBg.Size = UDim2.fromScale(0.92, 0.84)
@@ -488,8 +525,12 @@ local function spawnComicStarburst(
 	lbl.TextStrokeTransparency = 0.05
 	lbl.TextScaled = true
 	lbl.Parent = burstBg
+	local burstConstraint = Instance.new("UITextSizeConstraint")
+	burstConstraint.MaxTextSize = 22 -- row 285: words never clip the burst
+	burstConstraint.MinTextSize = 10
+	burstConstraint.Parent = lbl
 
-	task.delay(0.24, function()
+	task.delay(PickupJuice.STARBURST_SECONDS - 0.16, function()
 		if burstBg.Parent ~= nil then
 			TweenService:Create(
 				burstBg,
@@ -531,7 +572,7 @@ function EffectsController.checkDistanceMilestoneCelebration(
 			pe.LightEmission = 0.7
 			pe.Enabled = false
 			pe.Parent = host
-			pe:Emit(if lowGraphicsMode then 18 else 40)
+			pe:Emit(PickupJuice.particleCount(40, lowGraphicsMode)) -- row 305 halved on LOW
 			local milestoneText = string.format("★ %dm MILESTONE!", m)
 			crossedText = milestoneText
 			spawnComicStarburst(
@@ -564,7 +605,7 @@ function EffectsController.spawnImpactVfx(
 	pe.SpreadAngle = Vector2.new(180, 180)
 	pe.Parent = host
 
-	local emitScale = if lowGraphicsMode then 0.45 else 1.0
+	-- Row 305: LOW DEBRIS halves every emit count via PickupJuice.particleCount.
 	if isExplosive then
 		-- Toned-down fireball + crisp radial shockwave (no nose-front white-out, Row 39 & 44)
 		pe.Color = ColorSequence.new({
@@ -583,7 +624,7 @@ function EffectsController.spawnImpactVfx(
 		pe.Lifetime = NumberRange.new(0.35, 0.7)
 		pe.Speed = NumberRange.new(22, 46)
 		pe.LightEmission = 0.42
-		pe:Emit(math.floor(28 * emitScale))
+		pe:Emit(PickupJuice.particleCount(28, lowGraphicsMode))
 
 		local ring = Instance.new("Part")
 		ring.Name = "ShockwaveRing"
@@ -615,38 +656,77 @@ function EffectsController.spawnImpactVfx(
 		pe.Lifetime = NumberRange.new(0.25, 0.5)
 		pe.Speed = NumberRange.new(26, 48)
 		pe.LightEmission = 1
-		pe:Emit(28)
-	elseif materialId == "glass" then
-		-- Sparkling cyan glass shards (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(165, 243, 252))
-		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.9),
-			NumberSequenceKeypoint.new(1, 0.2),
-		})
-		pe.Lifetime = NumberRange.new(0.35, 0.7)
-		pe.Speed = NumberRange.new(18, 38)
-		pe.LightEmission = 0.65
-		pe:Emit(26)
-	elseif materialId == "wood" then
-		-- Warm wood splinters (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(196, 134, 72))
-		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.1),
-			NumberSequenceKeypoint.new(1, 0.3),
-		})
-		pe.Lifetime = NumberRange.new(0.4, 0.75)
-		pe.Speed = NumberRange.new(16, 34)
-		pe:Emit(22)
+		pe:Emit(PickupJuice.particleCount(28, lowGraphicsMode))
 	else
-		-- Concrete dust puffs / steel sparks (#94)
-		pe.Color = ColorSequence.new(Color3.fromRGB(165, 170, 180))
+		-- Row 289: differentiated shatter per material from the Juice table:
+		-- glass = sparkling cyan shards, wood = spinning splinters,
+		-- stone = gray rubble chunks + dust, steel = bright orange sparks.
+		local vfx = PickupJuice.materialVfx(materialId)
+		pe.Color =
+			ColorSequence.new(Color3.fromRGB(vfx.colorRgb[1], vfx.colorRgb[2], vfx.colorRgb[3]))
 		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.8),
-			NumberSequenceKeypoint.new(1, 4.2),
+			NumberSequenceKeypoint.new(0, vfx.sizeStart),
+			NumberSequenceKeypoint.new(1, vfx.sizeEnd),
 		})
-		pe.Lifetime = NumberRange.new(0.45, 0.85)
-		pe.Speed = NumberRange.new(12, 26)
-		pe:Emit(20)
+		pe.Lifetime = NumberRange.new(vfx.lifetimeMin, vfx.lifetimeMax)
+		pe.Speed = NumberRange.new(vfx.speedMin, vfx.speedMax)
+		pe.LightEmission = if materialId == "glass" or materialId == "steel" then 0.9 else 0.35
+		pe:Emit(PickupJuice.particleCount(vfx.count, lowGraphicsMode))
+		if materialId == "stone" then
+			-- Stone adds a slow gray dust puff cloud behind the rubble chunks.
+			local dust = Instance.new("ParticleEmitter")
+			dust.Color = ColorSequence.new(Color3.fromRGB(178, 182, 190))
+			dust.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.45),
+				NumberSequenceKeypoint.new(1, 1.0),
+			})
+			dust.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 2.2),
+				NumberSequenceKeypoint.new(1, 4.6),
+			})
+			dust.Lifetime = NumberRange.new(0.5, 0.95)
+			dust.Speed = NumberRange.new(6, 14)
+			dust.SpreadAngle = Vector2.new(180, 180)
+			dust.Enabled = false
+			dust.Parent = host
+			dust:Emit(PickupJuice.particleCount(12, lowGraphicsMode))
+		end
+	end
+
+	-- Row 290: Landmark Core detonations get the same punchy radial
+	-- fireball ring as propane (the material emitter above still fires).
+	if isCore and not isExplosive then
+		local coreRing = Instance.new("Part")
+		coreRing.Name = "ShockwaveRing"
+		coreRing.Anchored = true
+		coreRing.CanCollide = false
+		coreRing.CanQuery = false
+		coreRing.CanTouch = false
+		coreRing.CastShadow = false
+		coreRing.Shape = Enum.PartType.Ball
+		coreRing.Material = Enum.Material.Neon
+		coreRing.Color = Color3.fromRGB(255, 180, 60)
+		coreRing.Transparency = 0.55
+		coreRing.Size = Vector3.new(3, 3, 3)
+		coreRing.CFrame = CFrame.new(pos)
+		coreRing.Parent = Workspace
+		Debris:AddItem(coreRing, PickupJuice.DETONATION_RING_SECONDS + 0.05)
+		TweenService:Create(
+			coreRing,
+			TweenInfo.new(
+				PickupJuice.DETONATION_RING_SECONDS,
+				Enum.EasingStyle.Quad,
+				Enum.EasingDirection.Out
+			),
+			{
+				Size = Vector3.new(
+					PickupJuice.DETONATION_RING_MAX_SIZE,
+					PickupJuice.DETONATION_RING_MAX_SIZE,
+					PickupJuice.DETONATION_RING_MAX_SIZE
+				),
+				Transparency = 1,
+			}
+		):Play()
 	end
 
 	-- Floating world-space comic-book starburst Shatter FX & Rubble popups (v2.3 Row 10/152)
@@ -681,7 +761,7 @@ function EffectsController.spawnImpactVfx(
 		pendingRubbleMat = materialId
 		if not pendingRubbleFlushScheduled then
 			pendingRubbleFlushScheduled = true
-			task.delay(0.12, function()
+			task.delay(PickupJuice.POPUP_MERGE_WINDOW_SECONDS, function()
 				pendingRubbleFlushScheduled = false
 				local sum = pendingRubbleSum
 				local pPos = pendingRubblePos
@@ -691,9 +771,7 @@ function EffectsController.spawnImpactVfx(
 				pendingRubblePos = nil
 				pendingRubbleChain = 1
 				if sum > 0 and pPos ~= nil then
-					local label = if cMult > 1
-						then string.format("%s (%dx)", CurrencyFormat.formatRubbleDelta(sum), cMult)
-						else CurrencyFormat.formatRubbleDelta(sum)
+					local label = PickupJuice.mergedPopupText(sum, cMult) -- row 287
 					local col = if mId == "glass"
 						then Color3.fromRGB(235, 248, 255)
 						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(
@@ -962,7 +1040,7 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 						local baseY = child:GetAttribute("BaseY")
 						if body ~= nil and type(baseY) == "number" then
 							local pos = body.Position
-							local bobY = baseY + math.sin(t * 3.2 + pos.Z * 0.1) * 0.9
+							local bobY = baseY + PickupJuice.pickupBobOffset(t, pos.Z * 0.1) -- row 277 bob
 							local targetPos = Vector3.new(pos.X, bobY, pos.Z)
 							-- Smooth visual magnet pull when within magnet radius (v2.3 Row 214)
 							if rocketWorldPosRef ~= nil then
@@ -974,11 +1052,36 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
 								end
 							end
-							body.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, t * 2.4, 0)
-							-- Row 124: pickup icon badges hide under modals too.
+							body.CFrame = CFrame.new(targetPos)
+								* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							-- Rows 124/279: badges hide under modals, fade/shrink on
+							-- approach (gone within 18 studs, capped at 250).
 							local pickupBB = child:FindFirstChildOfClass("BillboardGui", true)
 							if pickupBB ~= nil then
+								local badgeDist = 9999
+								if rocketWorldPosRef ~= nil then
+									badgeDist = (targetPos - rocketWorldPosRef).Magnitude
+								end
 								pickupBB.Enabled = not worldTagsHidden
+									and PickupJuice.badgeVisible(badgeDist)
+								local badgePx = PickupJuice.badgeSizePx(badgeDist)
+								if math.abs(pickupBB.Size.X.Offset - badgePx) > 0.5 then
+									pickupBB.Size = UDim2.fromOffset(badgePx, badgePx)
+								end
+							end
+						end
+					elseif child:IsA("Model") and child:GetAttribute("ToyKind") == "updraft" then
+						-- Row 283: chevrons rise through the column (animated).
+						local chevBB = child:FindFirstChild("UpdraftChevrons", true)
+						if chevBB ~= nil and chevBB:IsA("BillboardGui") then
+							local baseOff = chevBB:GetAttribute("BaseOffsetY")
+							if type(baseOff) == "number" then
+								local off = chevBB.StudsOffset
+								chevBB.StudsOffset = Vector3.new(
+									off.X,
+									baseOff + PickupJuice.chevronBobOffset(t),
+									off.Z
+								)
 							end
 						end
 					elseif child:IsA("BasePart") then
@@ -986,7 +1089,11 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							local d = (child.Position - camPos).Magnitude
 							child.LocalTransparencyModifier = FlightFeel.debrisLensTransparency(d) -- row 232
 						else
-							-- Hide CoreBullseye within 25 studs so 3D Core is unobstructed (v2.3 Row 201)
+							-- Rows 280-282: tanker/depot/propane base rings pulse.
+							if child:GetAttribute("PulsingBaseRing") == true then
+								child.Transparency = PickupJuice.pulsingRingTransparency(t)
+							end
+							-- Row 284: bullseye only between 25 and 160 studs.
 							local bullseye = child:FindFirstChild("CoreBullseye")
 							if
 								bullseye ~= nil
@@ -994,7 +1101,8 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 								and focusPos ~= nil
 							then
 								local distCore = (child.Position - focusPos).Magnitude
-								bullseye.Enabled = (not worldTagsHidden) and distCore > 25
+								bullseye.Enabled = not worldTagsHidden
+									and PickupJuice.coreBullseyeVisible(distCore)
 							end
 							-- Smooth horizon fade-in for far segments (v2.3 Row 183)
 							if focusPos ~= nil then
@@ -1043,7 +1151,7 @@ function EffectsController.checkDistanceGates(distance: number)
 					pe.LightEmission = 1
 					pe.Enabled = false
 					pe.Parent = host
-					pe:Emit(36)
+					pe:Emit(PickupJuice.GATE_SHATTER_PARTICLES) -- row 276 pixel shatter
 					EffectsController.spawnPopup(
 						ribbon.Position - Vector3.new(0, 18, 0),
 						"GATE CLEARED!",

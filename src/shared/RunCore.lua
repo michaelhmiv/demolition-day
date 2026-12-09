@@ -14,6 +14,7 @@ local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
 local FlightFeel = require("./FlightFeel")
 local HitDetection = require("./HitDetection")
+local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
 
 type RocketStats = TrackSystem.RocketStats
@@ -95,12 +96,20 @@ export type StepWallBounceEvent = {
 	normal: { number },
 }
 
+export type StepSkyBonusEvent = {
+	segmentIndex: number,
+	pos: { number },
+	rubble: number,
+}
+
 export type StepEvents = {
 	impacts: { StepImpactEvent },
 	pickups: { StepPickupEvent },
 	wallBounce: StepWallBounceEvent?,
 	updraftEntered: boolean,
 	chainDropped: boolean,
+	-- FP4 row 302: a Sky Bonus Ring was flown through this step.
+	skyBonus: StepSkyBonusEvent?,
 }
 
 export type RunState = {
@@ -185,6 +194,9 @@ export type RunState = {
 	segments: { [number]: SegmentPlan },
 	runtimes: { [number]: SegmentRuntimeState },
 	collectedPickups: { [string]: boolean },
+	-- FP4 row 302: collected Sky Bonus Rings by segment index.
+	collectedSkyRings: { [number]: boolean },
+	skyBonusesCollected: number,
 	usedUpdrafts: { [string]: boolean },
 	highestSegmentGenerated: number,
 }
@@ -297,6 +309,7 @@ function RunCore.createRun(
 			wallBounce = nil,
 			updraftEntered = false,
 			chainDropped = false,
+			skyBonus = nil,
 		},
 		chainHits = 0,
 		chainMultiplier = 1,
@@ -330,6 +343,8 @@ function RunCore.createRun(
 		segments = {},
 		runtimes = {},
 		collectedPickups = {},
+		collectedSkyRings = {},
+		skyBonusesCollected = 0,
 		usedUpdrafts = {},
 		highestSegmentGenerated = 0,
 	}
@@ -470,6 +485,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		wallBounce = nil,
 		updraftEntered = false,
 		chainDropped = false,
+		skyBonus = nil,
 	}
 
 	local f = balance.FLIGHT
@@ -774,7 +790,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				if slot.kind ~= "empty" and not run.collectedPickups[slot.id] then
 					local d = distPointToSegment(p0, p1, slot.position)
 					-- Generous +20% pickup collection sphere margin for responsive high-speed fly-bys (v2.3 Row 225)
-					if d <= stats.magnetRadius * 1.20 then
+					if d <= PickupJuice.pickupCatchRadius(stats.magnetRadius) then -- FP4 row 304: +20% margin
 						local collected, kind, applied =
 							RunCore.collectPickup(run, slot.id, checkIdx)
 						if collected then
@@ -788,6 +804,25 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 						end
 					end
 				end
+			end
+		end
+	end
+
+	-- FP4 row 302: fly through a high Sky Bonus Ring to bank its Rubble.
+	for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
+		local seg = run.segments[checkIdx]
+		if seg ~= nil and seg.skyBonusRing ~= nil and not run.collectedSkyRings[checkIdx] then
+			local ring = seg.skyBonusRing :: PickupJuice.SkyRingSpec
+			local dRing = distPointToSegment(p0, p1, ring.position)
+			if dRing <= ring.radius * 0.6 then -- threaded through the hole, not just near it
+				run.collectedSkyRings[checkIdx] = true
+				run.skyBonusesCollected += 1
+				run.bankedScorePickups += ring.rubble
+				run.stepEvents.skyBonus = {
+					segmentIndex = checkIdx,
+					pos = { ring.position[1], ring.position[2], ring.position[3] },
+					rubble = ring.rubble,
+				}
 			end
 		end
 	end

@@ -17,6 +17,7 @@ local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local RocketVisuals = require(script.Parent.RocketVisuals)
 
@@ -105,6 +106,12 @@ function FlightController.getInvertY(): boolean
 end
 
 -- Row 117: sensitivity applies to the mobile thumbstick path only.
+-- FP4 row 305: GRAPHICS LOW also caps server debris via the intent payload.
+local lowDebrisMode = false
+function FlightController.setLowDebrisMode(low: boolean)
+	lowDebrisMode = low == true
+end
+
 function FlightController.setSteerSensitivity(level: string)
 	if level == "LOW" or level == "MEDIUM" or level == "HIGH" then
 		steerSensitivityLevel = level
@@ -228,6 +235,7 @@ function FlightController.init()
 				steerY = rawSteerY,
 				throttle = effectiveThrottle,
 				airBrake = effectiveBrake,
+				lowDebris = lowDebrisMode, -- row 305
 			})
 		end
 
@@ -242,7 +250,13 @@ function FlightController.init()
 		if activeRunId ~= nil then
 			if sputterActive and (now - lastHapticRumbleAt) >= 0.42 then
 				lastHapticRumbleAt = now
-				pulseHaptic(0.45, 0.09)
+				-- Row 300: rhythmic DOUBLE pulse on the 15% sputter warning.
+				local sp1 = PickupJuice.sputterHapticPulse(1)
+				pulseHaptic(sp1.strength, sp1.durationSeconds)
+				task.delay(PickupJuice.SPUTTER_HAPTIC_GAP_SECONDS, function()
+					local sp2 = PickupJuice.sputterHapticPulse(2)
+					pulseHaptic(sp2.strength, sp2.durationSeconds)
+				end)
 			elseif effectiveThrottle > 1.1 and (now - lastHapticRumbleAt) >= 0.22 then
 				lastHapticRumbleAt = now
 				pulseHaptic(0.18, 0.08)
@@ -831,22 +845,22 @@ function FlightController.onImpactFeedback(
 		shakeDir = Vector3.new(0, 0.5, 0)
 	end
 
-	if isCore or isExplosive == true or materialId == "stone" or materialId == "steel" then
-		hitstopUntil = os.clock() + 0.030 -- 30ms client-side micro-hitstop (#91)
-		local boost = if isCore or isExplosive == true then 2.2 else 1.25
-		shakeMagnitude = math.min(3.2, shakeMagnitude + boost)
-		pulseHaptic(0.85, 0.14) -- heavy thud (#52)
-		if activeRig ~= nil and (materialId == "stone" or materialId == "steel") then
+	-- Rows 291/292/300: 20-30ms hitstop on heavy breaks, directional
+	-- impulse-scaled shake, per-material haptic ticks (all Juice-sourced).
+	local hitstop = PickupJuice.hitstopSeconds(materialId, isCore, isExplosive == true)
+	if hitstop > 0 then
+		hitstopUntil = os.clock() + hitstop
+	end
+	local boost = PickupJuice.shakeMagnitude(materialId, isCore, isExplosive == true)
+	shakeMagnitude = math.min(3.2, shakeMagnitude + boost)
+	local haptic = PickupJuice.hapticFor(materialId, isCore, isExplosive == true)
+	pulseHaptic(haptic.strength, haptic.durationSeconds)
+	if hitstop > 0 and activeRig ~= nil then
+		if materialId == "stone" or materialId == "steel" then
 			RocketVisuals.triggerNoseGlow(activeRig) -- glowing red nose (#8)
-		elseif activeRig ~= nil and (isCore or isExplosive == true) then
+		elseif isCore or isExplosive == true then
 			RocketVisuals.triggerBehaviorPulse(activeRig)
 		end
-	elseif materialId == "wood" then
-		shakeMagnitude = math.min(1.6, shakeMagnitude + 0.55)
-		pulseHaptic(0.45, 0.08)
-	else
-		shakeMagnitude = math.min(1.0, shakeMagnitude + 0.22)
-		pulseHaptic(0.25, 0.05) -- light tap on glass shatter (#52)
 	end
 
 	-- FP4 row 236: tier-behavior firings get their own visual + tactile

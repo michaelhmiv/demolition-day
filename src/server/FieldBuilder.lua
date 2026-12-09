@@ -20,6 +20,7 @@ local Landscape = require(game:GetService("ReplicatedStorage").Shared.Landscape)
 local LaneLayout = require(game:GetService("ReplicatedStorage").Shared.LaneLayout)
 local MetaSystem = require(game:GetService("ReplicatedStorage").Shared.MetaSystem)
 local TrackSystem = require(game:GetService("ReplicatedStorage").Shared.TrackSystem)
+local PickupJuice = require(game:GetService("ReplicatedStorage").Shared.PickupJuice)
 
 type SegmentPlan = CanyonGenerator.SegmentPlan
 type FieldPartSpec = DamageModel.FieldPartSpec
@@ -45,6 +46,8 @@ export type BuiltCourse = {
 	partsByKey: { [string]: BasePart? },
 	pickupsByKey: { [string]: Instance? },
 	awakeCount: number,
+	-- FP4 row 305: GRAPHICS LOW debris cap for this course (set via intent).
+	lowDebrisMode: boolean?,
 	unanchorQueue: { UnanchorEntry },
 	destroyed: boolean,
 }
@@ -381,7 +384,7 @@ local function addCoreBullseye(parent: BasePart)
 	bb.Name = "CoreBullseye"
 	bb.Size = UDim2.fromOffset(22, 22)
 	bb.StudsOffset = Vector3.new(0, 0, 0)
-	bb.MaxDistance = 160
+	bb.MaxDistance = PickupJuice.CORE_BULLSEYE_SHOW_DISTANCE -- row 284
 	bb.AlwaysOnTop = false
 	bb.Parent = parent
 
@@ -1285,7 +1288,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			part.Material = Enum.Material.SmoothPlastic
 			part.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
 				* CFrame.Angles(0, 0, math.rad(90))
-			addPropDecal(part, "💥", Color3.fromRGB(185, 22, 22), Color3.fromRGB(255, 236, 120))
+			addPropDecal(part, "🔥", Color3.fromRGB(185, 22, 22), Color3.fromRGB(255, 236, 120)) -- row 282 flame decal
 			makeDecorPart(
 				spec.id .. "_HazardBand",
 				Vector3.new(0.8, spec.size[2] + 0.3, spec.size[3] + 0.3),
@@ -1295,7 +1298,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				segFolder
 			).Shape =
 				Enum.PartType.Cylinder
-			makeDecorPart(
+			local blastRing = makeDecorPart(
 				spec.id .. "_BlastDangerRing",
 				Vector3.new(0.22, 18, 18),
 				CFrame.new(
@@ -1307,8 +1310,35 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				Enum.Material.Neon,
 				segFolder,
 				0.72
-			).Shape =
-				Enum.PartType.Cylinder
+			)
+			blastRing.Shape = Enum.PartType.Cylinder
+			blastRing:SetAttribute("PulsingBaseRing", true) -- row 282: faint ring pulses
+			-- Row 282: barrel CLUSTER — two flanking mini-barrels + orange flame tip.
+			for _, sideX in { -1, 1 } do
+				local sideBarrel = makeDecorPart(
+					spec.id .. "_SideBarrel" .. if sideX < 0 then "L" else "R",
+					Vector3.new(2.4, spec.size[2] * 0.7, spec.size[3] * 0.7),
+					CFrame.new(
+						worldPos[1] + sideX * spec.size[1] * 0.62,
+						worldPos[2] - 0.6,
+						worldPos[3]
+					) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(220, 38, 28),
+					Enum.Material.SmoothPlastic,
+					segFolder
+				)
+				sideBarrel.Shape = Enum.PartType.Cylinder
+			end
+			local flameTip = makeDecorPart(
+				spec.id .. "_FlameTip",
+				Vector3.new(1.8, 2.4, 1.8),
+				CFrame.new(worldPos[1], worldPos[2] + spec.size[2] * 0.5 + 1.0, worldPos[3]),
+				Color3.fromRGB(255, 140, 36),
+				Enum.Material.Neon,
+				segFolder,
+				0.25
+			)
+			flameTip.Shape = Enum.PartType.Ball
 			-- Row 258: hazard props stand on a visible post, never float.
 			local standBottom = worldPos[2] - spec.size[2] * 0.5
 			if standBottom > 2 then
@@ -1322,14 +1352,24 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				)
 			end
 		elseif spec.kind == "tanker" then
-			-- Oversized cylindrical hazard fuel tanker + decal + pulsing base ring (Row 42)
+			-- Row 280: cylindrical red-and-white hazard tanker + bold FUEL decal.
 			part.Shape = Enum.PartType.Cylinder
-			part.Color = Color3.fromRGB(249, 115, 22)
+			part.Color = Color3.fromRGB(239, 36, 36)
 			part.Material = Enum.Material.Metal
 			part.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
 				* CFrame.Angles(0, math.rad(90), 0)
-			addPropDecal(part, "⛽", Color3.fromRGB(154, 52, 18), Color3.fromRGB(255, 238, 180))
-			makeDecorPart(
+			addPropDecal(part, "FUEL", Color3.fromRGB(154, 52, 18), Color3.fromRGB(255, 238, 180))
+			-- Row 280: white sleeve band around the red tank.
+			local whiteSleeve = makeDecorPart(
+				spec.id .. "_WhiteSleeve",
+				Vector3.new(spec.size[1] * 0.42, spec.size[2] + 0.35, spec.size[3] + 0.35),
+				part.CFrame,
+				Color3.fromRGB(240, 244, 248),
+				Enum.Material.SmoothPlastic,
+				segFolder
+			)
+			whiteSleeve.Shape = Enum.PartType.Cylinder
+			local tankerRing = makeDecorPart(
 				spec.id .. "_BaseRing",
 				Vector3.new(0.3, spec.size[1] + 3.2, spec.size[1] + 3.2),
 				CFrame.new(
@@ -1337,12 +1377,13 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 					math.max(0.5, worldPos[2] - spec.size[2] * 0.5),
 					worldPos[3]
 				) * CFrame.Angles(0, 0, math.rad(90)),
-				Color3.fromRGB(249, 115, 22),
+				Color3.fromRGB(52, 232, 112),
 				Enum.Material.Neon,
 				segFolder,
 				0.35
-			).Shape =
-				Enum.PartType.Cylinder
+			)
+			tankerRing.Shape = Enum.PartType.Cylinder
+			tankerRing:SetAttribute("PulsingBaseRing", true) -- row 280: green/orange pulse
 			-- Row 258: hazard props stand on a visible post, never float.
 			local standBottom = worldPos[2] - spec.size[2] * 0.5
 			if standBottom > 2 then
@@ -1359,8 +1400,41 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			-- Oversized electric-cyan capacitor shield depot + decal + pulsing base ring (Row 42)
 			part.Color = Color3.fromRGB(14, 165, 233)
 			part.Material = Enum.Material.Metal
-			addPropDecal(part, "🛡", Color3.fromRGB(12, 74, 110), Color3.fromRGB(210, 246, 255))
+			addPropDecal(part, "SHIELD", Color3.fromRGB(12, 74, 110), Color3.fromRGB(210, 246, 255))
+			-- Row 281: glowing capacitor core + top terminal + side rails.
+			local coreGlow = makeDecorPart(
+				spec.id .. "_CoreGlow",
+				Vector3.new(0.9, spec.size[2] * 0.55, spec.size[3] * 0.55),
+				CFrame.new(worldPos[1], worldPos[2], worldPos[3] + spec.size[3] * 0.5 + 0.55)
+					* CFrame.Angles(0, math.rad(90), 0),
+				Color3.fromRGB(165, 243, 252),
+				Enum.Material.Neon,
+				segFolder
+			)
+			coreGlow.Shape = Enum.PartType.Cylinder
 			makeDecorPart(
+				spec.id .. "_Terminal",
+				Vector3.new(1.6, 1.4, 1.6),
+				CFrame.new(worldPos[1], worldPos[2] + spec.size[2] * 0.5 + 0.6, worldPos[3]),
+				Color3.fromRGB(56, 189, 248),
+				Enum.Material.Neon,
+				segFolder
+			)
+			for _, sideX in { -1, 1 } do
+				makeDecorPart(
+					spec.id .. "_CapacitorRail" .. if sideX < 0 then "L" else "R",
+					Vector3.new(0.7, spec.size[2] * 0.95, 0.7),
+					CFrame.new(
+						worldPos[1] + sideX * (spec.size[1] * 0.5 - 0.4),
+						worldPos[2],
+						worldPos[3] + spec.size[3] * 0.5 + 0.3
+					),
+					Color3.fromRGB(12, 74, 110),
+					Enum.Material.Metal,
+					segFolder
+				)
+			end
+			local depotRing = makeDecorPart(
 				spec.id .. "_BaseRing",
 				Vector3.new(0.3, spec.size[1] + 3.0, spec.size[1] + 3.0),
 				CFrame.new(
@@ -1372,8 +1446,9 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				Enum.Material.Neon,
 				segFolder,
 				0.35
-			).Shape =
-				Enum.PartType.Cylinder
+			)
+			depotRing.Shape = Enum.PartType.Cylinder
+			depotRing:SetAttribute("PulsingBaseRing", true)
 			-- Row 258: hazard props stand on a visible post, never float.
 			local standBottom = worldPos[2] - spec.size[2] * 0.5
 			if standBottom > 2 then
@@ -1680,6 +1755,23 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				-- Chunky Neon-Lime/Orange Jerrycan
 				body.Size = Vector3.new(3.2, 4.2, 2.0)
 				body.CFrame = CFrame.new(px, py, pz)
+				-- Row 277: jerrycan handle bar + hazard stripe over the lime cell.
+				makeDecorPart(
+					"CanHandle",
+					Vector3.new(2.4, 0.55, 1.1),
+					CFrame.new(px, py + 2.15, pz),
+					Color3.fromRGB(249, 115, 22),
+					Enum.Material.SmoothPlastic,
+					pModel
+				)
+				makeDecorPart(
+					"CanStripe",
+					Vector3.new(3.3, 0.7, 0.25),
+					CFrame.new(px, py - 0.4, pz + 1.05),
+					Color3.fromRGB(249, 115, 22),
+					Enum.Material.SmoothPlastic,
+					pModel
+				)
 				makeDecorPart(
 					"CanCap",
 					Vector3.new(1.6, 0.9, 1.4),
@@ -1689,14 +1781,51 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 					pModel
 				)
 			elseif slot.kind == "shield" then
-				-- Chunky Electric-Cyan Hex-Shield
+				-- Row 277: chunky electric-cyan hex shield with glowing core + rim.
 				body.Shape = Enum.PartType.Cylinder
 				body.Size = Vector3.new(1.1, 4.6, 4.6)
 				body.CFrame = CFrame.new(px, py, pz) * CFrame.Angles(0, math.rad(90), 0)
+				local shieldCore = makeDecorPart(
+					"ShieldCoreGlow",
+					Vector3.new(0.7, 2.6, 2.6),
+					CFrame.new(px, py, pz + 0.35) * CFrame.Angles(0, math.rad(90), 0),
+					Color3.fromRGB(210, 246, 255),
+					Enum.Material.Neon,
+					pModel
+				)
+				shieldCore.Shape = Enum.PartType.Cylinder
+				local shieldRim = makeDecorPart(
+					"ShieldRim",
+					Vector3.new(0.5, 5.2, 5.2),
+					CFrame.new(px, py, pz + 0.7) * CFrame.Angles(0, math.rad(90), 0),
+					Color3.fromRGB(36, 198, 255),
+					Enum.Material.Neon,
+					pModel,
+					0.35
+				)
+				shieldRim.Shape = Enum.PartType.Cylinder
 			else
-				-- Spinning Gold Star / Rubble Crate
+				-- Row 277: spinning gold Rubble Crate with a bright star burst face.
 				body.Size = Vector3.new(3.6, 3.6, 3.6)
 				body.CFrame = CFrame.new(px, py, pz) * CFrame.Angles(math.rad(45), math.rad(45), 0)
+				makeDecorPart(
+					"CrateBand",
+					Vector3.new(3.8, 0.8, 3.8),
+					CFrame.new(px, py, pz),
+					Color3.fromRGB(146, 64, 14),
+					Enum.Material.Metal,
+					pModel
+				)
+				for _, spikeAng in { 0, math.rad(45), math.rad(90), math.rad(135) } do
+					makeDecorPart(
+						"StarSpike",
+						Vector3.new(5.4, 0.9, 0.5),
+						CFrame.new(px, py, pz + 2.7) * CFrame.Angles(0, 0, spikeAng), -- proud of the spinning crate
+						Color3.fromRGB(255, 243, 176),
+						Enum.Material.Neon,
+						pModel
+					)
+				end
 			end
 			body.Parent = pModel
 			pModel.PrimaryPart = body
@@ -1704,12 +1833,12 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			-- Tall, thin vertical light-pillar beacon visible from 250+ studs (Row 42)
 			local pillar = makeDecorPart(
 				"LightPillarBeacon",
-				Vector3.new(0.65, 44, 0.65),
-				CFrame.new(px, 22, pz),
+				Vector3.new(0.65, PickupJuice.PICKUP_BEACON_HEIGHT, 0.65),
+				CFrame.new(px, PickupJuice.PICKUP_BEACON_HEIGHT * 0.5, pz),
 				mainColor,
 				Enum.Material.Neon,
 				pModel,
-				0.64
+				PickupJuice.PICKUP_BEACON_TRANSPARENCY
 			)
 			pillar.Shape = Enum.PartType.Block
 
@@ -1728,9 +1857,10 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			-- Crisp distance-scaled icon badge (v2.3 Row 215: smaller, AlwaysOnTop = false so horizon stays clean)
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "PickupIconBadge"
-			bb.Size = UDim2.fromOffset(28, 28)
+			bb.Size =
+				UDim2.fromOffset(PickupJuice.PICKUP_BADGE_SIZE_PX, PickupJuice.PICKUP_BADGE_SIZE_PX)
 			bb.StudsOffset = Vector3.new(0, 3.8, 0)
-			bb.MaxDistance = 220
+			bb.MaxDistance = PickupJuice.PICKUP_BADGE_MAX_DISTANCE -- row 279
 			bb.AlwaysOnTop = false
 			bb.Parent = body
 
@@ -1803,12 +1933,12 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			})
 			beam.Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 0.85),
-				NumberSequenceKeypoint.new(0.25, 0.25),
-				NumberSequenceKeypoint.new(0.75, 0.25),
+				NumberSequenceKeypoint.new(0.25, 0.12),
+				NumberSequenceKeypoint.new(0.75, 0.12),
 				NumberSequenceKeypoint.new(1, 0.90),
 			})
-			beam.Width0 = 1.6
-			beam.Width1 = 1.2
+			beam.Width0 = PickupJuice.UPDRAFT_BEAM_WIDTH -- row 283 bold helices
+			beam.Width1 = PickupJuice.UPDRAFT_BEAM_WIDTH * 0.8
 			beam.CurveSize0 = r * 1.4
 			beam.CurveSize1 = -r * 1.4
 			beam.TextureSpeed = 2.4
@@ -1817,6 +1947,18 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			beam.Parent = anchorHost
 		end
 
+		-- Row 283: inner translucent lift column so the vent reads at a glance.
+		local innerColumn = makeDecorPart(
+			"UpdraftInnerColumn",
+			Vector3.new(u.radius * 1.15, colHeight, u.radius * 1.15),
+			CFrame.new(ux, colHeight * 0.5 + 1.5, uz),
+			Color3.fromRGB(125, 245, 255),
+			Enum.Material.Neon,
+			upModel,
+			0.88
+		)
+		innerColumn.Shape = Enum.PartType.Cylinder
+
 		-- Rising chevron arrows (▲ ▲ ▲) BillboardGui (Row 43)
 		local chevBB = Instance.new("BillboardGui")
 		chevBB.Name = "UpdraftChevrons"
@@ -1824,6 +1966,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		chevBB.StudsOffset = Vector3.new(0, colHeight * 0.45, 0)
 		chevBB.MaxDistance = 280
 		chevBB.Parent = anchorHost
+		chevBB:SetAttribute("BaseOffsetY", colHeight * 0.45) -- row 283 animated chevrons
 
 		local chevLbl = Instance.new("TextLabel")
 		chevLbl.Size = UDim2.fromScale(1, 1)
@@ -1855,12 +1998,11 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		windPE.Parent = anchorHost
 	end
 
-	-- 4. High-altitude golden Sky Bonus Ring every 4th segment to reward riding Updrafts (v2.3 Row 223)
-	if (plan.segmentIndex % 4) == 0 then
-		local ringWorld = LaneLayout.toWorld(
-			built.courseIndex,
-			{ 0, 46, -(plan.distanceStart + balance.SEGMENT_LENGTH_STUDS * 0.5) }
-		)
+	-- 4. Row 302: high-altitude Sky Bonus Ring from the segment plan
+	-- (every 8th segment at y58, above the towers) rewarding updraft riders.
+	if plan.skyBonusRing ~= nil then
+		local ringSpec = plan.skyBonusRing :: PickupJuice.SkyRingSpec
+		local ringWorld = LaneLayout.toWorld(built.courseIndex, ringSpec.position)
 		local ringModel = Instance.new("Model")
 		ringModel.Name = "SkyBonusRing_" .. tostring(plan.segmentIndex)
 		ringModel:SetAttribute("IsSkyBonusRing", true)
@@ -1871,8 +2013,8 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				"RingSeg_" .. tostring(i),
 				Vector3.new(3.2, 1.2, 1.2),
 				CFrame.new(
-					ringWorld[1] + math.cos(ang) * 7.5,
-					ringWorld[2] + math.sin(ang) * 7.5,
+					ringWorld[1] + math.cos(ang) * ringSpec.radius,
+					ringWorld[2] + math.sin(ang) * ringSpec.radius,
 					ringWorld[3]
 				) * CFrame.Angles(0, 0, ang + math.pi * 0.5),
 				Color3.fromRGB(252, 212, 44),
@@ -1949,6 +2091,21 @@ function FieldBuilder.removeWreckRefillOrb(built: BuiltCourse, orbId: string)
 	local inst = folder:FindFirstChild(wreckOrbPartName(orbId))
 	if inst ~= nil then
 		inst:Destroy()
+	end
+end
+
+-- FP4 row 302: remove a collected Sky Bonus Ring visual from its segment.
+function FieldBuilder.removeSkyRing(built: BuiltCourse, segmentIndex: number)
+	if built.destroyed then
+		return
+	end
+	local segFolder = built.segmentFolders[segmentIndex]
+	if segFolder == nil then
+		return
+	end
+	local ring = segFolder:FindFirstChild("SkyBonusRing_" .. tostring(segmentIndex))
+	if ring ~= nil then
+		ring:Destroy()
 	end
 end
 
@@ -2060,29 +2217,32 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		gateModel:SetAttribute("GateLabel", gate.label)
 		gateModel:SetAttribute("GateDistance", gate.distance)
 		gateModel:SetAttribute("IsDistanceGate", true)
+		gateModel:SetAttribute("GateKind", gate.kind) -- row 276
 		gateModel.Parent = gateFolder
 
 		-- Sleek thin translucent side pylons + overhead holographic ribbon (never blocks view #65)
+		-- Row 276: thin translucent edge pylons + a 1.1-stud ribbon — a
+		-- sleek holo archway at the canyon edges, never a blocking bar.
 		for _, side in { -1, 1 } do
 			makeDecorPart(
 				if side < 0 then "PylonL" else "PylonR",
-				Vector3.new(1.4, 52, 1.4),
+				Vector3.new(PickupJuice.GATE_PYLON_WIDTH, 52, PickupJuice.GATE_PYLON_WIDTH),
 				CFrame.new(gx + side * halfW, 26, gz),
 				gateColor,
 				Enum.Material.Neon,
 				gateModel,
-				0.42
+				PickupJuice.GATE_PYLON_TRANSPARENCY
 			)
 		end
 
 		local ribbon = makeDecorPart(
 			"HoloRibbon",
-			Vector3.new(halfW * 2, 2.2, 0.5),
+			Vector3.new(halfW * 2, PickupJuice.GATE_RIBBON_HEIGHT, 0.5),
 			CFrame.new(gx, 48, gz),
 			gateColor,
 			Enum.Material.Neon,
 			gateModel,
-			0.55
+			PickupJuice.GATE_RIBBON_TRANSPARENCY
 		)
 		gateModel.PrimaryPart = ribbon
 
@@ -2148,6 +2308,8 @@ end
 -- Stylized material-specific fracture overlays at 66% (crackState=1) and 33% (crackState=2) (v2.3 Row 151)
 local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
 	local matId = tostring(part:GetAttribute("MaterialId") or "stone")
+	-- Row 286: spiderweb glass / splintered wood / stone-steel fissures.
+	part:SetAttribute("CrackStyle", PickupJuice.crackStyle(matId, crackState))
 	for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
 		local guiName = "CrackOverlay_" .. face.Name
 		local existing = part:FindFirstChild(guiName)
@@ -2310,11 +2472,19 @@ function FieldBuilder.applyCrackAndBreak(
 end
 
 -- Heartbeat progressive unanchoring capped at 150 awake parts (75 in Low Debris mode, v2.3 Row 175) + 2s shrink-out.
+-- FP4 row 305: GRAPHICS LOW flips this course into LOW DEBRIS (cap 75).
+function FieldBuilder.setLowDebrisMode(built: BuiltCourse, low: boolean)
+	built.lowDebrisMode = low
+end
+
 function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode: boolean?): number
 	if built.destroyed then
 		return 0
 	end
-	local budget = if lowDebrisMode == true then 75 else balance.PHYSICS.AWAKE_PART_BUDGET
+	local effectiveLow = if lowDebrisMode ~= nil
+		then lowDebrisMode == true
+		else built.lowDebrisMode == true
+	local budget = PickupJuice.awakeDebrisCap(effectiveLow) -- row 305: 75 in LOW DEBRIS
 	local batch = balance.PHYSICS.UNANCHOR_BATCH_SIZE
 	local life = balance.PHYSICS.DEBRIS_LIFETIME_SECONDS
 	local woken = 0
@@ -2335,12 +2505,17 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode:
 			built.awakeCount += 1
 			woken += 1
 			Debris:AddItem(p, life)
-			task.delay(math.max(0.2, life - 0.45), function()
+			-- Row 301: shrink smoothly to ~0 over the final 0.4s of 2s life.
+			task.delay(math.max(0.2, life - PickupJuice.DEBRIS_SHRINK_SECONDS), function()
 				if p.Parent ~= nil then
 					TweenService:Create(
 						p,
-						TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-						{ Size = Vector3.new(0.2, 0.2, 0.2), Transparency = 1 }
+						TweenInfo.new(
+							PickupJuice.DEBRIS_SHRINK_SECONDS,
+							Enum.EasingStyle.Quad,
+							Enum.EasingDirection.In
+						),
+						{ Size = Vector3.new(0.01, 0.01, 0.01), Transparency = 1 }
 					):Play()
 				end
 			end)

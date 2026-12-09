@@ -27,6 +27,7 @@
 local balance = require("./balance")
 local DamageModel = require("./DamageModel")
 local Landscape = require("./Landscape")
+local PickupJuice = require("./PickupJuice")
 
 type FieldPartSpec = DamageModel.FieldPartSpec
 
@@ -62,6 +63,8 @@ export type SegmentPlan = {
 	parts: { FieldPartSpec },
 	pickups: { PickupSlotSpec },
 	updrafts: { UpdraftSpec },
+	-- FP4 row 302: high-altitude Sky Bonus Ring spec (nil except every 4th segment).
+	skyBonusRing: PickupJuice.SkyRingSpec?,
 	structureCount: number,
 }
 
@@ -1280,6 +1283,7 @@ function CanyonGenerator.generateSegment(
 		parts = parts,
 		pickups = pickups,
 		updrafts = updrafts,
+		skyBonusRing = PickupJuice.skyRingForSegment(segmentIndex, distStart),
 		structureCount = structureCount,
 	}
 end

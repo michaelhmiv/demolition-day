@@ -250,6 +250,46 @@ balance.PICKUPS = {
 	TANKER_FUEL_BASE_RESTORE = 8.0,
 	DEPOT_SHIELD_BASE_RESTORE = 9.0,
 	SCORE_CELL_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
+	-- FP4 row 302: high-altitude Sky Bonus Rings above tall towers (every 8th segment).
+	SKY_BONUS_RUBBLE = 75,
+	SKY_RING_Y = 58,
+	SKY_RING_RADIUS = 7.5,
+	SKY_RING_EVERY_N_SEGMENTS = 8,
+}
+
+-- FP4 Section 10 (rows 276-305): pickups, updrafts, distance gates and
+-- VFX/audio juice numbers. Pure rules live in PickupJuice.lua; every client
+-- surface and server check reads these single-source values.
+balance.JUICE = {
+	GATE_RIBBON_HEIGHT = 1.1, -- row 276: thin translucent ribbon, never a blocking bar
+	GATE_RIBBON_TRANSPARENCY = 0.78,
+	GATE_PYLON_WIDTH = 1.0,
+	GATE_PYLON_TRANSPARENCY = 0.60,
+	GATE_SHATTER_PARTICLES = 36,
+	PICKUP_BEACON_HEIGHT = 56, -- row 278: tall thin light pillar over Fuel/Shield
+	PICKUP_BEACON_TRANSPARENCY = 0.55,
+	PICKUP_BEACON_VISIBLE_DISTANCE = 250, -- row 278: readable from 250+ studs
+	PICKUP_BADGE_MAX_DISTANCE = 250, -- row 279
+	PICKUP_BADGE_HIDE_DISTANCE = 18, -- row 279: badge fades out on approach
+	PICKUP_BADGE_SIZE_PX = 28,
+	PICKUP_BOB_AMPLITUDE = 0.9, -- row 277: bobbing 3D pickups
+	PICKUP_SPIN_RATE = 2.4,
+	CORE_BULLSEYE_SHOW_DISTANCE = 160, -- row 284: fade in only within 160 studs
+	CORE_BULLSEYE_HIDE_DISTANCE = 25, -- row 284: hidden within 25 studs
+	HITSTOP_STONE_SECONDS = 0.025, -- row 291: 20-30ms micro-hitstop
+	HITSTOP_CORE_SECONDS = 0.030,
+	MAGNET_PULL_SECONDS = 0.2, -- row 293: curved 0.2s pull into the fuselage
+	PICKUP_HITBOX_MARGIN = 1.20, -- row 304: +20% forgiving catch margin
+	PICKUP_FLASH_SECONDS = 0.25, -- row 294: screen-edge micro-flash
+	STARBURST_SECONDS = 0.4, -- row 285: elastic pop-and-fade
+	STARBURST_MAX_ACTIVE = 1,
+	POPUP_MERGE_WINDOW_SECONDS = 0.12, -- row 287: merge rapid panel hits
+	DEBRIS_SHRINK_SECONDS = 0.4, -- row 301: shrink over the final 0.4s of 2s life
+	LOW_DEBRIS_AWAKE_CAP = 75, -- row 305: GRAPHICS LOW caps awake debris at 75
+	LOW_DEBRIS_PARTICLE_SCALE = 0.5, -- row 305: particle counts halved
+	UPDRAFT_BEAM_WIDTH = 2.4, -- row 283: bold swirling helices
+	UPDRAFT_WHOOSH_PITCH = 1.35,
+	SPUTTER_HAPTIC_GAP_SECONDS = 0.14, -- row 300: rhythmic double pulse
 }
 
 balance.EMERGENCY_REFUEL = {

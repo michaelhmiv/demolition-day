@@ -15,6 +15,7 @@ local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChil
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
+local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 
 local RocketVisuals = {}
 
@@ -1268,7 +1269,7 @@ function RocketVisuals.update(
 	-- Ablative Plating cyan nose shield shimmer until consumed (Row 224)
 	if ablativeReady == true then
 		rig.ablativeShieldPart.CFrame = rocketCF * CFrame.new(0, 0, -4.0)
-		rig.ablativeShieldPart.Transparency = 0.62 + math.sin(os.clock() * 6) * 0.12
+		rig.ablativeShieldPart.Transparency = PickupJuice.ablativeShimmerTransparency(os.clock()) -- row 303
 	else
 		rig.ablativeShieldPart.Transparency = 1
 	end
