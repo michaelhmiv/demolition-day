@@ -899,8 +899,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					else "  "
 				-- Row 59: real player avatar headshot per podium row (bots
 				-- get a robot chip -- bot userIds are negative placeholders).
-				local entryUserId =
-					if type(entry.userId) == "number" then math.floor(entry.userId) else 0
+				local entryUserId = if type(entry.userId) == "number"
+					then math.floor(entry.userId)
+					else 0
 				if entryUserId > 0 and entry.isBot ~= true then
 					local avatar = Instance.new("ImageLabel")
 					avatar.Name = "PodiumAvatar"

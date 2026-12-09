@@ -42,6 +42,10 @@ export type RacerEntry = {
 	rubbleEarned: number,
 	isBot: boolean,
 	skill: number,
+	-- FP4 rows 63/73: effective track levels this racer actually flies with
+	-- (equalized loaner preset, or open-build levels) so rival rigs and the
+	-- own-rocket morph match the stats RaceCore balanced the race on.
+	levels: TrackSystem.TrackLevels,
 	laneIndex: number,
 	coresStolen: number,
 	firstHits: number,
@@ -179,7 +183,7 @@ export type RaceStepEvent =
 		-- FP4 row 66: present when the claimed part was a Fuel Tanker / Shield
 		-- Depot -- the 8s per-player refill orb spawned at the wreck site.
 		orbId: string?,
-		orbKind: string?,
+		orbKind: "fuel" | "shield"?,
 	}
 	| { kind: "finish", userId: number, byName: string, isBot: boolean, rank: number }
 
@@ -368,6 +372,7 @@ function RaceCore.createMatch(
 			rubbleEarned = 0,
 			isBot = isBot,
 			skill = if type(p.skill) == "number" then p.skill :: number else 0,
+			levels = TrackSystem.cloneLevels(effectiveLevels, p.condemnLevel or 0),
 			laneIndex = laneIndex,
 			coresStolen = 0,
 			firstHits = 0,
@@ -836,7 +841,8 @@ function RaceCore.checkBlitzExpiry(match: RaceMatch, now: number): boolean
 	return true
 end
 
--- Row 75: signed gap to the leader (points). Negative = behind, 0 = tied/leading.
+-- Row 75: signed gap to the leader (points). Negative = behind the leader,
+-- positive = ahead of the runner-up / chasing team when you lead.
 function RaceCore.computeGapToLeader(
 	match: RaceMatch,
 	userId: number
@@ -883,8 +889,13 @@ function RaceCore.computeGapToLeader(
 				leaderScore = myTeamScore,
 			}
 		end
+		local teamGap = myTeamScore - top.score
+		if top.teamId == mine.teamId then
+			local chasing = standings.teams[2]
+			teamGap = top.score - (if chasing ~= nil then chasing.score else 0)
+		end
 		return {
-			gapPoints = myTeamScore - top.score,
+			gapPoints = teamGap,
 			leaderUserId = nil,
 			leaderName = if top.teamId == "red" then "RED TEAM" else "BLUE TEAM",
 			amLeading = top.teamId == mine.teamId,
@@ -903,8 +914,15 @@ function RaceCore.computeGapToLeader(
 			leaderScore = mine.score,
 		}
 	end
+	-- FP4 row 75: the leader reads points AHEAD of the runner-up (+210 pts
+	-- LEADING!), trailers read signed points behind the leader (-420 pts).
+	local leaderGap = mine.score - leader.score
+	if leader.userId == userId then
+		local runnerUp = standings.individual[2]
+		leaderGap = leader.score - (if runnerUp ~= nil then runnerUp.score else 0)
+	end
 	return {
-		gapPoints = mine.score - leader.score,
+		gapPoints = leaderGap,
 		leaderUserId = leader.userId,
 		leaderName = leader.name,
 		amLeading = leader.userId == userId,
@@ -936,6 +954,7 @@ function RaceCore.buildRivalStates(match: RaceMatch, viewerUserId: number)
 			speed: number,
 			trailColor: { number },
 			finished: boolean,
+			levels: TrackSystem.TrackLevels,
 		}
 	} =
 		{}
@@ -957,6 +976,7 @@ function RaceCore.buildRivalStates(match: RaceMatch, viewerUserId: number)
 					speed = racer.run.speed,
 					trailColor = racer.trailColor,
 					finished = racer.finished,
+					levels = racer.levels,
 				})
 			end
 		end

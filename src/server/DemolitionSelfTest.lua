@@ -1345,8 +1345,11 @@ local function checkV24RaceOverhaul(): SelfTest.CheckResult
 	end
 
 	-- Bots fly the shared course live (row 61) well past the old 680m cutoff.
+	-- 120 steps (12s sim) keeps every bot short of the 2,000m sprint arch:
+	-- the fastest bot crosses it around step ~180 and would otherwise steal
+	-- finish rank 1 before the human rank-1 podium assertions below.
 	local now = 7004
-	for _step = 1, 200 do
+	for _step = 1, 120 do
 		RaceCore.stepBots(match, 0.1, now)
 		now += 0.1
 	end

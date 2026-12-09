@@ -138,7 +138,12 @@ function FlightController.init()
 		local effectiveThrottle = if touchThrottle then balance.FLIGHT.MAX_THROTTLE else throttle
 		local effectiveBrake = airBrake or touchAirBrake
 
-		if activeRunId ~= nil and flightIntentEv ~= nil and (now - lastSendAt) >= (1 / 30) then
+		if
+			activeRunId ~= nil
+			and not spectatingActive
+			and flightIntentEv ~= nil
+			and (now - lastSendAt) >= (1 / 30)
+		then
 			lastSendAt = now
 			flightIntentEv:FireServer({
 				runId = activeRunId,
@@ -147,6 +152,13 @@ function FlightController.init()
 				throttle = effectiveThrottle,
 				airBrake = effectiveBrake,
 			})
+		end
+
+		-- FP4 row 74: while spectating the remaining race field, send no flight
+		-- intent and never let the chase camera override the spectate rig
+		-- (onSpectateTick renders the leader + rivals itself).
+		if spectatingActive then
+			return
 		end
 
 		-- Mobile haptics (Row 54): subtle throttle rumble + 15% fuel sputter pulse
@@ -308,7 +320,14 @@ local function makeRivalRig(entry: { [string]: any }): any
 			tint = Color3.fromRGB(math.floor(tc[1]), math.floor(tc[2]), math.floor(tc[3]))
 		end
 	end
-	local rig = RocketVisuals.create(nil, "", 0, tint)
+	-- FP4 rows 63/73: rival rigs morph with the levels that racer flies on
+	-- (equalized loaner preset or open-build garage levels), tinted per team.
+	local rig = RocketVisuals.create(
+		if type(entry.levels) == "table" then entry.levels else nil,
+		"",
+		0,
+		tint
+	)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "RivalNameplate"
 	bb.Size = UDim2.fromOffset(168, 32)

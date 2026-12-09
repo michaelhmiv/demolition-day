@@ -11,6 +11,7 @@ local GameCore = require("../src/shared/GameCore")
 local ProfileCore = require("../src/server/Data/ProfileCore")
 local RaceCore = require("../src/shared/RaceCore")
 local RunCore = require("../src/shared/RunCore")
+local TrackSystem = require("../src/shared/TrackSystem")
 
 local function assertTrue(cond, msg)
 	if not cond then
@@ -83,6 +84,18 @@ return {
 			assertTrue(info.racers ~= nil and #info.racers == 4, "start info must list all racers")
 			assertEq(info.raceKind, "sprint", "default race kind must be sprint")
 			assertEq(info.finishDistance, 2000, "sprint finish must be 2,000m")
+			-- FP4 rows 63/73: equalized races hand the client the loaner levels
+			-- (and therefore the loaner morph), not the profile levels.
+			local loaner = TrackSystem.getPresetBuild("cotd_loaner")
+			assertEq(
+				info.trackLevels.tank_capacity,
+				loaner.tank_capacity,
+				"equalized start info must carry loaner levels"
+			)
+			assertTrue(
+				type(info.morph) == "table" and info.morph.chassisTier == 4,
+				"equalized start info morph must be the maxed loaner tier"
+			)
 		end,
 	},
 	{
@@ -383,6 +396,9 @@ return {
 			teamMatch.racers[303].score = 100
 			teamMatch.racers[302].score = 150
 			teamMatch.racers[304].score = 50
+			local teamGap = RaceCore.computeGapToLeader(teamMatch, 301)
+			assertTrue(teamGap.amLeading, "red leads the 2v2")
+			assertEq(teamGap.gapPoints, 200, "2v2 leader reads +200 ahead of blue")
 			for _, uid in teamMatch.racerOrder do
 				RaceCore.noteRacerEnded(teamMatch, uid, 950)
 			end
@@ -424,10 +440,8 @@ return {
 			assertEq(gap.leaderName, "Lead", "gap leader name")
 			assertTrue(gap.amLeading == false, "chaser is not leading")
 			local myGap = RaceCore.computeGapToLeader(match, 401)
-			assertTrue(
-				myGap.amLeading == true and myGap.gapPoints == 0,
-				"leader gap reads tied/leading"
-			)
+			assertTrue(myGap.amLeading == true, "leader is leading")
+			assertEq(myGap.gapPoints, 210, "leader reads +210 ahead of the runner-up")
 			local rivals = RaceCore.buildRivalStates(match, 401)
 			assertEq(#rivals, 2, "rivals exclude the viewer")
 			for _, rival in rivals do
@@ -435,6 +449,10 @@ return {
 				assertTrue(
 					type(rival.pos) == "table" and type(rival.trailColor) == "table",
 					"rival carries pos + trail color"
+				)
+				assertTrue(
+					type(rival.levels) == "table" and rival.levels.tank_capacity == 20,
+					"rival carries its equalized loaner levels for the rig morph"
 				)
 			end
 			local progress = RaceCore.progressFractions(match)
@@ -691,6 +709,90 @@ return {
 			local match5 = GameCore.getRaceMatchForUser(core4, 902)
 			GameCore.removePlayer(core4, 902)
 			assertTrue(match5.racers[902].finished, "leaving forfeits the leg (no ghost racer)")
+		end,
+	},
+	{
+		name = "FP4 row 79: multi-human REMATCH queues consenting racers into a fresh match together",
+		run = function()
+			local core = GameCore.create()
+			GameCore.addPlayer(core, 1101, "RematchA", ProfileCore.defaultData())
+			GameCore.addPlayer(core, 1102, "RematchB", ProfileCore.defaultData())
+			local okA = GameCore.handleQueueRace(
+				core,
+				1101,
+				{ raceMode = "ffa", autoBackfill = true },
+				6000,
+				"2026-12-09"
+			)
+			local okB = GameCore.handleQueueRace(
+				core,
+				1102,
+				{ raceMode = "ffa", autoBackfill = true },
+				6000,
+				"2026-12-09"
+			)
+			assertTrue(okA and okB, "both humans queue")
+			local startedLobby = GameCore.tickRaceLobbies(core, 6016)
+			assertEq(#startedLobby, 2, "both humans start at backfill")
+			local match = GameCore.getRaceMatchForUser(core, 1101)
+			assertTrue(
+				match ~= nil and GameCore.getRaceMatchForUser(core, 1102) == match,
+				"both humans share one match"
+			)
+			assertEq(#match.racerOrder, 4, "2 humans + 2 backfill bots")
+			for _, uid in { 1101, 1102 } do
+				local racer = match.racers[uid]
+				racer.run.distance = 2005
+				racer.run.pos[3] = -2005
+				RaceCore.checkFinish(match, uid, 6020)
+			end
+			for _, uid in { 1101, 1102 } do
+				local runId = core.sessions[uid].activeRun.runId
+				local okS, reasonS = GameCore.handleSettleRun(
+					core,
+					uid,
+					{ runId = runId, forceSettle = true },
+					6021,
+					"2026-12-09"
+				)
+				assertTrue(okS, "forced settle failed: " .. tostring(reasonS))
+			end
+			-- First consent: queued, and the lobby gets a REMATCH callout.
+			local okR1, _rr1, resR1 = GameCore.handleRaceRematch(core, 1101, {}, 6030, "2026-12-09")
+			assertTrue(
+				okR1 and resR1.queued == true and #resR1.started == 0,
+				"first rematch consent must queue, not start"
+			)
+			assertEq(resR1.consentCount, 1, "one consent recorded")
+			assertEq(resR1.needed, 2, "both humans needed")
+			local sawRematchCallout = false
+			for _, callout in core.pendingCallouts do
+				if
+					callout.kind == "race_queue"
+					and string.find(callout.message, "REMATCH QUEUED") ~= nil
+				then
+					sawRematchCallout = true
+				end
+			end
+			assertTrue(sawRematchCallout, "lobby must be told a rematch is queuing")
+			-- Second consent: fresh match, same lobby, both humans + bots.
+			local okR2, _rr2, resR2 = GameCore.handleRaceRematch(core, 1102, {}, 6031, "2026-12-09")
+			assertTrue(okR2 and #resR2.started == 2, "second consent starts the rematch")
+			local match2 = GameCore.getRaceMatchForUser(core, 1101)
+			assertTrue(
+				match2 ~= nil and match2.matchId ~= match.matchId,
+				"rematch is a fresh match"
+			)
+			assertTrue(
+				GameCore.getRaceMatchForUser(core, 1102) == match2,
+				"both humans land in the rematch match"
+			)
+			assertEq(#match2.racerOrder, 4, "rematch keeps 2 humans + 2 bots")
+			assertEq(
+				RaceCore.lobbyKey(match2),
+				RaceCore.lobbyKey(match),
+				"rematch keeps the same lobby key"
+			)
 		end,
 	},
 }

@@ -289,6 +289,12 @@ local function buildRaceStartInfo(
 		end
 	end
 	local myRacer = match.racers[session.userId]
+	-- FP4 rows 63/73: the race-start morph/levels are the levels this racer
+	-- actually flies with (equalized loaner preset in loaner races, garage
+	-- levels in open races), not always the profile levels.
+	local myLevels: TrackSystem.TrackLevels = if myRacer ~= nil
+		then myRacer.levels
+		else session.profile.TrackLevels
 	return {
 		runId = if session.activeRun ~= nil then session.activeRun.runId else 0,
 		seed = match.seed,
@@ -308,10 +314,10 @@ local function buildRaceStartInfo(
 		modePill = "MULTIPLAYER RACE",
 		matchId = match.matchId,
 		racers = racerList,
-		trackLevels = session.profile.TrackLevels,
+		trackLevels = myLevels,
 		equippedSkin = (session.profile.EquippedSkin :: string?) or "",
 		condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
-		morph = TrackSystem.computeMorph(session.profile.TrackLevels),
+		morph = TrackSystem.computeMorph(myLevels),
 		gates = {},
 		ghostWaypoints = nil,
 	}
@@ -977,6 +983,19 @@ function GameCore.handleRaceRematch(
 		local started = startRaceMatch(core, mode, kind, session.lastRaceOpenBuilds, roster, now)
 		return true, "ok", { started = started, queued = false, consentCount = consentCount }
 	end
+	-- FP4 row 79: tell the whole lobby someone consented, so the remaining
+	-- racers know to tap REMATCH on their podium (the tapper additionally
+	-- gets the targeted RaceQueued payload from GameServer).
+	table.insert(core.pendingCallouts, {
+		kind = "race_queue",
+		message = string.format(
+			"REMATCH QUEUED %d/%d - @%s wants another race!",
+			consentCount,
+			#aliveHumans,
+			session.name
+		),
+		actorUserId = userId,
+	})
 	return true,
 		"ok",
 		{ started = {}, queued = true, consentCount = consentCount, needed = #aliveHumans }

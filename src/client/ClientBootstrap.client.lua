@@ -316,11 +316,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		HudController.showRaceSpectate(tostring(payload.leaderName or "Leader"))
 	elseif kind == "RaceQueued" then
 		if type(payload.needed) == "number" and type(payload.consentCount) == "number" then
-			HudController.showServerCallout(string.format(
-				"REMATCH QUEUED - %d/%d racers ready!",
-				math.floor(payload.consentCount),
-				math.floor(payload.needed)
-			))
+			HudController.showServerCallout(
+				string.format(
+					"REMATCH QUEUED - %d/%d racers ready!",
+					math.floor(payload.consentCount),
+					math.floor(payload.needed)
+				)
+			)
 		else
 			HudController.showServerCallout("Queued for a Race - bots backfill in 15s!")
 		end

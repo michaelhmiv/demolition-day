@@ -1,0 +1,77 @@
+== stylua ==
+== selene ==
+Results:
+0 errors
+0 warnings
+0 parse errors
+== lune ==
+PASS version reports v2.3.0
+PASS fresh claim creates schema v3 profile with 3 Contracts and 2 Loadouts
+PASS v5 (schema v2) -> v2.1 (schema v3) migration preserves Rubble, CONDEMN, cosmetics & refunds tiers
+PASS repair and sanitize strip NaN and infinity
+PASS active foreign lease denies claim until expired
+PASS resting contact (impulse <= threshold) deals zero damage and zero hull cost
+PASS crack states transition at 66% and 33% health
+PASS glass shatters cleanly and Ablative Plating negates first stone hull cost
+PASS swept hit detection catches fast rocket against thin 2-stud glass panel
+PASS four tracks have 18 lines, ascending costs, tier behaviors, and visual morph mapping
+PASS Demolition Contracts track progress, pay Rubble burst, and reroll to 3 active
+PASS CONDEMN grants +25% per level and resets Rubble + tracks while preserving cosmetics & records
+PASS dynamic Rubble pack scaling grows with recent average run payout and CONDEMN
+PASS monetization catalog has zero power items and receipt dedupe / guardrails hold
+PASS generator quality >= 10,000 segments (archetype variety, 8-seg spacing, theme rotation, legal geometry, slot/tanker rates)
+PASS Destruction Chain escalates 1x -> 2x -> 3x -> 5x and resets on empty air
+PASS all three run-end reasons (fuel + 1s glide, integrity, ground) and exact §6.11 payout formula
+PASS Fix Pass 1: swept flight collision (#11), single-pillar collapse (#14), pickup magnet (#16), 0.25s panel invuln (#20)
+PASS Networking Stage 2 abuse matrix (valid, wrong-type, nan, burst, yield-race, respawn-stale, leave-cleanup, two-players)
+PASS §9C.10 Anti-Infinite Monte Carlo (optimal-dodge collector + tankers + updrafts, starter/median/max_engine)
+PASS v2.2 Shared Race SelfTest (first-hit, zero-starvation fuel, refuel reject, 2v2 sum)
+PASS v2.2 Economy & Pacing (early core scaling, 0.75s glide, air-brake, dynamic contracts)
+PASS v2.2 HUD Cleanliness (zero placeholder contracts, zero core_shatter banner spam)
+PASS v2.3 Row 247a: Contracts increment on tanker, core, and propane kills
+PASS v2.3 Row 247b: Maxed hull + Nano-Hull Patch still takes net stone damage at 3,000m
+PASS v2.3 Row 247c: 5X CHAIN! resets to 1x after >3s of no impacts
+PASS v2.3 Row 247d: BUY MAX upgrades multiple levels atomically without rate_limited
+PASS FP4 rows 1-3: Rubble is RBL (never bare R), Robux is the hex symbol
+PASS FP4 row 23: live Robux price wins over config, invalid live falls back
+PASS FP4 rows 5-6: mode pill labels and Fly Again mode resolution
+PASS FP4 rows 7-8: Emergency Refuel eligibility + exact value copy
+PASS FP4 rows 4/7: Hull-zero between ticks still delivers terminal tick once
+PASS FP4 rows 9-10: 2x This Run bonus locked to final post-multiplier total
+PASS FP4 rows 11-12: Starter Pack surfaces after Run 3, hides once claimed
+PASS FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks
+PASS FP4 rows 14-16: pass prices, launch-week strikethrough, pack tags
+[fp4-econ] teaching=74/69 starter777=104 medianVals=312,461,800,976,1051,2537 loanerVals=1063,1486,2045,2471,3580,8081
+PASS FP4 rows 26/27: centre-line payouts land in row-27 bands (starter 40-120, deep 2000-5000)
+PASS FP4 rows 26/28/29/30: anchor costs exact, 20-level depth, denominators match, maxing takes sessions
+PASS FP4 rows 31/32: tier behaviors spaced 8/18/30/40 across every track with working effects
+PASS FP4 rows 33/34/38: contract payout equals stored reward exactly; bounded scaling; frenzy once
+PASS FP4 row 35: real tanker and propane impacts fire run counters and contract hooks end-to-end
+PASS FP4 rows 36/37: hull curve smoothed early and threatening deep; fuel burn tightened
+PASS FP4 rows 39/40: one specialization per loadout with real boosts and taxes
+PASS FP4 row 41: CONDEMN needs ~45-60 min (damage + runs), +5 caps/level, per-level aura
+PASS FP4 rows 42/43: distance ladder 500/1k/2k/3.5k/5k/10k with tangible rewards
+PASS FP4 row 44: Daily Course participation reward (1,000m today = +500 RBL, once/day)
+PASS FP4 rows 45/46: UPGRADE READY and Garage badge stay dark when maxed
+PASS FP4 row 47: endgame Rubble sinks grant Master cosmetics, never charge dupes
+PASS FP4 row 48: Core band multipliers are 1x/2x/4x/8x (band 1 stays modest)
+PASS FP4 row 49: chain caps at 5x (8x Pinball Core) with strict 2.5s window
+PASS FP4 rows 50/51/52: 100 dmg = 1 RBL base, band distance bonus, friends +15% once
+PASS FP4 row 53: FIRST WIN OF THE DAY pays 2x once per UTC day (CotD or Race win)
+PASS FP4 row 55: dev-wipe plan/guard classify residue and mutate nothing
+[fp4-mc54] build=starter worstNetFuelPerSeg=-3.461 worstNetHullPerSeg=-5.198 medianLen=33.2s p99=45.5s
+[fp4-mc54] build=median worstNetFuelPerSeg=-2.914 worstNetHullPerSeg=-4.013 medianLen=57.3s p99=67.1s
+[fp4-mc54] build=max_engine worstNetFuelPerSeg=-2.563 worstNetHullPerSeg=-3.784 medianLen=67.1s p99=74.1s
+PASS FP4 row 54: Monte Carlo anti-infinite re-run on FP4.2 numbers (report)
+PASS FP4 rows 56/61/68: solo bot practice spawns named AI racers on lanes behind a countdown
+PASS FP4 rows 57/67: sprint course generates past the finish arch and past 3,000m; blitz expiry ends cleanly
+PASS FP4 rows 64/65/66: first-hit claims pay once, pickups instanced, 8s refill orbs serve trailers
+PASS FP4 rows 59/76/77/82/89: podium pays 500/250/100, teams sum, badges + fanfare kinds
+PASS FP4 rows 62/63/75/85: standings rows, gap to leader, rival states, progress fractions
+PASS FP4 rows 69-73: lobby queue, ready toggle, invites, pad status, 15s bot backfill
+PASS FP4 rows 74/79/82/83/84/86/87: spectate-remaining, rematch streak, forfeit, emotes, daily race contract
+PASS FP4 row 79: multi-human REMATCH queues consenting racers into a fresh match together
+62 passed, 0 failed
+== rojo ==
+Building project 'demolition-day'
+Built project to ember-slice-build.rbxl
