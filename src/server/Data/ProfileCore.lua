@@ -177,6 +177,10 @@ function ProfileCore.defaultData(): ProfileData
 		RaceStreakCount = 0,
 		LastRaceLobbyKey = "",
 		UnlockedMilestones = {},
+		-- FP4 rows 209/211: lifetime best chain (Badges) + cosmetic trial.
+		LifetimeBestChainMultiplier = 0,
+		CosmeticTrialDate = "",
+		ActiveCosmeticTrial = {},
 	}
 end
 
@@ -233,6 +237,43 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
 	data.RacesFinished = math.max(0, math.floor(data.RacesFinished))
 	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
+	data.LifetimeBestChainMultiplier =
+		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
+	if type(data.CosmeticTrialDate) ~= "string" then
+		data.CosmeticTrialDate = ""
+	end
+	-- FP4 row 211: sanitize the active trial so a tampered save can never
+	-- equip an arbitrary cosmetic or extend the trial past one run.
+	do
+		local trial = data.ActiveCosmeticTrial
+		local clean: { [string]: any } = {}
+		if type(trial) == "table" then
+			local slot = trial.slot
+			local cid = trial.cosmeticId
+			local itemId = trial.itemId
+			local validSlot = slot == "skin"
+				or slot == "trail"
+				or slot == "shatter_fx"
+				or slot == "audio_fx"
+			if validSlot and type(cid) == "string" and cid ~= "" and type(itemId) == "string" then
+				clean = {
+					itemId = itemId,
+					slot = slot,
+					cosmeticId = cid,
+					date = if type(trial.date) == "string" then trial.date else "",
+					previousEquippedId = if type(trial.previousEquippedId) == "string"
+						then trial.previousEquippedId
+						else "",
+					runsRemaining = math.clamp(
+						if isFinite(trial.runsRemaining) then math.floor(trial.runsRemaining) else 0,
+						0,
+						1
+					),
+				}
+			end
+		end
+		data.ActiveCosmeticTrial = clean
+	end
 
 	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
 	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).

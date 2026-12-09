@@ -12,6 +12,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
 local RocketVisuals = {}
 
@@ -74,10 +75,29 @@ local function makePart(
 	return p
 end
 
+local SKIN_MATERIALS: { [string]: Enum.Material } = {
+	Metal = Enum.Material.Metal,
+	Neon = Enum.Material.Neon,
+	Glass = Enum.Material.Glass,
+	SmoothPlastic = Enum.Material.SmoothPlastic,
+	DiamondPlate = Enum.Material.DiamondPlate,
+	Fabric = Enum.Material.Fabric,
+}
+
 local function resolveSkinPalette(
 	morph: TrackSystem.MorphDescriptor,
 	skin: string
 ): (Color3, Enum.Material, Color3)
+	-- FP4 rows 195/214: cosmetic skins are palette/material/decal layers
+	-- from CosmeticShop over the SAME modular chassis. The fittings below
+	-- (armor, boosters, warhead fins, stabilizers) are built regardless of
+	-- skin, so a skin purchase can never hide track morphing.
+	local shopVis = CosmeticShop.skinVisual(skin)
+	if shopVis ~= nil then
+		return Color3.fromRGB(shopVis.bodyRgb[1], shopVis.bodyRgb[2], shopVis.bodyRgb[3]),
+			SKIN_MATERIALS[shopVis.material] or Enum.Material.Metal,
+			Color3.fromRGB(shopVis.accentRgb[1], shopVis.accentRgb[2], shopVis.accentRgb[3])
+	end
 	if skin == "gold" then
 		return Color3.fromRGB(246, 198, 42), Enum.Material.Metal, Color3.fromRGB(255, 245, 200)
 	elseif skin == "chrome" then
@@ -167,6 +187,68 @@ function RocketVisuals.buildModularChassis(
 			Enum.Material.Neon,
 			CFrame.new(0, fuseDiam * 0.48, 0.1)
 		)
+	end
+
+	-- FP4 row 195: per-skin decal fittings (material contrast layers).
+	-- These bolt ON TOP of the shared chassis; no morph fitting is ever
+	-- skipped for any skin (row 214).
+	if skin == "magma_lava" then
+		for i, zOff in { -1.8, -0.2, 1.4 } do
+			addChild(
+				"MagmaCrack_" .. tostring(i),
+				Vector3.new(0.34, fuseDiam + 0.14, fuseDiam + 0.14),
+				Color3.fromRGB(255, 122, 26),
+				Enum.Material.Neon,
+				CFrame.new(0.3, 0.2, zOff) * CFrame.Angles(0, math.rad(90), math.rad(18)),
+				Enum.PartType.Cylinder
+			)
+		end
+	elseif skin == "cyber_neon" then
+		for i, zOff in { -1.2, 0.9 } do
+			addChild(
+				"CyberGridRing_" .. tostring(i),
+				Vector3.new(0.26, fuseDiam + 0.16, fuseDiam + 0.16),
+				if i == 1 then Color3.fromRGB(56, 224, 255) else Color3.fromRGB(255, 45, 170),
+				Enum.Material.Neon,
+				CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	elseif skin == "shark_mouth" then
+		addChild(
+			"SharkMouthBand",
+			Vector3.new(0.9, fuseDiam + 0.12, fuseDiam + 0.12),
+			Color3.fromRGB(220, 40, 48),
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, -0.15, -(fuseLen * 0.5 - 0.4)) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+		for i = 1, 4 do
+			addChild(
+				"SharkTeeth_" .. tostring(i),
+				Vector3.new(0.3, 0.5, 0.22),
+				Color3.fromRGB(245, 248, 255),
+				Enum.Material.SmoothPlastic,
+				CFrame.new(-0.45 + (i - 1) * 0.3, -fuseDiam * 0.42, -(fuseLen * 0.5 - 0.4))
+			)
+		end
+	elseif skin == "chrome_stealth" then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "StealthPanelL" else "StealthPanelR",
+				Vector3.new(0.16, fuseDiam * 0.55, 2.6),
+				Color3.fromRGB(16, 20, 28),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.54), 0.05, 0.3)
+			)
+			addChild(
+				if side < 0 then "StealthSlitL" else "StealthSlitR",
+				Vector3.new(0.1, 0.18, 1.8),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Neon,
+				CFrame.new(side * (fuseDiam * 0.58), 0.32, -0.6)
+			)
+		end
 	end
 
 	-- Tier-specific cockpit / plasma core / intake vents (Row 126)
@@ -536,7 +618,9 @@ function RocketVisuals.create(
 	equippedSkin: string?,
 	condemnLevel: number?,
 	-- FP4 Section 3 (row 63): rival tint for team-colored wingtip trails.
-	wingTint: Color3?
+	wingTint: Color3?,
+	-- FP4 row 196: equipped trail cosmetic drives the center ribbon colors.
+	equippedTrail: string?
 ): RocketRig
 	local safeLevels = levels or TrackSystem.defaultLevels()
 	local morph = TrackSystem.computeMorph(safeLevels)
@@ -598,6 +682,23 @@ function RocketVisuals.create(
 		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 118, 24)),
 		ColorSequenceKeypoint.new(1, Color3.fromRGB(232, 54, 68)),
 	})
+	-- FP4 row 196: an equipped trail cosmetic recolors the center ribbon
+	-- (rainbow prism keypoints sweep through the spectrum along its length).
+	local trailVis = CosmeticShop.trailVisual(equippedTrail or "")
+	if trailVis ~= nil and #trailVis.colorsRgb >= 2 then
+		local keys: { ColorSequenceKeypoint } = {}
+		local n = #trailVis.colorsRgb
+		for i, rgb in trailVis.colorsRgb do
+			table.insert(
+				keys,
+				ColorSequenceKeypoint.new(
+					if n > 1 then (i - 1) / (n - 1) else 0,
+					Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+				)
+			)
+		end
+		centerCol = ColorSequence.new(keys)
+	end
 	-- Note: root is rotated +90° around Y, so local X is forward(-Z) and local Z is right(+X)
 	addRibbon(root, Vector3.new(-2.8, 0, -2.4), Vector3.new(-2.8, 0.25, -2.4), wingCol)
 	addRibbon(root, Vector3.new(-2.8, 0, 2.4), Vector3.new(-2.8, 0.25, 2.4), wingCol)

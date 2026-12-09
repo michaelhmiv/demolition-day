@@ -138,8 +138,17 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			courseIdx,
 			if type(payload.trackLevels) == "table" then payload.trackLevels else nil,
 			if type(payload.equippedSkin) == "string" then payload.equippedSkin else "",
-			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0
+			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0,
+			if type(payload.equippedTrail) == "string" then payload.equippedTrail else ""
 		)
+		-- FP4 rows 197/198: equipped Shatter FX tints comic bursts and the
+		-- equipped horn pack blasts at ignition (trial equips ride along).
+		EffectsController.setEquippedShatterFX(
+			if type(payload.equippedShatterFX) == "string" then payload.equippedShatterFX else ""
+		)
+		if type(payload.equippedAudioFX) == "string" and payload.equippedAudioFX ~= "" then
+			AudioController.playCosmeticPreview(payload.equippedAudioFX)
+		end
 		EffectsController.onRunStarted(courseIdx)
 		if type(payload.ghostWaypoints) == "table" and #payload.ghostWaypoints >= 2 then
 			EffectsController.startGoldenGhost(courseIdx, payload.ghostWaypoints)

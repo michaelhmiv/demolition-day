@@ -16,6 +16,7 @@ local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
 local EffectsController = {}
 
@@ -24,6 +25,8 @@ local currentTheme = "suburbia"
 local shatteredGates: { [string]: boolean } = {}
 local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
+-- FP4 row 197: equipped Shatter FX cosmetic tints every comic burst.
+local equippedShatterFxId = ""
 local activePopupCount = 0
 local popupSlotIndex = 0
 local MAX_CONCURRENT_POPUPS = 4
@@ -346,6 +349,13 @@ local function spawnComicStarburst(
 	textColor: Color3
 )
 	local now = os.clock()
+	-- FP4 row 197: an equipped Shatter FX pack recolors the burst (the
+	-- event word itself stays honest: BOOM!/KABOOM!/CRUNCH! per impact).
+	if equippedShatterFxId ~= "" then
+		local fxVis = CosmeticShop.shatterVisual(equippedShatterFxId)
+		bgColor = Color3.fromRGB(fxVis.bgRgb[1], fxVis.bgRgb[2], fxVis.bgRgb[3])
+		textColor = Color3.fromRGB(fxVis.textRgb[1], fxVis.textRgb[2], fxVis.textRgb[3])
+	end
 	if (now - lastStarburstAt) < 0.16 then
 		return
 	end
@@ -712,6 +722,11 @@ function EffectsController.setThemeLighting(themeId: string)
 			{ Color = cfg.atmColor }
 		):Play()
 	end
+end
+
+-- FP4 row 197: set by ClientBootstrap from the run-start payload.
+function EffectsController.setEquippedShatterFX(fxId: string)
+	equippedShatterFxId = fxId
 end
 
 function EffectsController.onRunStarted(courseIndex: number)

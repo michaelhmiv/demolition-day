@@ -507,7 +507,8 @@ function FlightController.onRunStarted(
 	courseIndex: number,
 	levels: TrackSystem.TrackLevels?,
 	equippedSkin: string?,
-	condemnLevel: number?
+	condemnLevel: number?,
+	equippedTrail: string?
 )
 	activeRunId = runId
 	activeCourseIndex = courseIndex
@@ -542,7 +543,7 @@ function FlightController.onRunStarted(
 		RocketVisuals.destroy(spectateRig)
 		spectateRig = nil
 	end
-	activeRig = RocketVisuals.create(levels, equippedSkin, condemnLevel)
+	activeRig = RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail)
 end
 
 -- Keeps smoking wreck visible in the canyon behind Run Complete modal (#42)

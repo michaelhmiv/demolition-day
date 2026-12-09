@@ -16,6 +16,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local EffectsController = require(script.Parent.EffectsController)
+local AudioController = require(script.Parent.AudioController)
 local FlightController = require(script.Parent.FlightController)
 local HubSurface = require(script.Parent.ui.HubSurface)
 local RunEndSurface = require(script.Parent.ui.RunEndSurface)
@@ -758,7 +759,7 @@ function HudController.init()
 						else "0"
 					HudController.showServerCallout(
 						string.format(
-							"CODE REDEEMED! %s!",
+							"Code Redeemed: %s!",
 							UiTheme.formatRubbleDelta(tonumber(grant) or 0)
 						)
 					)
@@ -812,6 +813,33 @@ function HudController.init()
 				end)
 				if ok and type(res) == "table" and res.ok then
 					HudController.showServerCallout("Cosmetic equipped!")
+				end
+			end)
+		end,
+		onPlayCosmeticSound = function(cosmeticId: string)
+			AudioController.playCosmeticPreview(cosmeticId)
+		end,
+		onStartCosmeticTrial = function(itemId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "start_cosmetic_trial",
+						itemId = itemId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					local cid = ""
+					if type(res.data) == "table" then
+						cid = tostring(res.data.cosmeticId or "")
+					end
+					HudController.showServerCallout(
+						"FREE TRIAL EQUIPPED FOR 1 RUN: " .. cid .. " - hit LAUNCH!"
+					)
+				else
+					local reason = if type(res) == "table"
+						then tostring(res.reason)
+						else "unavailable"
+					HudController.showServerCallout("Trial unavailable: " .. reason)
 				end
 			end)
 		end,

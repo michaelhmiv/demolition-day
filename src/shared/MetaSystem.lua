@@ -74,6 +74,15 @@ function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): num
 	return math.clamp(scale, 1.0, c.MAX_TIER_SCALE)
 end
 
+-- FP4 row 206: the streak crate bonus this profile would be paid right now
+-- (identical formula to the payout in applyRunToContracts).
+function MetaSystem.contractStreakBonusForDisplay(profile: { [string]: any }): number
+	return math.floor(
+		balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE * MetaSystem.computeProgressionTierScale(profile)
+			+ 0.5
+	)
+end
+
 local function contractRewardForTemplate(templateReward: number, profile: { [string]: any }): number
 	return math.floor(templateReward * MetaSystem.computeProgressionTierScale(profile) + 0.5)
 end
@@ -601,6 +610,10 @@ function MetaSystem.applyRunSummary(
 		math.floor((profile.LifetimePartsBroken or 0) + summary.partsBroken)
 	profile.LifetimeCoresDestroyed =
 		math.floor((profile.LifetimeCoresDestroyed or 0) + (summary.coresDestroyed or 0))
+	-- FP4 row 209: lifetime best Destruction Chain (Badges tab source).
+	local bestChain = math.floor((profile.LifetimeBestChainMultiplier :: number?) or 0)
+	profile.LifetimeBestChainMultiplier =
+		math.max(bestChain, math.floor(summary.maxChainMultiplier or 0))
 	profile.LifetimeRuns = math.floor((profile.LifetimeRuns or 0) + 1)
 	profile.HasCompletedFirstRun = true
 

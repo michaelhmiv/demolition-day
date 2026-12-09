@@ -14,6 +14,7 @@ local CurrencyFormat = require("./CurrencyFormat")
 local CanyonGenerator = require("./CanyonGenerator")
 local GarageLayout = require("./GarageLayout")
 local MetaSystem = require("./MetaSystem")
+local CosmeticShop = require("./CosmeticShop")
 local Monetization = require("./Monetization")
 local RaceCore = require("./RaceCore")
 local RunCore = require("./RunCore")
@@ -130,6 +131,7 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	EquipCosmetic = 0.08,
 	SpectateTarget = 0.2,
 	SettleRun = 0.15,
+	StartCosmeticTrial = 0.8,
 }
 
 function GameCore.create(): CoreState
@@ -1222,6 +1224,9 @@ function GameCore.handleStartRun(
 			ghostWaypoints = activeGhost,
 			trackLevels = session.profile.TrackLevels,
 			equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+			equippedTrail = (session.profile.EquippedTrail :: string?) or "",
+			equippedShatterFX = (session.profile.EquippedShatterFX :: string?) or "",
+			equippedAudioFX = (session.profile.EquippedAudioFX :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
 			condemnAuraId = MetaSystem.getCondemnAuraId(
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
@@ -1847,6 +1852,9 @@ function GameCore.handleSettleRun(
 			+ 1
 	end
 	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	-- FP4 row 211: a claimed cosmetic trial covers exactly this one settled
+	-- run; consume it (restoring the pre-trial equip) exactly once here.
+	local cosmeticTrialConsumed = CosmeticShop.consumeTrialAfterRun(session.profile)
 	-- FP4 row 87: the daily race contract advances on race settlement (its
 	-- stored reward pays exactly once, folded into this settle response).
 	local allContractCompletions = metaResult.contractCompletions
@@ -1943,6 +1951,7 @@ function GameCore.handleSettleRun(
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
 			rubbleBalance = session.profile.Rubble,
 			friendBonusActive = hasFriendBonus,
+			cosmeticTrialConsumed = cosmeticTrialConsumed,
 			isRace = summary.isRace == true,
 			racePodium = racePodiumSettle,
 			racePlacementBonus = racePlacementBonusSettle,
@@ -2521,6 +2530,49 @@ function GameCore.handleEquipCosmetic(
 		end
 	end
 	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
+end
+
+-- FP4 row 211: TRY BEFORE YOU BUY. Claims the once-per-day free trial of a
+-- featured pedestal cosmetic: the equip slot is swapped to the trial
+-- cosmetic for exactly the next settled run (consumed in handleSettleRun).
+-- Ownership is never granted and Rubble/Robux are never charged.
+function GameCore.handleStartCosmeticTrial(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.itemId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "StartCosmeticTrial", now) then
+		return false, "rate_limited", nil
+	end
+	local item = balance.MONETIZATION[payload.itemId]
+	if item == nil then
+		return false, "unknown_item", nil
+	end
+	local featuredIds: { string } = {}
+	for _, feat in Monetization.getFeaturedPedestalItems(utcDate) do
+		table.insert(featuredIds, feat.id)
+	end
+	local ok, reason = CosmeticShop.claimTrial(session.profile, item, utcDate, featuredIds)
+	if not ok then
+		return false, reason, nil
+	end
+	return true,
+		"ok",
+		{
+			itemId = item.id,
+			slot = item.cosmeticSlot,
+			cosmeticId = item.cosmeticId,
+			trialDate = utcDate,
+		}
 end
 
 -- Cleanly abort an active run from flight Settings menu (v2.3 Row 124)

@@ -9,6 +9,8 @@
 ]]
 
 local SoundService = game:GetService("SoundService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
 local AudioController = {}
 
@@ -26,6 +28,12 @@ AudioController.SOUND_IDS = {
 	gateChime = "rbxasset://sounds/victory.wav",
 	odometerTick = "rbxasset://sounds/button.wav",
 	bgmLoop = "rbxasset://sounds/music_loop.mp3",
+	-- FP4 row 198: horn/thruster packs reuse built-in rows with distinct
+	-- pitch/volume shaping until Creator Hub audio IDs land (row 13b).
+	hornJet = "rbxasset://sounds/Rocket whoosh 01.wav",
+	hornPlasma = "rbxasset://sounds/electronicpingshort.wav",
+	hornAirhorn = "rbxasset://sounds/victory.wav",
+	hornTrain = "rbxasset://sounds/electronicpingshort.wav",
 }
 
 -- Pentatonic pitch ratios for Destruction Chain escalation (#88)
@@ -368,6 +376,38 @@ function AudioController.playPodiumFanfare(rank: number?)
 	elseif rank == 2 or rank == 3 then
 		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.35)
 		playOneShot(AudioController.SOUND_IDS.pickup, 0.5, 1.55)
+	end
+end
+
+-- FP4 rows 193/198: PLAY SOUND for a horn/thruster cosmetic preview (and
+-- the equipped-pack ignition blast). Respects the SFX mute like every
+-- other one-shot; multi-pulse packs repeat on a short delay.
+function AudioController.playCosmeticPreview(cosmeticId: string)
+	if sfxMuted then
+		return
+	end
+	-- Shatter packs demo with the explosion row instead of a horn.
+	if
+		CosmeticShop.AUDIO_VISUALS[cosmeticId] == nil
+		and CosmeticShop.SHATTER_VISUALS[cosmeticId] ~= nil
+	then
+		playOneShot(AudioController.SOUND_IDS.explosion, 0.65, 0.9)
+		return
+	end
+	local vis = CosmeticShop.audioVisual(cosmeticId)
+	local soundId = AudioController.SOUND_IDS[vis.soundKey]
+	if type(soundId) ~= "string" then
+		soundId = AudioController.SOUND_IDS.hornAirhorn
+	end
+	for pulse = 1, math.clamp(math.floor(vis.pulses), 1, 3) do
+		local delaySec = (pulse - 1) * 0.22
+		if delaySec <= 0.01 then
+			playOneShot(soundId, vis.volume, vis.pitch)
+		else
+			task.delay(delaySec, function()
+				playOneShot(soundId, vis.volume, vis.pitch)
+			end)
+		end
 	end
 end
 

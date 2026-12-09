@@ -102,7 +102,22 @@ PASS FP4 rows 175/176: BUY +1/+5/MAX labels, atomic stepped buy in one remote
 PASS FP4 rows 174/180/181: specialization core, cosmetics toggle, loadout save/rename/apply
 PASS FP4 rows 168/169/177/182/183/184/185: scrollbar, bolt-on, dim buys, tabs, tints, icons, arrows
 PASS FP4 rows 179/186/187/188/189/190: tier evolution, launch gap, RESPEC, rolling counter, back fade, inset
-93 passed, 0 failed
+PASS FP4 rows 195/196/197/198: catalog ships 6+ skins, 5+ trails, 4+ shatter FX, 4+ horns
+PASS FP4 rows 199/212: rarity tiers (rare/epic/legendary/mythic), sweet-spot prices, zero power
+PASS FP4 rows 191/192/194: preview camera fits whole rocket, 3 studio lights, 2-col grid 4+ at a glance
+PASS FP4 row 193: trail loop, 1.5s shatter loop, and audio PLAY SOUND preview specs
+PASS FP4 rows 195/214: every skin preserves all 4 tracks fittings; materials genuinely differ
+PASS FP4 row 200: OWNED/EQUIPPED filters and instant EQUIP (owned only)
+PASS FP4 rows 201/202: LAUNCH/ROCKET/DEMOLISH codes pay once; redeem feedback wired
+PASS FP4 row 203: free milestone cosmetics (1,000m Pilot skin, 100-cores FX, Condemn skin)
+PASS FP4 rows 204/205/206: contract progress advances for real, reroll budget, streak crate
+PASS FP4 rows 207/208: CotD seed label, dedicated CotD modal + Condemn modal wiring
+PASS FP4 row 209: badges track First Flight, 1,000m, 5,000m, 5x Chain, Condemn, Race Champion
+PASS FP4 rows 210/213: one FEATURED cosmetic rotates weekly; NEW! flags Live-Ops items
+PASS FP4 row 211: try-before-you-buy trial (featured only, once/day, consumed at settle)
+PASS FP4 row 215: GIFT COSMETIC ships in the preview for giftable cosmetics only
+PASS FP4 rows 191-194: HubSurface wiring (spinning targets, drag spin, grid, studio lights)
+108 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

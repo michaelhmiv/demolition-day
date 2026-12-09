@@ -24,6 +24,7 @@ local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
 local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 
 local ProfileStore = require(script.Parent.Data.ProfileStore)
 local FieldBuilder = require(script.Parent.FieldBuilder)
@@ -131,6 +132,67 @@ local function countFriendsInServer(player: Player): number
 	return count
 end
 
+-- FP4 row 207: global CotD top-10 for the dedicated pre-launch modal.
+-- Reads the day-keyed OrderedDataStore at most once per 60s (pcall
+-- guarded); falls back to this server sessions when cold/unavailable.
+local cotdTopCache: { date: string, at: number, entries: { { [string]: any } } } =
+	{ date = "", at = 0, entries = {} }
+
+local function cotdGlobalTop10(): { { [string]: any } }
+	local today = getUtcDate()
+	local nowClock = os.clock()
+	if cotdTopCache.date == today and (nowClock - cotdTopCache.at) < 60 then
+		return cotdTopCache.entries
+	end
+	local entries: { { [string]: any } } = {}
+	local storeName = if RunService:IsStudio()
+		then ("DevTest_CotD_" .. today)
+		else ("CotD_" .. today)
+	local okRead = pcall(function()
+		local ods = DataStoreService:GetOrderedDataStore(storeName)
+		local pages = ods:GetSortedAsync(false, 10)
+		local page = pages:GetCurrentPage()
+		for _, row in page do
+			local key = tostring(row.key or "")
+			local uid = tonumber(string.match(key, "Player_(%d+)")) or 0
+			local score = math.floor((row.value :: number?) or 0)
+			if uid > 0 then
+				local nm = "Player " .. tostring(uid)
+				local sess = core.sessions[uid]
+				if sess ~= nil then
+					nm = sess.name
+				else
+					local okName, fetched = pcall(function()
+						return Players:GetNameByUserId(uid)
+					end)
+					if okName and type(fetched) == "string" then
+						nm = fetched
+					end
+				end
+				table.insert(entries, { name = nm, score = score, distance = 0 })
+			end
+		end
+	end)
+	if not okRead or #entries == 0 then
+		entries = {}
+		for _, sess in core.sessions do
+			local dist = math.floor((sess.profile.CotDBestDistance :: number?) or 0)
+			local score = math.floor((sess.profile.CotDBestScore :: number?) or 0)
+			if dist > 0 or score > 0 then
+				table.insert(entries, { name = sess.name, distance = dist, score = score })
+			end
+		end
+		table.sort(entries, function(a, b)
+			return (a.score :: number) > (b.score :: number)
+		end)
+		while #entries > 10 do
+			table.remove(entries)
+		end
+	end
+	cotdTopCache = { date = today, at = nowClock, entries = entries }
+	return entries
+end
+
 local function makeStateSnapshot(userId: number): { [string]: any }?
 	local sess = core.sessions[userId]
 	if sess == nil then
@@ -196,6 +258,10 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		canCondemn = MetaSystem.canCondemn(sess.profile),
 		raceLobby = GameCore.getRaceLobbySnapshot(core, userId, os.clock()),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
+		-- FP4 row 207: Daily Course modal data (seed, date, global top 10).
+		cotdDate = getUtcDate(),
+		cotdSeed = CanyonGenerator.dailySeedForDate(getUtcDate()),
+		cotdTop10 = cotdGlobalTop10(),
 		stats = TrackSystem.computeStats(
 			sess.profile.TrackLevels,
 			sess.profile.ActiveSpecialization :: string?,
@@ -1140,6 +1206,23 @@ function GameServer.start()
 				GameCore.handleRaceEmote(core, player.UserId, payload, os.clock())
 			if ok then
 				flushCallouts(serverEvent)
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "start_cosmetic_trial" then
+			-- FP4 row 211: 1 free trial run/day of a featured cosmetic.
+			local ok, reason, res = GameCore.handleStartCosmeticTrial(
+				core,
+				player.UserId,
+				payload,
+				os.clock(),
+				getUtcDate()
+			)
+			if ok then
+				refreshHubRocketPad(player.UserId)
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
 			end
 			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "equip_cosmetic" then
