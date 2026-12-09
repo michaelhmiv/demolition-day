@@ -605,6 +605,38 @@ function ProfileCore.planDevDataWipe(profilesByUserId: { [number]: ProfileData }
 	return ids
 end
 
+-- FP4 row 306: DataStore segregation names, pure so the guard is
+-- Lune-testable. Studio dev-test sessions write to the DevTest stores;
+-- the published place keeps the live names. Execution of the wipe itself
+-- stays in ProfileStore.executeDevDataWipe (guarded; never auto-called).
+function ProfileCore.profileStoreName(isStudio: boolean): string
+	return if isStudio then "PlayerData_DevTest" else "PlayerData"
+end
+
+function ProfileCore.leaderboardStoreName(storeName: string, isStudio: boolean): string
+	return if isStudio then "DevTest_" .. storeName else storeName
+end
+
+-- Ordered leaderboard stores the Public-flip wipe clears for the listed
+-- dev-tester userIds (day/week-keyed names built from the flip date/week).
+function ProfileCore.orderedWipeStoreNames(utcDate: string, utcWeekKey: string): { string }
+	return {
+		"RaceWinsAllTime",
+		"CotD_" .. utcDate,
+		"WeeklyDist_" .. utcWeekKey,
+	}
+end
+
+function ProfileCore.segregationOk(isStudio: boolean): boolean
+	if isStudio then
+		return ProfileCore.profileStoreName(true) == "PlayerData_DevTest"
+			and ProfileCore.leaderboardStoreName("CotD_2026-12-09", true)
+				== "DevTest_CotD_2026-12-09"
+	end
+	return ProfileCore.profileStoreName(false) == "PlayerData"
+		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false) == "CotD_2026-12-09"
+end
+
 function ProfileCore.retryDelay(attempt: number, random01: number): number
 	return 2 ^ attempt + random01
 end

@@ -12,9 +12,15 @@
 	5. ErrorBreadcrumb (profile load/save, segment generation, receipt processing)
 
 	All calls are pcall-wrapped so headless Luau Execution tasks never error.
+	FP4 row 324: when no AnalyticsService is reachable (Lune specs), events
+	are buffered in memory instead of dropped, so tests can assert all five
+	event kinds actually fire. In the live place the buffer stays empty.
 ]]
 
-local AnalyticsService = game:GetService("AnalyticsService")
+local analyticsOk, analyticsService = pcall(function()
+	return game:GetService("AnalyticsService")
+end)
+local AnalyticsService: any = if analyticsOk then analyticsService else nil
 
 local Telemetry = {}
 
@@ -26,18 +32,62 @@ Telemetry.EVENTS = {
 	ERROR_BREADCRUMB = "ErrorBreadcrumb",
 }
 
+-- Ordered canonical list of the five custom event names (row 324). Kept in
+-- lockstep with LaunchReadiness.ANALYTICS_EVENTS by test.
+Telemetry.EVENT_NAMES = {
+	"SessionStart",
+	"RunStart",
+	"RunEnd",
+	"EconomyEvent",
+	"ErrorBreadcrumb",
+}
+
+export type BufferedEvent = {
+	eventName: string,
+	value: number,
+	customFields: { [string]: any },
+}
+
+local buffered: { BufferedEvent } = {}
+
 local function safeLog(
 	player: Player?,
 	eventName: string,
 	value: number?,
 	customFields: { [string]: any }?
 )
+	if AnalyticsService == nil then
+		-- Headless (Lune): buffer so specs can verify firing (row 324).
+		if #buffered >= 500 then
+			table.remove(buffered, 1)
+		end
+		table.insert(buffered, {
+			eventName = eventName,
+			value = value or 1,
+			customFields = customFields or {},
+		})
+		return
+	end
 	if player == nil then
 		return
 	end
 	pcall(function()
 		AnalyticsService:LogCustomEvent(player, eventName, value or 1, customFields)
 	end)
+end
+
+-- Events captured while headless (empty in the live place). A copy is
+-- returned so callers cannot mutate the buffer.
+function Telemetry.bufferedEvents(): { BufferedEvent }
+	local out: { BufferedEvent } = {}
+	for _, ev in buffered do
+		table.insert(out, ev)
+	end
+	return out
+end
+
+function Telemetry.clearBufferedEvents()
+	table.clear(buffered)
 end
 
 function Telemetry.logSessionStart(

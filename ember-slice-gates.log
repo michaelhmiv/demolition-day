@@ -146,7 +146,25 @@ PASS FP4 rows 291-294: hitstop tiers, directional shake, magnet curve, pickup fl
 PASS FP4 rows 295-299: pickup chimes, pentatonic chain pitch, material audio, loop pitches, sputter
 PASS FP4 rows 300/301/305: haptics + sputter double-pulse, debris shrink-out, LOW DEBRIS caps
 PASS FP4 rows 303/304: ablative nose shimmer + forgiving +20% pickup hitbox
-137 passed, 0 failed
+PASS FP4 row 306: dev wipe segregation + residue plan (mechanism only, never executed)
+PASS FP4 row 307: contract progression - smash 2 tankers + 2 cores + 2 propane, exact-once payout
+PASS FP4 row 308: race completeness - spawns, 3000m course, first-hit once, fuel for all, sorted podium
+PASS FP4 row 309: Emergency Refuel on fuel AND hull in Normal, rejected in Daily Course and Races
+PASS FP4 row 310: economy pacing - Run 1 affords Upgrade 1, single track needs 15-20+ runs, no 2-3 run maxing
+PASS FP4 row 311: WARHEAD/GUIDANCE denominators equal rendered cards times max level
+PASS FP4 row 312: 5X CHAIN timer decay resets cleanly to 1X after over 3.0s without impact
+PASS FP4 row 313: deep Stone/Steel hits deal meaningful net hull damage at max Hull + patch
+PASS FP4 row 314: zero bare-R currency strings; Rubble uses RBL, Robux uses the hex symbol
+PASS FP4 row 315: exterior scenery performance flags + pooled instance budget
+PASS FP4 row 316: UPGRADE READY and Garage dot false when all tracks maxed
+PASS FP4 row 317: Creator Hub checklist pinned to approved prices (IDs stay 0 placeholders, never invented)
+PASS FP4 rows 318-320: maturity answers, discovery asset files/dimensions, description highlights + codes
+PASS FP4 row 321: TextSafety pure gate, GameCore rename rejection, zero external links in src
+PASS FP4 row 322: FPS sampler + stress-test evaluator budgets (device verdict stays manual)
+PASS FP4 row 323: blind-playtest simulated facts Run1-Run5 (real fresh-account verdict stays manual)
+PASS FP4 row 324: all five AnalyticsService custom events fire (headless buffer mirror)
+PASS FP4 row 325: Update 1 (Week 2 volcano/industrial) and Update 2 (Week 4 boss core) pre-staged
+155 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

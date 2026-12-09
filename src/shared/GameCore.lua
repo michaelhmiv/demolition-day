@@ -19,6 +19,7 @@ local Monetization = require("./Monetization")
 local RaceCore = require("./RaceCore")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
+local TextSafety = require("./TextSafety")
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -39,6 +40,11 @@ export type PlayerSession = {
 	spectatingUserId: number?,
 	-- FP4 row 305: client GRAPHICS LOW echoed in flight intent.
 	lowDebrisMode: boolean,
+	-- FP4 row 322: client FPS samples echoed in flight intent.
+	fpsSamplesCount: number,
+	fpsSum: number,
+	fpsMin: number,
+	lastFps: number,
 	raceMatchId: string?,
 	raceSpectate: boolean,
 	raceInviteFromUserId: number?,
@@ -203,6 +209,10 @@ function GameCore.addPlayer(
 		lastActionAt = {},
 		spectatingUserId = nil,
 		lowDebrisMode = false,
+		fpsSamplesCount = 0,
+		fpsSum = 0,
+		fpsMin = 0,
+		lastFps = 0,
 		raceMatchId = nil,
 		raceSpectate = false,
 		raceInviteFromUserId = nil,
@@ -1196,6 +1206,10 @@ function GameCore.handleStartRun(
 	)
 	session.activeRun = run
 	session.notifiedContracts = {}
+	session.fpsSamplesCount = 0
+	session.fpsSum = 0
+	session.fpsMin = 0
+	session.lastFps = 0
 	session.inFlightOp = false
 
 	local gates = MetaSystem.buildDistanceGates(
@@ -1272,6 +1286,20 @@ function GameCore.handleFlightIntent(
 	end
 	if type(payload.lowDebris) == "boolean" then
 		session.lowDebrisMode = payload.lowDebris == true
+	end
+	-- FP4 row 322: optional client FPS sample (stress-test instrumentation).
+	-- Invalid values are ignored (never reject flight) so a bogus field can
+	-- never break steering; valid samples feed the perf window stats.
+	if isFiniteNumber(payload.fps) then
+		local fpsSample = payload.fps :: number
+		if fpsSample >= 1 and 240 >= fpsSample then
+			session.fpsSamplesCount += 1
+			session.fpsSum += fpsSample
+			session.lastFps = fpsSample
+			if session.fpsMin == 0 or session.fpsMin > fpsSample then
+				session.fpsMin = fpsSample
+			end
+		end
 	end
 	if not checkBurst(session, "FlightIntent", now) then
 		return false, "rate_limited", nil
@@ -1533,6 +1561,11 @@ function GameCore.handleFlightIntent(
 			integrity = run.integrity,
 			maxIntegrity = run.maxIntegrity,
 			sputterActive = run.sputterActive,
+			fpsAvg = if session.fpsSamplesCount > 0
+				then session.fpsSum / session.fpsSamplesCount
+				else 0,
+			fpsMin = session.fpsMin,
+			lastFps = session.lastFps,
 			glidingEmpty = run.fuel <= 0 and not run.ended,
 			chainMultiplier = run.chainMultiplier,
 			chainHits = run.chainHits,
@@ -2280,6 +2313,12 @@ function GameCore.handleRenameLoadout(
 	end
 	local cleanName = ""
 	if hasName then
+		-- FP4 row 321: pure TextSafety gate (link block + charset) runs here;
+		-- the engine TextService:FilterStringAsync pass runs in GameServer.
+		local safeOk = TextSafety.filterUserText(payload.name)
+		if not safeOk then
+			return false, "invalid_name", nil
+		end
 		cleanName = GarageLayout.sanitizeLoadoutName(payload.name)
 		if cleanName == "" then
 			return false, "invalid_name", nil

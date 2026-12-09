@@ -1349,6 +1349,15 @@ balance.LIVE_OPS_UPDATES = {
 	{
 		id = "update_01_skyway_overpass",
 		name = "Skyway Overpass",
+		week = 2,
+		theme = "volcano_industrial_skyway",
+		description = "Week 2: Volcano/Industrial Skyway Overpass course pack - new skyway_arch + glass_tunnel archetypes over a magma-lit industrial skyway, plus Plasma Trail and Neon Shatter FX cosmetics.",
+		highlights = {
+			"skyway_arch archetype",
+			"glass_tunnel archetype",
+			"cos_trail_plasma",
+			"cos_shatter_neon",
+		},
 		archetypePack = { "skyway_arch", "glass_tunnel" },
 		cosmeticIds = {
 			"cos_trail_plasma",
@@ -1360,6 +1369,16 @@ balance.LIVE_OPS_UPDATES = {
 	{
 		id = "update_02_refinery_blast",
 		name = "Refinery Blast",
+		week = 4,
+		theme = "refinery_boss_landmark",
+		description = "Week 4: Refinery Blast - a Giant Boss Landmark Core event built around an oversized refinery tank-farm core, fuel_refinery + thermal_chimney archetypes, and Magma/Cyber skins with the Jet audio pack.",
+		highlights = {
+			"giant_boss_landmark_core",
+			"fuel_refinery archetype",
+			"thermal_chimney archetype",
+			"cos_skin_magma",
+			"cos_skin_cyber",
+		},
 		archetypePack = { "fuel_refinery", "thermal_chimney" },
 		cosmeticIds = {
 			"cos_skin_gold",
@@ -1620,5 +1639,61 @@ balance.ENDGAME_SINKS_BY_ID = {} :: { [string]: EndgameSinkDef }
 for _, sink in balance.ENDGAME_SINKS do
 	balance.ENDGAME_SINKS_BY_ID[sink.id] = sink
 end
+
+--------------------------------------------------------------------------------
+-- FP4 Section 11 (rows 317-320, 325): launch listing config.
+-- Creator Hub clicks (product creation, maturity questionnaire, asset
+-- upload) are Michael manual steps: everything code-side lives here and in
+-- LaunchReadiness.lua; productId fields stay 0 placeholders until then.
+--------------------------------------------------------------------------------
+balance.LAUNCH = {
+	EXPERIENCE_NAME = "Demolition Day",
+	MATURITY = {
+		ratingLabel = "Ages 9+",
+		contentMaturity = "Mild",
+		violence = "Mild - comic, bloodless destruction of empty structures, vehicles and props; no people are targeted or harmed",
+		bloodAndGore = "None - no blood or gore",
+		horror = "None - no horror or frightening imagery",
+		language = "None in game content; the only player-entered text (loadout names) is server-filtered and charset-limited",
+		gambling = "None - no gambling mechanics and no random-item purchases; spendable packs grant a known amount of Rubble",
+		purchases = "Yes - optional Robux game passes, developer products and cosmetics (speed, style and convenience only; never track levels, tiers or permanent power)",
+		userGeneratedContent = "Loadout names only; filtered with TextService:FilterStringAsync on the server before they are saved",
+		privateCommunication = "None - there is no player chat input in the experience",
+		locationSharing = "None",
+	},
+	EXPERIENCE_DESCRIPTION = "DEMOLITION DAY - THE ENDLESS ROCKET RUN!\n\n"
+		.. "Blast off in a scrappy cardboard rocket and steer down an endless canyon of towers, cores and propane depots! Endless Rocket Runs, 4 Upgrade Tracks, a Daily Course, and 2v2 & FFA Races on a shared course - first hit claims the building, so steal your rival's targets!\n\n"
+		.. "Smash glass storefronts, splinter wood frames and ram stone towers to build your Destruction Chain up to 5X. Grab Fuel Cells to fly further, ride Thermal Updrafts to save fuel, and detonate tankers for big Rubble. Your rocket visibly morphs as Engine, Hull, Warhead and Guidance level up!\n\n"
+		.. "Fly the Daily Course on an equal maxed loaner rocket, chase holographic distance gates, complete Demolition Contracts, and CONDEMN to prestige for a permanent Rubble bonus.\n\n"
+		.. "Launch Redeem Codes: LAUNCH (100 Rubble), ROCKET (150 Rubble), DEMOLISH (250 Rubble). Type a code in the Hub code box to claim it!\n\n"
+		.. "How far can you fly before the tank runs dry? Ages 9+ comic demolition fun!",
+	LAUNCH_REDEEM_CODES = { "LAUNCH", "ROCKET", "DEMOLISH" },
+	DISCOVERY_ASSETS = {
+		{
+			id = "icon_square",
+			kind = "icon",
+			file = "renders/discovery/final/icon-512.png",
+			width = 512,
+			height = 512,
+			title = "DEMOLITION DAY rocket smashing a brick building",
+		},
+		{
+			id = "thumbnail_hero_run",
+			kind = "thumbnail",
+			file = "renders/discovery/final/thumbnail-1-cover.png",
+			width = 1920,
+			height = 1080,
+			title = "Hero Endless Rocket Run",
+		},
+		{
+			id = "thumbnail_races",
+			kind = "thumbnail",
+			file = "renders/discovery/final/thumbnail-2-races.png",
+			width = 1920,
+			height = 1080,
+			title = "2v2 & FFA Multiplayer Races",
+		},
+	},
+}
 
 return balance

@@ -23,6 +23,9 @@ local FlightFeel = require(Shared:WaitForChild("FlightFeel"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
 local HitDetection = require(Shared:WaitForChild("HitDetection"))
 local Landscape = require(Shared:WaitForChild("Landscape"))
+local LaunchReadiness = require(Shared:WaitForChild("LaunchReadiness"))
+local Telemetry = require(Shared:WaitForChild("Telemetry"))
+local TextSafety = require(Shared:WaitForChild("TextSafety"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -1963,6 +1966,640 @@ local function checkV24Landscape(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 11 (rows 306-316): pre-publish QA assertions — wipe
+-- segregation (mechanism only, never executed), contract sandbox
+-- progression, race completeness, Emergency Refuel guards, economy
+-- pacing, garage denominators, chain decay, deep-band hull damage,
+-- bare-R currency guard, scenery perf flags, maxed-pill suppression.
+local function smashKindForSelfTest(kindWanted: string, target: number): RunCore.RunState
+	local run = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), false, false)
+	local function counter(): number
+		if kindWanted == "tanker" then
+			return run.tankersDestroyed
+		elseif kindWanted == "explosive" then
+			return run.explosivesDetonated
+		end
+		return run.coresDestroyed
+	end
+	for segIdx = 1, 200 do
+		if counter() >= target or run.ended then
+			break
+		end
+		local plan = CanyonGenerator.generateSegment(424242, segIdx, false)
+		for _, part in plan.parts do
+			if counter() >= target or run.ended then
+				break
+			end
+			local isCore = part.isCore == true or part.kind == "core"
+			local matches = if kindWanted == "core" then isCore else part.kind == kindWanted
+			if matches then
+				RunCore.ensureSegmentsAhead(run, segIdx, 2)
+				local before = counter()
+				for _hit = 1, 12 do
+					RunCore.reportImpact(run, segIdx, part.id, nil, nil)
+					if counter() > before then
+						break
+					end
+					RunCore.step(
+						run,
+						0.3,
+						{ steerX = 0, steerY = 0.5, throttle = 1, airBrake = false }
+					)
+					if run.ended then
+						break
+					end
+				end
+			end
+		end
+	end
+	return run
+end
+
+local function checkV24PrePublishQA(): SelfTest.CheckResult
+	local name = "FP4 Pre-Publish QA (rows 306-309)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 306: segregation names + residue plan (dry run only).
+	if not ProfileCore.segregationOk(true) or not ProfileCore.segregationOk(false) then
+		return fail("row 306: store segregation broken")
+	end
+	if LaunchReadiness.profileStoreName(true) ~= ProfileCore.profileStoreName(true) then
+		return fail("row 306: shared/server store names drifted")
+	end
+	local residue = ProfileCore.defaultData()
+	residue.Rubble = 65170
+	residue.BestDistance = 7490
+	residue.BestScore = 176915
+	local flagged, reasons = ProfileCore.classifyDevTestProfile(residue)
+	if not flagged or #reasons ~= 3 then
+		return fail("row 306: audit residue not classified")
+	end
+	local wipePlan = ProfileCore.planDevDataWipe({ [9901] = residue })
+	if #wipePlan ~= 1 or residue.Rubble ~= 65170 then
+		return fail("row 306: wipe dry-run mutated or misplanned")
+	end
+	if not ProfileCore.authorizeDevDataWipe(ProfileCore.WIPE_CONFIRMATION_PHRASE) then
+		return fail("row 306: wipe guard phrase broken")
+	end
+
+	-- Row 307: contract sandbox progression with exact-once payout.
+	local contractProfile = ProfileCore.defaultData()
+	contractProfile.ContractsEconomyRescaled = true
+	contractProfile.ContractStreakProgress = 0
+	contractProfile.ActiveContracts = {
+		{
+			id = "tanker_drops_2",
+			metric = "tankers_destroyed",
+			target = 2,
+			progress = 0,
+			rewardRubble = 95,
+			title = "Destroy 2 Fuel Tankers",
+		},
+		{
+			id = "smash_cores_2",
+			metric = "cores_destroyed",
+			target = 2,
+			progress = 0,
+			rewardRubble = 120,
+			title = "Destroy 2 High-Value Cores",
+		},
+		{
+			id = "detonate_explosives_2",
+			metric = "explosives_detonated",
+			target = 2,
+			progress = 0,
+			rewardRubble = 85,
+			title = "Detonate 2 Propane Depots",
+		},
+	}
+	local storedSum = 0
+	local streakTotal = 0
+	for _, job in
+		{
+			{ kind = "tanker", reward = 95 },
+			{ kind = "core", reward = 120 },
+			{ kind = "explosive", reward = 85 },
+		}
+	do
+		local sandboxRun = smashKindForSelfTest(job.kind, 2)
+		if not sandboxRun.ended then
+			RunCore.endRun(sandboxRun, "fuel")
+		end
+		local summary = RunCore.settleRun(sandboxRun, 1.0, false, false, false)
+		if summary == nil then
+			return fail("row 307: sandbox settle nil for " .. job.kind)
+		end
+		local counterValue = if job.kind == "tanker"
+			then summary.tankersDestroyed
+			elseif job.kind == "core" then summary.coresDestroyed
+			else summary.explosivesDetonated
+		if counterValue ~= 2 then
+			return fail("row 307: " .. job.kind .. " counter did not reach 2/2")
+		end
+		local completions, streakBonus = MetaSystem.applyRunToContracts(contractProfile, summary)
+		if #completions ~= 1 or completions[1].rewardRubble ~= job.reward then
+			return fail("row 307: contract payout not exact-once for " .. job.kind)
+		end
+		storedSum += job.reward
+		streakTotal += streakBonus
+	end
+	if contractProfile.Rubble ~= storedSum + streakTotal then
+		return fail("row 307: ledger mismatch vs stored rewards plus streak bonus")
+	end
+
+	-- Row 308: race completeness (spawn, 3000m, first-hit, fuel, podium).
+	local raceCore = GameCore.create()
+	local raceProfile = ProfileCore.defaultData()
+	GameCore.addPlayer(raceCore, 9901, "PrePubRacer", raceProfile)
+	local okQ, _reasonQ, _resQ =
+		GameCore.handleQueueRace(raceCore, 9901, { raceMode = "bot_practice" }, 7000, "2026-12-09")
+	if not okQ then
+		return fail("row 308: bot practice queue failed")
+	end
+	local raceMatch = GameCore.getRaceMatchForUser(raceCore, 9901)
+	if raceMatch == nil or #raceMatch.racerOrder ~= 4 then
+		return fail("row 308: race did not spawn 4 racers")
+	end
+	if 2992 > RaceCore.ensureMatchSegment(raceMatch, 45).distanceStart then
+		return fail("row 308: course stops before 3000m")
+	end
+	local panelSeg: number? = nil
+	local panelId: string? = nil
+	local fuelSeg: number? = nil
+	local fuelId: string? = nil
+	for segIdx = 1, 30 do
+		local seg = RaceCore.ensureMatchSegment(raceMatch, segIdx)
+		if panelId == nil and #seg.parts > 0 then
+			panelSeg, panelId = segIdx, seg.parts[1].id
+		end
+		if fuelId == nil then
+			for _, slot in seg.pickups do
+				if slot.kind == "fuel" then
+					fuelSeg, fuelId = segIdx, slot.id
+				end
+			end
+		end
+	end
+	if panelId == nil or fuelId == nil or panelSeg == nil or fuelSeg == nil then
+		return fail("row 308: race fixtures missing")
+	end
+	local botId = raceMatch.racerOrder[2]
+	local okClaim, ptsClaim =
+		RaceCore.claimPartBreak(raceMatch, 9901, panelSeg :: number, panelId :: string, 7010)
+	if not okClaim or 0 >= ptsClaim then
+		return fail("row 308: first hit did not claim")
+	end
+	local okLate, ptsLate =
+		RaceCore.reconcileBreak(raceMatch, botId, panelSeg :: number, panelId :: string, 10, 7011)
+	if okLate or ptsLate ~= 0 then
+		return fail("row 308: trailing racer paid for claimed part")
+	end
+	raceMatch.racers[9901].run.fuel = 40
+	raceMatch.racers[botId].run.fuel = 40
+	if
+		not RaceCore.claimPickup(raceMatch, 9901, fuelSeg :: number, fuelId :: string)
+		or not RaceCore.claimPickup(raceMatch, botId, fuelSeg :: number, fuelId :: string)
+	then
+		return fail("row 308: fuel cell starved a racer")
+	end
+	raceMatch.racers[9901].score = 500
+	raceMatch.racers[raceMatch.racerOrder[2]].score = 200
+	raceMatch.racers[raceMatch.racerOrder[3]].score = 100
+	raceMatch.racers[raceMatch.racerOrder[4]].score = 50
+	raceMatch.racers[9901].run.distance = 2005
+	if RaceCore.checkFinish(raceMatch, 9901, 7020) ~= 1 then
+		return fail("row 308: finish rank wrong")
+	end
+	for _, uid in raceMatch.racerOrder do
+		RaceCore.noteRacerEnded(raceMatch, uid, 7021)
+	end
+	local podium = RaceCore.buildPodium(raceMatch, 9901)
+	if
+		#podium.entries ~= 4
+		or podium.entries[1].placementBonus ~= 500
+		or podium.entries[2].placementBonus ~= 250
+	then
+		return fail("row 308: podium bonuses wrong")
+	end
+	for i = 1, #podium.entries - 1 do
+		if podium.entries[i + 1].score > podium.entries[i].score then
+			return fail("row 308: podium not sorted descending")
+		end
+	end
+
+	-- Row 309: refuel on fuel and hull, rejected in CotD and races.
+	local function freshQARun(isCotD: boolean, isRace: boolean): RunCore.RunState
+		return RunCore.createRun(
+			1,
+			4242,
+			TrackSystem.defaultLevels(),
+			false,
+			isCotD,
+			nil,
+			nil,
+			isRace
+		)
+	end
+	local fuelRun = freshQARun(false, false)
+	RunCore.endRun(fuelRun, "fuel")
+	if not fuelRun.awaitingContinue then
+		return fail("row 309: fuel end did not await continue")
+	end
+	local okFuelRefuel = RunCore.tryEmergencyRefuel(fuelRun)
+	if not okFuelRefuel or 0 >= fuelRun.fuel then
+		return fail("row 309: fuel refuel failed")
+	end
+	local hullRun = freshQARun(false, false)
+	hullRun.integrity = 0
+	RunCore.endRun(hullRun, "integrity")
+	if not hullRun.awaitingContinue then
+		return fail("row 309: hull end did not await continue")
+	end
+	if not RunCore.tryEmergencyRefuel(hullRun) then
+		return fail("row 309: hull refuel failed")
+	end
+	local cotdRun = freshQARun(true, false)
+	RunCore.endRun(cotdRun, "fuel")
+	local okCotdRefuel, cotdReason = RunCore.tryEmergencyRefuel(cotdRun)
+	if okCotdRefuel or cotdReason ~= "disabled_on_cotd" then
+		return fail("row 309: Daily Course refuel not rejected")
+	end
+	local raceRun309 = freshQARun(false, true)
+	RunCore.endRun(raceRun309, "fuel")
+	local okRaceRefuel, raceReason = RunCore.tryEmergencyRefuel(raceRun309)
+	if okRaceRefuel or raceReason ~= "race_mode_disabled" then
+		return fail("row 309: race refuel not rejected")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "wipe segregation dry-run, contract sandbox exact-once, race completeness, refuel guards verified",
+	}
+end
+
+-- FP4 Section 11 (rows 310-316): economy pacing, garage denominators,
+-- chain decay, deep-band hull damage, bare-R guard, scenery flags,
+-- maxed-pill suppression.
+local function checkV24PrePublishQA2(): SelfTest.CheckResult
+	local name = "FP4 Pre-Publish QA (rows 310-316)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 310: pacing — one teaching run affords Upgrade 1, yet a single
+	-- track needs far more than 20 generous (25,000 RBL) runs to max.
+	local cheapest = math.huge
+	local trackTotals: { [string]: number } = {}
+	for _, line in balance.UPGRADE_LINES do
+		local cost = TrackSystem.getUpgradeCost(line.id, 0)
+		if cost == nil or 0 >= cost then
+			return fail("row 310: non-positive level 1 cost for " .. line.id)
+		end
+		cheapest = math.min(cheapest, cost :: number)
+		local total = 0
+		for lvl = 0, line.maxLevel - 1 do
+			total += TrackSystem.getUpgradeCost(line.id, lvl) :: number
+		end
+		trackTotals[line.trackId] = (trackTotals[line.trackId] or 0) + total
+	end
+	local freshProfile = ProfileCore.defaultData()
+	if MetaSystem.hasAffordableUpgrade(freshProfile) then
+		return fail("row 310: fresh profile affords an upgrade before Run 1")
+	end
+	local teachRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if teachRun.ended then
+			break
+		end
+		RunCore.step(teachRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _teachBase, teachFinal = RunCore.computePayout(teachRun, 1.0, false, false)
+	if cheapest > teachFinal then
+		return fail("row 310: Run 1 payout cannot afford Upgrade 1")
+	end
+	for _, trackId in balance.TRACK_ORDER do
+		if 20 * 25000 > trackTotals[trackId] then
+			return fail("row 310: single track maxable in under 20 generous runs: " .. trackId)
+		end
+	end
+
+	-- Row 311: denominators equal rendered cards times max level per card.
+	local maxes = TrackSystem.getTrackMaxSums()
+	local cardCounts: { [string]: number } = {}
+	local cardSums: { [string]: number } = {}
+	for _, line in balance.UPGRADE_LINES do
+		cardCounts[line.trackId] = (cardCounts[line.trackId] or 0) + 1
+		cardSums[line.trackId] = (cardSums[line.trackId] or 0) + line.maxLevel
+	end
+	if cardCounts.warhead ~= 5 or cardCounts.guidance ~= 4 then
+		return fail("row 311: rendered card counts drifted (want warhead 5, guidance 4)")
+	end
+	if maxes.warhead ~= cardSums.warhead or maxes.guidance ~= cardSums.guidance then
+		return fail("row 311: denominators do not match rendered cards")
+	end
+	if maxes.warhead ~= 100 or maxes.guidance ~= 80 then
+		return fail("row 311: denominators must be warhead 100, guidance 80")
+	end
+
+	-- Row 312: 5X chain resets to 1X after over 3.0s without impact.
+	local chainRun = RunCore.createRun(1, 9002, TrackSystem.defaultLevels(), false, false)
+	chainRun.pos[2] = 60
+	chainRun.chainHits = 9
+	chainRun.chainMultiplier = 5
+	chainRun.lastHitTime = chainRun.elapsed
+	for _i = 1, 20 do
+		RunCore.step(chainRun, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
+	end
+	if chainRun.chainMultiplier ~= 5 then
+		return fail("row 312: chain dropped early at 2.0s")
+	end
+	for _i = 1, 15 do
+		RunCore.step(chainRun, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
+	end
+	if chainRun.elapsed >= 3.0 and (chainRun.chainMultiplier ~= 1 or chainRun.chainHits ~= 0) then
+		return fail("row 312: chain did not reset to 1X after over 3.0s")
+	end
+
+	-- Row 313: deep stone/steel net hull damage even at max Hull + patch.
+	local maxLevels = TrackSystem.defaultLevels()
+	for _, line in balance.UPGRADE_LINES do
+		maxLevels[line.id] = line.maxLevel
+	end
+	local maxStats = TrackSystem.computeStats(maxLevels)
+	local deepImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
+	for _, deepCase in
+		{
+			{ material = "stone", dist = 3000 },
+			{ material = "steel", dist = 6000 },
+		}
+	do
+		local cost = DamageModel.computeHullCost(
+			deepCase.material,
+			deepImpulse,
+			maxStats,
+			false,
+			false,
+			deepCase.dist
+		)
+		if 60 > cost or 30 > cost - maxStats.hullRegenPerSec * 30 then
+			return fail("row 313: " .. deepCase.material .. " deep hit not net damage")
+		end
+	end
+
+	-- Row 314: no bare-R currency strings anywhere in the formatters.
+	for _, amount in { 0, 35, 37809, 65170 } do
+		if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRubble(amount)) then
+			return fail("row 314: bare R in formatRubble")
+		end
+		if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRobux(amount)) then
+			return fail("row 314: bare R in formatRobux")
+		end
+	end
+	if not CurrencyFormat.hasBareRubbleAbbreviation("37,809 R") then
+		return fail("row 314: bare-R detector missed the banned form")
+	end
+
+	-- Row 315: built exterior scenery flags + pooled budget (in-engine).
+	if not Landscape.EXTERIOR_FLAGS.Anchored or Landscape.EXTERIOR_FLAGS.CanCollide then
+		return fail("row 315: exterior flags drifted")
+	end
+	for _, themeId in { "suburbia", "construction", "downtown" } do
+		if Landscape.exteriorTotalFor(themeId) > Landscape.MAX_EXTERIOR_PER_SEGMENT then
+			return fail("row 315: exterior plan over budget for " .. themeId)
+		end
+	end
+	local built315 = FieldBuilder.createCourseContainer(1, 9902, 2222)
+	if built315 == nil then
+		return fail("row 315: course container missing")
+	end
+	for _, segIdx in { 1, 7, 13, 19 } do
+		local plan315 = CanyonGenerator.generateSegment(2222, segIdx, false)
+		FieldBuilder.buildSegment(built315, plan315)
+		local segFolder = built315.segmentFolders[segIdx]
+		if segFolder == nil then
+			built315.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return fail("row 315: segment folder missing")
+		end
+		local okAudit, _count315, reason315 = FieldBuilder.auditExteriorScenery(segFolder)
+		if not okAudit then
+			built315.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return fail(
+				"row 315: audit failed seg " .. tostring(segIdx) .. ": " .. tostring(reason315)
+			)
+		end
+	end
+	built315.destroyed = true
+	FieldBuilder.clearCourse(1)
+
+	-- Row 316: maxed profile reports no purchasable/affordable upgrade.
+	local maxedProfile = ProfileCore.defaultData()
+	for lineId in maxedProfile.TrackLevels do
+		maxedProfile.TrackLevels[lineId] = 20
+	end
+	maxedProfile.Rubble = 10000000
+	if
+		MetaSystem.hasPurchasableUpgrade(maxedProfile)
+		or MetaSystem.hasAffordableUpgrade(maxedProfile)
+		or not MetaSystem.allUpgradesMaxed(maxedProfile)
+	then
+		return fail("row 316: maxed profile still reports upgrades")
+	end
+	local maxCore = GameCore.create()
+	GameCore.addPlayer(maxCore, 9903, "MaxedPilot", maxedProfile)
+	local okStart316 =
+		GameCore.handleStartRun(maxCore, 9903, { isCotD = false }, 5000, "2026-12-09")
+	if not okStart316 then
+		return fail("row 316: maxed start failed")
+	end
+	local maxRun = maxCore.sessions[9903].activeRun :: RunCore.RunState
+	RunCore.endRun(maxRun, "fuel")
+	local okSettle316, _reason316, res316 =
+		GameCore.handleSettleRun(maxCore, 9903, { runId = maxRun.runId }, 5001, "2026-12-09")
+	if
+		not okSettle316
+		or res316 == nil
+		or res316.hasAffordableUpgrade ~= false
+		or res316.allUpgradesMaxed ~= true
+	then
+		return fail("row 316: settle payload still flags upgrades ready")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "pacing (Run 1 affords, 20+ runs per track), denominators 100/80, chain decay, deep hull net damage, bare-R guard, scenery audit, maxed suppression verified",
+	}
+end
+
+-- Helper for row 323 above: straight-line teaching payout (fresh profile).
+local function teachFinalForPlaytest(): number
+	local run = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if run.ended then
+			break
+		end
+		RunCore.step(run, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _base, finalRubble = RunCore.computePayout(run, 1.0, false, false)
+	return finalRubble
+end
+
+-- FP4 Section 11 (rows 317-325): Creator Hub checklist, maturity +
+-- discovery + description config, TextSafety gate, perf budgets,
+-- blind-playtest facts, analytics registry, pre-staged updates.
+local function checkV24LaunchReadiness(): SelfTest.CheckResult
+	local name = "FP4 Launch Readiness (rows 317-325)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Row 317: catalog pinned to approved prices, IDs never invented.
+	local okCatalog, catalogProblems = LaunchReadiness.catalogMatchesApproved()
+	if not okCatalog then
+		return fail("row 317: catalog drift: " .. table.concat(catalogProblems, ","))
+	end
+	for _id, entry in LaunchReadiness.creatorHubChecklist() do
+		if entry.productId == 0 and entry.status ~= "awaiting_creator_hub_creation" then
+			return fail("row 317: placeholder status wrong for " .. entry.id)
+		end
+	end
+	if not Monetization.verifyNoPowerCatalog() then
+		return fail("row 317: power item in catalog")
+	end
+
+	-- Rows 318-320: maturity answers, discovery inventory, description.
+	if not LaunchReadiness.maturityOk() then
+		return fail("row 318: maturity answers drifted from Ages 9+ Mild")
+	end
+	if not LaunchReadiness.discoveryAssetsOk() then
+		return fail("row 319: discovery asset inventory incomplete")
+	end
+	local okDesc, descProblems = LaunchReadiness.descriptionOk()
+	if not okDesc then
+		return fail("row 320: description drift: " .. table.concat(descProblems, ","))
+	end
+
+	-- Row 321: pure text gate (the TextService pass runs in GameServer).
+	local safeOk, _cleaned, safeReason = TextSafety.filterUserText("go to example.com now")
+	if safeOk or safeReason ~= "external_link" then
+		return fail("row 321: external-link text not rejected")
+	end
+	local core321 = GameCore.create()
+	local profile321 = ProfileCore.defaultData()
+	GameCore.addPlayer(core321, 9904, "RenamePilot", profile321)
+	local okBadRename = GameCore.handleRenameLoadout(
+		core321,
+		9904,
+		{ slotIndex = 1, name = "go to example.com now" },
+		6000
+	)
+	if okBadRename then
+		return fail("row 321: link loadout name accepted")
+	end
+	if TextSafety.containsExternalLink(balance.LAUNCH.EXPERIENCE_DESCRIPTION) then
+		return fail("row 321: description carries an external link")
+	end
+
+	-- Row 322: perf budgets + evaluator (device verdict is manual).
+	if LaunchReadiness.PERF.MIN_LOCKED_FPS ~= 55 or LaunchReadiness.PERF.MIN_RACERS ~= 4 then
+		return fail("row 322: perf budgets drifted")
+	end
+	local goodSamples: { number } = {}
+	for _i = 1, 600 do
+		table.insert(goodSamples, 58)
+	end
+	local allThemes = { "suburbia", "main_street", "construction", "downtown" }
+	local okStress = LaunchReadiness.evaluateStressTest(goodSamples, allThemes, 600, 4, 20)
+	if not okStress then
+		return fail("row 322: locked-58 stress sample should pass")
+	end
+	local dippedSamples: { number } = {}
+	for _i = 1, 600 do
+		table.insert(dippedSamples, 58)
+	end
+	dippedSamples[300] = 40
+	local okDipped = LaunchReadiness.evaluateStressTest(dippedSamples, allThemes, 600, 4, 20)
+	if okDipped then
+		return fail("row 322: fps dip below 55 must fail")
+	end
+	local sampler = LaunchReadiness.newFpsSampler()
+	for _i = 1, 120 do
+		LaunchReadiness.samplerAddFrame(sampler, 1 / 60)
+	end
+	if sampler.currentFps ~= 60 then
+		return fail("row 322: fps sampler broken")
+	end
+
+	-- Row 323: simulated fresh-account facts (real account verdict manual).
+	local teachPlan323 = CanyonGenerator.generateSegment(999, 1, true)
+	local teachingOk = teachPlan323.isTeaching == true
+	for _, part in teachPlan323.parts do
+		if part.materialId ~= "glass" then
+			teachingOk = false
+		end
+	end
+	local refuelRun323 = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), true, false)
+	RunCore.endRun(refuelRun323, "integrity")
+	local match323 = RaceCore.createMatch("playtest_323", "ffa", false, 7777, 1, {
+		{ userId = 9905, name = "FreshHuman" },
+		{ userId = 9906, name = "FreshBot" },
+	}, 100)
+	match323.racers[9905].score = 300
+	match323.racers[9906].score = 100
+	RaceCore.noteRacerEnded(match323, 9905, 110)
+	RaceCore.noteRacerEnded(match323, 9906, 111)
+	local podium323 = RaceCore.buildPodium(match323, 9905)
+	local facts323 = {
+		teaching_stretch_ok = teachingOk,
+		run1_affords_upgrade1 = teachFinalForPlaytest() >= 35,
+		starter_hidden_before_run3 = not CurrencyFormat.shouldShowStarterPack(2, false, false),
+		starter_shown_after_run3 = CurrencyFormat.shouldShowStarterPack(3, false, false),
+		emergency_refuel_pops_on_crash = refuelRun323.awaitingContinue == true,
+		bot_race_reaches_podium = #podium323.entries == 2 and podium323.entries[1].userId == 9905,
+		runsCompleted = 5,
+	}
+	local okPlaytest = LaunchReadiness.evaluateBlindPlaytest(facts323)
+	if not okPlaytest then
+		return fail("row 323: simulated blind-playtest facts incomplete")
+	end
+
+	-- Row 324: analytics registry mirrors Telemetry; loggers exist.
+	if #Telemetry.EVENT_NAMES ~= 5 or #LaunchReadiness.ANALYTICS_EVENTS ~= 5 then
+		return fail("row 324: event registry size drifted")
+	end
+	for i = 1, 5 do
+		if Telemetry.EVENT_NAMES[i] ~= LaunchReadiness.ANALYTICS_EVENTS[i] then
+			return fail("row 324: event name mirror broken at " .. tostring(i))
+		end
+	end
+	if
+		typeof(Telemetry.logSessionStart) ~= "function"
+		or typeof(Telemetry.logRunStart) ~= "function"
+		or typeof(Telemetry.logRunEnd) ~= "function"
+		or typeof(Telemetry.logEconomyEvent) ~= "function"
+		or typeof(Telemetry.logErrorBreadcrumb) ~= "function"
+	then
+		return fail("row 324: a telemetry logger is missing")
+	end
+
+	-- Row 325: two pre-staged updates.
+	local okUpdates, updateProblems = LaunchReadiness.preStagedUpdatesOk()
+	if not okUpdates then
+		return fail("row 325: " .. table.concat(updateProblems, ","))
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "creator-hub checklist pinned, maturity/discovery/description config, text gate, perf budgets, simulated playtest facts, analytics registry, pre-staged updates verified (manual device/hub verdicts tracked in PRE_PUBLISH.md)",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1982,6 +2619,9 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24GarageMorphing)
 	SelfTest.RegisterCheck(checkV24FlightFeel)
 	SelfTest.RegisterCheck(checkV24Landscape)
+	SelfTest.RegisterCheck(checkV24PrePublishQA)
+	SelfTest.RegisterCheck(checkV24PrePublishQA2)
+	SelfTest.RegisterCheck(checkV24LaunchReadiness)
 end
 
 return DemolitionSelfTest

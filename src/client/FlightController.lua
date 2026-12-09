@@ -18,6 +18,8 @@ local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChil
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local LaunchReadiness =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaunchReadiness"))
 
 local RocketVisuals = require(script.Parent.RocketVisuals)
 
@@ -58,6 +60,8 @@ local sputterActive = false
 local spectatingActive = false
 local lastSendAt = 0
 local lastHapticRumbleAt = 0
+-- FP4 row 322: FPS stress-test sampler (1s buckets, sent in intent payload).
+local fpsSampler = LaunchReadiness.newFpsSampler()
 
 -- Smooth third-person rocket & camera interpolation state
 local targetRocketPos = Vector3.new(0, 22, 0)
@@ -201,6 +205,7 @@ function FlightController.init()
 	end)
 
 	RunService.RenderStepped:Connect(function(dt: number)
+		LaunchReadiness.samplerAddFrame(fpsSampler, dt)
 		local now = os.clock()
 		local kbSteerX = (if kbRight then 1 else 0) - (if kbLeft then 1 else 0)
 		local kbSteerY = (if kbUp then 1 else 0) - (if kbDown then 1 else 0)
@@ -236,6 +241,7 @@ function FlightController.init()
 				throttle = effectiveThrottle,
 				airBrake = effectiveBrake,
 				lowDebris = lowDebrisMode, -- row 305
+				fps = if fpsSampler.currentFps > 0 then fpsSampler.currentFps else nil, -- row 322
 			})
 		end
 
@@ -898,6 +904,15 @@ function FlightController.onBoundaryGraze(normal: { number }?)
 	end
 	shakeMagnitude = math.min(1.2, shakeMagnitude + 0.35)
 	pulseHaptic(0.3, 0.06)
+end
+
+-- FP4 row 322: recorded FPS samples for the device stress-test protocol.
+function FlightController.getFpsSamples(): { number }
+	return fpsSampler.samples
+end
+
+function FlightController.getFpsSummary(): { [string]: any }
+	return LaunchReadiness.samplerSummary(fpsSampler)
 end
 
 function FlightController.getEffectiveThrottle(): number

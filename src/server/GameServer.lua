@@ -26,7 +26,9 @@ local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 
+local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
+local TextFilter = require(script.Parent.TextFilter)
 local FieldBuilder = require(script.Parent.FieldBuilder)
 local HubBuilder = require(script.Parent.HubBuilder)
 
@@ -101,7 +103,8 @@ local function updateOrderedLeaderboard(storeName: string, userId: number, score
 	if userId <= 0 or score <= 0 then
 		return
 	end
-	local effectiveStore = if RunService:IsStudio() then ("DevTest_" .. storeName) else storeName
+	-- FP4 row 306: segregation names live in ProfileCore (pure, testable).
+	local effectiveStore = ProfileCore.leaderboardStoreName(storeName, RunService:IsStudio())
 	task.spawn(function()
 		pcall(function()
 			local ods = DataStoreService:GetOrderedDataStore(effectiveStore)
@@ -145,9 +148,7 @@ local function cotdGlobalTop10(): { { [string]: any } }
 		return cotdTopCache.entries
 	end
 	local entries: { { [string]: any } } = {}
-	local storeName = if RunService:IsStudio()
-		then ("DevTest_CotD_" .. today)
-		else ("CotD_" .. today)
+	local storeName = ProfileCore.leaderboardStoreName("CotD_" .. today, RunService:IsStudio())
 	local okRead = pcall(function()
 		local ods = DataStoreService:GetOrderedDataStore(storeName)
 		local pages = ods:GetSortedAsync(false, 10)
@@ -672,6 +673,12 @@ function GameServer.start()
 		end
 		local sess = core.sessions[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil then
+			-- FP4 row 324: breadcrumb before segment generation (section 6.13).
+			Telemetry.logErrorBreadcrumb(
+				player,
+				"segment_generation",
+				tostring(sess.activeRun.seed)
+			)
 			HubBuilder.triggerPadTakeoff(sess.courseIndex)
 			local built = FieldBuilder.createCourseContainer(
 				sess.courseIndex,
@@ -1018,6 +1025,22 @@ function GameServer.start()
 			summary.usedEmergencyRefuel,
 			summary.isCotD
 		)
+		-- FP4 row 322: perf-window breadcrumb (Creator Analytics evidence).
+		do
+			local perfSess = core.sessions[player.UserId]
+			if perfSess ~= nil and perfSess.fpsSamplesCount > 0 then
+				Telemetry.logErrorBreadcrumb(
+					player,
+					"perf_window",
+					string.format(
+						"avg=%.1f min=%.0f samples=%d",
+						perfSess.fpsSum / perfSess.fpsSamplesCount,
+						perfSess.fpsMin,
+						perfSess.fpsSamplesCount
+					)
+				)
+			end
+		end
 		-- Update OrderedDataStore leaderboards ONLY when qualifying (BRIEF §6.6, §6.12)
 		if not summary.nonQualifying then
 			if summary.isCotD then
@@ -1160,6 +1183,17 @@ function GameServer.start()
 			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "rename_loadout" then
 			-- FP4 row 181: 1-tap loadout RENAME / ICON picker.
+			-- FP4 row 321: player-entered names pass the pure TextSafety gate
+			-- (in handleRenameLoadout) AND TextService:FilterStringAsync here,
+			-- failing closed before anything is saved.
+			if type(payload.name) == "string" then
+				local filterOk, filteredName =
+					TextFilter.filterForBroadcast(player.UserId, payload.name)
+				if not filterOk then
+					return { ok = false, reason = "invalid_name", data = nil }
+				end
+				payload.name = filteredName
+			end
 			local ok, reason, res =
 				GameCore.handleRenameLoadout(core, player.UserId, payload, os.clock())
 			if ok then
@@ -1293,6 +1327,10 @@ function GameServer.start()
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
 
+		-- FP4 row 324: breadcrumb before receipt processing (section 6.13).
+		if playersById[userId] ~= nil then
+			Telemetry.logErrorBreadcrumb(playersById[userId], "receipt_processing", receiptId)
+		end
 		local outcome =
 			GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
 		local buyer = playersById[userId]

@@ -28,6 +28,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local ProfileCore = require(script.Parent.ProfileCore)
+local Telemetry =
+	require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Telemetry"))
 
 type ProfileData = ProfileCore.ProfileData
 
@@ -37,7 +39,7 @@ local ProfileStore = {}
 -- store so inflated test profiles can never masquerade as live launch data.
 -- The published place (IsStudio false) keeps "PlayerData"; leaderboards
 -- already segregate the same way in GameServer.
-local STORE_NAME = if RunService:IsStudio() then "PlayerData_DevTest" else "PlayerData"
+local STORE_NAME = ProfileCore.profileStoreName(RunService:IsStudio())
 local AUTOSAVE_SECONDS = 120
 local CLAIM_ATTEMPTS = 4
 local SAVE_ATTEMPTS = 3
@@ -166,6 +168,8 @@ function ProfileStore.getSessionData(player: Player): ProfileData?
 end
 
 function ProfileStore.loadPlayer(player: Player)
+	-- FP4 row 324: breadcrumb before profile load (BRIEF section 6.13).
+	Telemetry.logErrorBreadcrumb(player, "profile_load", "Player_" .. tostring(player.UserId))
 	local key = "Player_" .. player.UserId
 	local status, data = ProfileStore.claimRecord(key)
 	if status == "claimed" and data ~= nil then
@@ -200,6 +204,8 @@ function ProfileStore.savePlayer(player: Player, release: boolean)
 	if session == nil or not session.loaded then
 		return
 	end
+	-- FP4 row 324: breadcrumb before profile save (BRIEF section 6.13).
+	Telemetry.logErrorBreadcrumb(player, "profile_save", session.key)
 	local saved = ProfileStore.saveRecord(session.key, session.data, release)
 	if not saved then
 		-- Ownership lost or every retry failed: stop writing from this

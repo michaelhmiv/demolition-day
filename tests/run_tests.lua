@@ -29,6 +29,7 @@ local specs = {
 	require("./v24_flight_feel.spec"),
 	require("./v24_landscape.spec"),
 	require("./v24_pickups_juice.spec"),
+	require("./v24_prepublish.spec"),
 }
 
 local passed = 0
