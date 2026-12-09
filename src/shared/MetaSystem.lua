@@ -11,6 +11,7 @@ local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
 
 type RunSummary = RunCore.RunSummary
+type MilestoneDef = balance.MilestoneDef
 
 local MetaSystem = {}
 
@@ -42,6 +43,9 @@ export type MilestoneUnlock = {
 	name: string,
 	rewardRubble: number,
 	badgeId: number,
+	-- FP4 row 43: exclusive cosmetic granted by this milestone, if any.
+	cosmeticSlot: string?,
+	cosmeticId: string?,
 }
 
 -- FP4 rows 33/34/38: ONE bounded progression scale for Contract rewards.
@@ -339,12 +343,19 @@ function MetaSystem.evaluateMilestones(profile: { [string]: any }): { MilestoneU
 						profile.OwnedShatterFX = {}
 					end
 					profile.OwnedShatterFX[m.cosmeticId] = true
+				elseif m.cosmeticSlot == "audio_fx" and type(m.cosmeticId) == "string" then
+					if type(profile.OwnedAudioFX) ~= "table" then
+						profile.OwnedAudioFX = {}
+					end
+					profile.OwnedAudioFX[m.cosmeticId] = true
 				end
 				table.insert(newlyUnlocked, {
 					id = m.id,
 					name = m.name,
 					rewardRubble = m.rewardRubble,
 					badgeId = m.badgeId,
+					cosmeticSlot = m.cosmeticSlot,
+					cosmeticId = m.cosmeticId,
 				})
 			end
 		end
@@ -352,16 +363,46 @@ function MetaSystem.evaluateMilestones(profile: { [string]: any }): { MilestoneU
 	return newlyUnlocked
 end
 
+-- FP4 row 42: next unearned distance-ladder milestone for the Run Complete
+-- NEXT MILESTONE line (500 -> 1,000 -> 2,000 -> 3,500 -> 5,000 -> 10,000m).
+-- Returns nil once the 10,000m Apex Legend rung is reached.
+function MetaSystem.getNextDistanceMilestone(distance: number): MilestoneDef?
+	local best: MilestoneDef? = nil
+	for _, m in balance.MILESTONES do
+		if m.metric == "best_distance" and m.target > distance then
+			if best == nil or m.target < best.target then
+				best = m
+			end
+		end
+	end
+	return best
+end
+
 -- CONDEMN prestige (BRIEF §4B.17, §6.10):
 -- Unlocks when lifetime damage dealt crosses threshold.
 -- Grants permanent +25% Rubble multiplier per level + aura.
 -- Resets four tracks and Rubble; preserves cosmetics, loadouts metadata,
 -- Contracts progress, personal bests, and Course of the Day history.
+-- FP4 row 41: aura unlocked at a CONDEMN level ("" below level 1; the last
+-- aura repeats for very deep prestiges beyond the table).
+function MetaSystem.getCondemnAuraId(condemnLevel: number): string
+	local lv = math.floor(condemnLevel)
+	if lv >= 1 then
+		local ids = balance.CONDEMN.AURA_IDS
+		return ids[math.min(lv, #ids)]
+	end
+	return ""
+end
+
 function MetaSystem.canCondemn(profile: { [string]: any }): boolean
 	local dmg = (profile.LifetimeDamageDealt :: number?) or 0
 	local level = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
 	local required = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD * (level + 1)
-	return dmg >= required
+	-- FP4 row 41: ~45-60 minutes of play — lifetime damage per level AND a
+	-- lifetime-run floor per level, so splash farming cannot skip the wait.
+	local requiredRuns = balance.CONDEMN.MIN_LIFETIME_RUNS * (level + 1)
+	local runs = math.floor((profile.LifetimeRuns :: number?) or 0)
+	return dmg >= required and runs >= requiredRuns
 end
 
 function MetaSystem.tryCondemn(profile: { [string]: any }): (boolean, string, number)
@@ -371,6 +412,15 @@ function MetaSystem.tryCondemn(profile: { [string]: any }): (boolean, string, nu
 	local newLevel = math.floor((profile.CondemnLevel :: number?) or 0) + 1
 	profile.CondemnLevel = newLevel
 	profile.CondemnMultiplier = 1.0 + newLevel * balance.CONDEMN.MULTIPLIER_PER_LEVEL
+	-- FP4 row 41: each CONDEMN level unlocks its own rocket aura, owned forever.
+	local auraId = MetaSystem.getCondemnAuraId(newLevel)
+	if auraId ~= "" then
+		if type(profile.OwnedCondemnAuras) ~= "table" then
+			profile.OwnedCondemnAuras = {}
+		end
+		profile.OwnedCondemnAuras[auraId] = true
+		profile.CondemnAuraId = auraId
+	end
 	-- Reset Rubble and four tracks
 	profile.Rubble = 0
 	profile.TrackLevels = TrackSystem.defaultLevels()
@@ -386,14 +436,17 @@ function MetaSystem.tryCondemn(profile: { [string]: any }): (boolean, string, nu
 end
 
 -- Course of the Day settlement (BRIEF §4A.15, §6.10):
--- Updates day-keyed bests, awards daily threshold Rubble once per UTC day.
+-- Updates day-keyed bests, awards the daily score-threshold Rubble once per
+-- UTC day, and (FP4 row 44) the participation reward for beating today's
+-- participation distance once per UTC day.
+-- Returns (settled, totalReward, participationReward, thresholdReward).
 function MetaSystem.settleCotD(
 	profile: { [string]: any },
 	utcDate: string,
 	summary: RunSummary
-): (boolean, number)
+): (boolean, number, number, number)
 	if not summary.isCotD or summary.nonQualifying then
-		return false, 0
+		return false, 0, 0, 0
 	end
 	if profile.CotDDate ~= utcDate then
 		profile.CotDDate = utcDate
@@ -409,6 +462,18 @@ function MetaSystem.settleCotD(
 		profile.CotDBestDistance = summary.distance
 	end
 
+	local participationReward = 0
+	if
+		summary.distance >= balance.COTD.PARTICIPATION_DISTANCE_METERS
+		and profile.CotDParticipationRewardedDate ~= utcDate
+	then
+		profile.CotDParticipationRewardedDate = utcDate
+		participationReward = balance.COTD.PARTICIPATION_RUBBLE
+		profile.Rubble = math.floor((profile.Rubble or 0) + participationReward)
+		profile.LifetimeRubbleEarned =
+			math.floor((profile.LifetimeRubbleEarned or 0) + participationReward)
+	end
+
 	local thresholdReward = 0
 	if runScore >= balance.COTD.DAILY_SCORE_THRESHOLD and profile.CotDRewardedDate ~= utcDate then
 		profile.CotDRewardedDate = utcDate
@@ -417,7 +482,32 @@ function MetaSystem.settleCotD(
 		profile.LifetimeRubbleEarned =
 			math.floor((profile.LifetimeRubbleEarned or 0) + thresholdReward)
 	end
-	return true, thresholdReward
+	return true, participationReward + thresholdReward, participationReward, thresholdReward
+end
+
+-- FP4 row 53: FIRST WIN OF THE DAY. The first Race win or Daily Course run
+-- of each UTC day pays bonus Rubble equal to that run's payout (2x total:
+-- the caller credits the run payout itself, this credits the match).
+-- Claims at most once per UTC day; a zero-payout run does not consume it.
+function MetaSystem.claimFirstWinOfDay(
+	profile: { [string]: any },
+	utcDate: string,
+	baseRubble: number
+): (boolean, number)
+	if profile.FirstWinBonusDate == utcDate then
+		return false, 0
+	end
+	if type(baseRubble) ~= "number" or baseRubble ~= baseRubble or not (baseRubble > 0) then
+		return false, 0
+	end
+	local bonus = math.floor(baseRubble * (balance.FIRST_WIN_OF_DAY.MULTIPLIER - 1.0) + 0.5)
+	if bonus > 0 then
+		profile.FirstWinBonusDate = utcDate
+		profile.Rubble = math.floor((profile.Rubble or 0) + bonus)
+		profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + bonus)
+		return true, bonus
+	end
+	return false, 0
 end
 
 -- Applies a completed run summary to the profile (PBs suppressed if nonQualifying!).
@@ -431,6 +521,11 @@ function MetaSystem.applyRunSummary(
 	offer2xThisRun: boolean,
 	contractCompletions: { ContractCompletion },
 	cotdThresholdReward: number,
+	cotdParticipationReward: number,
+	cotdBestDistanceToday: number,
+	firstWinBonusRubble: number,
+	hasPurchasableUpgrade: boolean,
+	allUpgradesMaxed: boolean,
 	newMilestones: { MilestoneUnlock },
 	contractStreakBonus: number,
 }
@@ -488,9 +583,19 @@ function MetaSystem.applyRunSummary(
 	end
 
 	local cotdReward = 0
+	local cotdParticipation = 0
 	if summary.isCotD then
-		local _, reward = MetaSystem.settleCotD(profile, utcDate, summary)
-		cotdReward = reward
+		local _, _, partReward, thresholdReward = MetaSystem.settleCotD(profile, utcDate, summary)
+		cotdReward = thresholdReward
+		cotdParticipation = partReward
+	end
+
+	-- FP4 row 53: first Daily Course run of the day doubles its payout
+	-- (Race wins claim the same once-per-day bonus in GameServer).
+	local firstWinBonus = 0
+	if summary.isCotD and not summary.nonQualifying then
+		local _, fwBonus = MetaSystem.claimFirstWinOfDay(profile, utcDate, summary.finalRubble)
+		firstWinBonus = fwBonus
 	end
 
 	local completions, streakBonus = MetaSystem.applyRunToContracts(profile, summary)
@@ -512,12 +617,19 @@ function MetaSystem.applyRunSummary(
 		end
 	end
 
+	local purchasable = MetaSystem.hasPurchasableUpgrade(profile)
+
 	return {
 		isNewPB = isNewPB,
 		pbDistanceDelta = pbDistanceDelta,
 		offer2xThisRun = offer2x,
 		contractCompletions = completions,
 		cotdThresholdReward = cotdReward,
+		cotdParticipationReward = cotdParticipation,
+		cotdBestDistanceToday = math.floor((profile.CotDBestDistance :: number?) or 0),
+		firstWinBonusRubble = firstWinBonus,
+		hasPurchasableUpgrade = purchasable,
+		allUpgradesMaxed = not purchasable,
 		newMilestones = newMilestones,
 		contractStreakBonus = streakBonus,
 	}
@@ -641,6 +753,28 @@ function MetaSystem.tryRedeemCode(
 	return true, "ok", rubble
 end
 
+-- FP4 rows 45/46: true while ANY line still has a level to buy (CONDEMN
+-- caps included). When every line is at its effective cap this is false, so
+-- UPGRADE READY! and the Garage badge can never light up for a maxed player.
+function MetaSystem.hasPurchasableUpgrade(profile: { [string]: any }): boolean
+	local levels = profile.TrackLevels
+	if type(levels) ~= "table" then
+		return false
+	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	for _, line in balance.UPGRADE_LINES do
+		local cur = math.floor((levels[line.id] :: number?) or 0)
+		if TrackSystem.getEffectiveLineMaxLevel(line.id, condemnLevel) > cur then
+			return true
+		end
+	end
+	return false
+end
+
+function MetaSystem.allUpgradesMaxed(profile: { [string]: any }): boolean
+	return not MetaSystem.hasPurchasableUpgrade(profile)
+end
+
 -- Checks if the player can afford any track upgrade right now (for pulsing Hub dot §3 / §9D.12).
 function MetaSystem.hasAffordableUpgrade(profile: { [string]: any }): boolean
 	local rubble = (profile.Rubble :: number?) or 0
@@ -648,14 +782,113 @@ function MetaSystem.hasAffordableUpgrade(profile: { [string]: any }): boolean
 	if type(levels) ~= "table" then
 		return false
 	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
 	for _, line in balance.UPGRADE_LINES do
 		local cur = math.floor((levels[line.id] :: number?) or 0)
-		local cost = TrackSystem.getUpgradeCost(line.id, cur)
+		local cost = TrackSystem.getUpgradeCost(line.id, cur, condemnLevel)
 		if cost ~= nil and rubble >= cost then
 			return true
 		end
 	end
 	return false
+end
+
+-- FP4 row 47: endgame Rubble sink purchase. Rubble (never Robux) buys
+-- Master cosmetics only — style, zero power. Crates grant the first pool
+-- cosmetic not yet owned (deterministic; a full pool refuses with no
+-- charge), direct Master items refuse when already owned. Atomic: the
+-- Rubble check, deduction, and grant happen with no yields between them.
+export type SinkPurchaseGrant = {
+	sinkId: string,
+	cosmeticSlot: string,
+	cosmeticId: string,
+	costRubble: number,
+}
+
+local function sinkOwnedKey(slot: string): string?
+	if slot == "skin" then
+		return "OwnedSkins"
+	elseif slot == "trail" then
+		return "OwnedTrails"
+	elseif slot == "shatter_fx" then
+		return "OwnedShatterFX"
+	elseif slot == "audio_fx" then
+		return "OwnedAudioFX"
+	end
+	return nil
+end
+
+local function sinkIsOwned(profile: { [string]: any }, slot: string, cosmeticId: string): boolean
+	local key = sinkOwnedKey(slot)
+	if key == nil then
+		return false
+	end
+	local owned = profile[key]
+	return type(owned) == "table" and owned[cosmeticId] == true
+end
+
+function MetaSystem.purchaseEndgameSink(
+	profile: { [string]: any },
+	sinkId: string
+): (boolean, string, SinkPurchaseGrant?)
+	local def = balance.ENDGAME_SINKS_BY_ID[sinkId]
+	if def == nil then
+		return false, "invalid_sink", nil
+	end
+	local targetSlot: string? = nil
+	local targetId: string? = nil
+	if def.kind == "crate" then
+		local pool = def.grantsPool
+		if pool == nil then
+			return false, "invalid_sink", nil
+		end
+		for _, grant in pool do
+			if not sinkIsOwned(profile, grant.slot, grant.id) then
+				targetSlot = grant.slot
+				targetId = grant.id
+				break
+			end
+		end
+		if targetSlot == nil or targetId == nil then
+			return false, "all_owned", nil
+		end
+	else
+		targetSlot = def.cosmeticSlot
+		targetId = def.cosmeticId
+		if targetSlot == nil or targetId == nil then
+			return false, "invalid_sink", nil
+		end
+		if sinkIsOwned(profile, targetSlot, targetId) then
+			return false, "already_owned", nil
+		end
+	end
+	if targetSlot == nil or targetId == nil then
+		return false, "invalid_sink", nil
+	end
+	local rubble = (profile.Rubble :: number?) or 0
+	if type(profile.Rubble) ~= "number" or profile.Rubble ~= profile.Rubble then
+		return false, "insufficient_rubble", nil
+	end
+	if rubble >= def.costRubble then
+		profile.Rubble = math.floor(rubble - def.costRubble)
+	else
+		return false, "insufficient_rubble", nil
+	end
+	local ownedKey = sinkOwnedKey(targetSlot)
+	if ownedKey ~= nil then
+		if type(profile[ownedKey]) ~= "table" then
+			profile[ownedKey] = {}
+		end
+		profile[ownedKey][targetId] = true
+	end
+	return true,
+		"ok",
+		{
+			sinkId = sinkId,
+			cosmeticSlot = targetSlot,
+			cosmeticId = targetId,
+			costRubble = def.costRubble,
+		}
 end
 
 return MetaSystem

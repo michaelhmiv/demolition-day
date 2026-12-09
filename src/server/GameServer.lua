@@ -173,11 +173,18 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		serverKingName = core.serverKingName,
 		activeFlyers = activeFlyers,
 		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
+		-- FP4 rows 45/46: garage badge + UPGRADE READY! stay dark when maxed.
+		hasPurchasableUpgrade = MetaSystem.hasPurchasableUpgrade(sess.profile),
+		allUpgradesMaxed = MetaSystem.allUpgradesMaxed(sess.profile),
+		condemnAuraId = MetaSystem.getCondemnAuraId(
+			math.floor((sess.profile.CondemnLevel :: number?) or 0)
+		),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
 		stats = TrackSystem.computeStats(
 			sess.profile.TrackLevels,
-			sess.profile.ActiveSpecialization :: string?
+			sess.profile.ActiveSpecialization :: string?,
+			math.floor((sess.profile.CondemnLevel :: number?) or 0)
 		),
 		friendsInServer = if playersById[userId] ~= nil
 			then countFriendsInServer(playersById[userId] :: Player)
@@ -423,6 +430,7 @@ function GameServer.start()
 							userId = player.UserId,
 							name = player.Name,
 							levels = sess.profile.TrackLevels,
+							condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
 						},
 					},
 					os.clock()
@@ -651,6 +659,20 @@ function GameServer.start()
 					res.racePlacementBonus = bonus
 				end
 			end
+			-- FP4 row 53: first Race win of the day doubles the settled payout.
+			local winSess = core.sessions[player.UserId]
+			if winSess ~= nil and RaceCore.isRaceWin(raceMatch, player.UserId) then
+				winSess.profile.RacesWon = math.floor((winSess.profile.RacesWon or 0) + 1)
+				local claimed, fwBonus = MetaSystem.claimFirstWinOfDay(
+					winSess.profile,
+					getUtcDate(),
+					summary.finalRubble
+				)
+				if claimed and fwBonus > 0 then
+					summary.finalRubble = (summary.finalRubble or 0) + fwBonus
+					res.firstWinBonusRubble = fwBonus
+				end
+			end
 			activeRaceByUser[player.UserId] = nil
 		end
 		Telemetry.logRunEnd(
@@ -771,6 +793,17 @@ function GameServer.start()
 			-- FP4 rows 39/40: one active Rocket Specialization Core per loadout.
 			local ok, reason, res =
 				GameCore.handleSelectSpecialization(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "buy_rubble_sink" then
+			-- FP4 row 47: endgame Rubble sink (Master Crate / Master cosmetics).
+			local ok, reason, res =
+				GameCore.handleBuyRubbleSink(core, player.UserId, payload, os.clock())
 			if ok then
 				local snap = makeStateSnapshot(player.UserId)
 				if snap ~= nil then

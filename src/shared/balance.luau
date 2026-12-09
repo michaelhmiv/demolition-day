@@ -188,33 +188,59 @@ balance.FLIGHT = {
 }
 
 balance.DESTRUCTION_CHAIN = {
-	WINDOW_SECONDS = 2.8, -- BRIEF §6.5 starting proposal 2.5-3.0s
+	WINDOW_SECONDS = 2.5, -- FP4 row 49: strict 2.5s window with a visible drain timer (GameCore sends chainWindowRemaining/Duration)
+	BASE_MAX_MULT = 5, -- FP4 row 49: chain caps at 5x...
+	RICOCHET_CORE_MAX_MULT = 8, -- ...or 8x with the Pinball (Ricochet) Specialization Core
 	TIERS = {
 		{ minHits = 1, multiplier = 1 },
 		{ minHits = 2, multiplier = 2 },
 		{ minHits = 4, multiplier = 3 },
 		{ minHits = 7, multiplier = 5 },
 	},
+	-- FP4 row 49: extended tiers available only to the Pinball Core.
+	RICOCHET_TIERS = {
+		{ minHits = 10, multiplier = 8 },
+	},
 }
 
 balance.PAYOUT = {
-	DAMAGE_TO_RUBBLE_RATE = 0.014, -- FP4 rows 26/27: -85% base conversion (was 0.105); deep bands scale up via BAND_DAMAGE_RATE_MULT
-	DISTANCE_RUBBLE_PER_METER = 0.008, -- FP4 row 27: distance stream cut with base payouts
+	DAMAGE_TO_RUBBLE_RATE = 0.01, -- FP4 row 51: clean ratio — exactly 100 damage = 1 RBL at band 1 (deep bands scale via BAND_DAMAGE_RATE_MULT below)
+	DISTANCE_RUBBLE_PER_METER = 0.02, -- FP4 row 50: visible distance stream (934m = +19 RBL at band 1; was 0.008); deep bands scale via BAND_DISTANCE_RATE_MULT
 	WEAK_POINT_MULTIPLIER = 1.5,
 	CORE_PRECISION_MULTIPLIER = 1.55, -- v2.2 Row 49: scaled smoothly by band & chain (no early 21k exploit)
 	SCORE_PICKUP_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
 	EXPLOSIVE_BLAST_RADIUS = 18,
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
 	EXPLOSIVE_BONUS_DAMAGE = 140,
-	FRIEND_BONUS_MULT = 1.10, -- +10% Rubble when playing with friends in server
-	-- FP4 rows 27/48: deep-band damage converts at a higher rate so a deep
-	-- Tier-4 run (2,000-5,000 RBL) out-pays early-stretch farming even after
-	-- the -85% base cut. Band 1 stays at the base rate.
+	FRIEND_BONUS_MULT = 1.15, -- FP4 row 52: +15% PLAY WITH FRIENDS Rubble when a friend is in the server (displayed on Run Complete)
+	-- FP4 rows 27/48/51: deep-band damage converts at a higher rate so a deep
+	-- Tier-4 run (2,000-5,000 RBL) out-pays early-stretch farming. With the
+	-- row-51 base rate of 0.01 these keep the Slice 2a deep effective rates
+	-- (0.020 / 0.032 / 0.050 RBL per damage at bands 2/3/4) while band 1 is
+	-- exactly 100 damage = 1 RBL.
 	BAND_DAMAGE_RATE_MULT = {
 		band_1_opener = 1.0,
-		band_2_mid = 1.4,
-		band_3_deep = 2.3,
-		band_4_abyss = 3.6,
+		band_2_mid = 2.0,
+		band_3_deep = 3.2,
+		band_4_abyss = 5.0,
+	},
+	-- FP4 row 50: the distance stream also scales by band, so the Distance
+	-- Bonus line on Run Complete grows visibly the deeper you fly (distance
+	-- flown in a band is attributed per band in RunCore.step).
+	BAND_DISTANCE_RATE_MULT = {
+		band_1_opener = 1.0,
+		band_2_mid = 1.6,
+		band_3_deep = 2.6,
+		band_4_abyss = 4.0,
+	},
+	-- FP4 row 48: Core payout band multipliers (relative). Each band's
+	-- coreValueMult equals 0.35 x its CORE_BAND_MULT, so surviving deeper is
+	-- always more lucrative than early-stretch core farming.
+	CORE_BAND_MULT = {
+		band_1_opener = 1,
+		band_2_mid = 2,
+		band_3_deep = 4,
+		band_4_abyss = 8,
 	},
 }
 
@@ -274,7 +300,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 1200,
 		materialWeights = { glass = 0.52, wood = 0.36, stone = 0.12, steel = 0.00 },
 		densityTarget = 3.0,
-		coreValueMult = 0.35, -- v2.2 Row 49: early stretch cores pay ~30-120 RBL, never 21,000 RBL
+		coreValueMult = 0.35, -- FP4 row 48: 0.35 x CORE_BAND_MULT 1 (modest band-1 cores, never 21,000 RBL)
 		slotChance = 0.68,
 		slotWeights = { fuel = 0.22, shield = 0.16, score = 0.26, empty = 0.36 },
 		tankerChance = 0.07,
@@ -289,7 +315,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 3000,
 		materialWeights = { glass = 0.30, wood = 0.38, stone = 0.26, steel = 0.06 },
 		densityTarget = 3.8,
-		coreValueMult = 0.85,
+		coreValueMult = 0.70, -- FP4 row 48: 0.35 x CORE_BAND_MULT 2
 		slotChance = 0.62,
 		slotWeights = { fuel = 0.18, shield = 0.14, score = 0.28, empty = 0.40 },
 		tankerChance = 0.06,
@@ -304,7 +330,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 6000,
 		materialWeights = { glass = 0.18, wood = 0.30, stone = 0.34, steel = 0.18 },
 		densityTarget = 4.4,
-		coreValueMult = 1.45,
+		coreValueMult = 1.40, -- FP4 row 48: 0.35 x CORE_BAND_MULT 4
 		slotChance = 0.56,
 		slotWeights = { fuel = 0.10, shield = 0.11, score = 0.28, empty = 0.50 }, -- FP4 row 37: deep fuel scarcity
 		tankerChance = 0.045,
@@ -319,7 +345,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = math.huge,
 		materialWeights = { glass = 0.10, wood = 0.22, stone = 0.38, steel = 0.30 },
 		densityTarget = 5.0,
-		coreValueMult = 2.5,
+		coreValueMult = 2.80, -- FP4 row 48: 0.35 x CORE_BAND_MULT 8
 		slotChance = 0.48,
 		slotWeights = { fuel = 0.06, shield = 0.08, score = 0.30, empty = 0.53 }, -- FP4 row 37: abyss fuel/shield scarcity
 		tankerChance = 0.035,
@@ -697,8 +723,30 @@ balance.LOADOUTS = {
 -- Meta: Demolition Contracts, CONDEMN, Course of the Day (BRIEF §6.10)
 --------------------------------------------------------------------------------
 balance.CONDEMN = {
-	LIFETIME_DAMAGE_THRESHOLD = 45000, -- unlocks CONDEMN prestige
+	-- FP4 row 41: CONDEMN requires ~45-60 minutes of real progression. The
+	-- damage threshold is calibrated against Slice 2a centre-line damage
+	-- volumes (starter runs deal a few thousand damage; median builds deal
+	-- tens of thousands), and the lifetime-run floor makes the time gate
+	-- hold even for splash-cascade farming. Each level raises every track
+	-- line's level cap by TRACK_CAP_BONUS_PER_LEVEL and unlocks the next
+	-- aura in AURA_IDS.
+	LIFETIME_DAMAGE_THRESHOLD = 750000, -- lifetime damage required per CONDEMN level (level N needs N x this)
+	MIN_LIFETIME_RUNS = 25, -- lifetime runs required per CONDEMN level (~45-60 min of play incl. hub time)
 	MULTIPLIER_PER_LEVEL = 0.25, -- permanent +25% Rubble per level
+	TRACK_CAP_BONUS_PER_LEVEL = 5, -- +5 levels per track line per CONDEMN level (20 -> 25 at Lv1)
+	BASE_TRACK_CAP = 20,
+	AURA_IDS = {
+		"condemn_ember",
+		"condemn_gold",
+		"condemn_crimson",
+		"condemn_azure",
+		"condemn_violet",
+		"condemn_rainbow",
+		"condemn_void",
+		"condemn_starborn",
+		"condemn_apex",
+		"condemn_eternal",
+	},
 }
 
 balance.CONTRACTS = {
@@ -781,7 +829,18 @@ balance.CONTRACTS = {
 balance.COTD = {
 	DAILY_SCORE_THRESHOLD = 3500,
 	DAILY_THRESHOLD_RUBBLE = 250,
+	-- FP4 row 44: participation reward — beat this distance on today's
+	-- Daily Course (once per UTC day) for a flat Rubble burst, tracked on
+	-- the Daily Course end screen.
+	PARTICIPATION_DISTANCE_METERS = 1000,
+	PARTICIPATION_RUBBLE = 500,
 	TOP_10_FLAIR_ID = "flair_cotd_top10",
+}
+
+-- FP4 row 53: FIRST WIN OF THE DAY — the first Race win OR Daily Course run
+-- of each UTC day pays an extra amount equal to that run's payout (2x total).
+balance.FIRST_WIN_OF_DAY = {
+	MULTIPLIER = 2.0,
 }
 
 --------------------------------------------------------------------------------
@@ -1081,6 +1140,19 @@ export type MilestoneDef = {
 }
 
 local milestones: { MilestoneDef } = {
+	-- FP4 rows 42/43: distance ladder 500 -> 1,000 -> 2,000 -> 3,500 ->
+	-- 5,000 -> 10,000m, each paying a tangible Rubble burst (plus exclusive
+	-- cosmetics on the bigger rungs; badgeId stays 0 until Creator Hub).
+	{
+		id = "dist_500",
+		name = "First 500m",
+		metric = "best_distance",
+		target = 500,
+		badgeId = 0,
+		rewardRubble = 50,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+	},
 	{
 		id = "dist_1000",
 		name = "First 1,000m",
@@ -1092,6 +1164,26 @@ local milestones: { MilestoneDef } = {
 		cosmeticId = nil,
 	},
 	{
+		id = "dist_2000",
+		name = "2,000m Club",
+		metric = "best_distance",
+		target = 2000,
+		badgeId = 0,
+		rewardRubble = 300,
+		cosmeticSlot = "skin",
+		cosmeticId = "milestone_pilot",
+	},
+	{
+		id = "dist_3500",
+		name = "3,500m Club",
+		metric = "best_distance",
+		target = 3500,
+		badgeId = 0,
+		rewardRubble = 450,
+		cosmeticSlot = "trail",
+		cosmeticId = "skyline_streak",
+	},
+	{
 		id = "dist_5000",
 		name = "5,000m Club",
 		metric = "best_distance",
@@ -1100,6 +1192,16 @@ local milestones: { MilestoneDef } = {
 		rewardRubble = 500,
 		cosmeticSlot = "trail",
 		cosmeticId = "neon_streak",
+	},
+	{
+		id = "dist_10000",
+		name = "10,000m Apex Legend",
+		metric = "best_distance",
+		target = 10000,
+		badgeId = 0,
+		rewardRubble = 1500,
+		cosmeticSlot = "skin",
+		cosmeticId = "apex_legend",
 	},
 	{
 		id = "cores_100",
@@ -1181,6 +1283,74 @@ balance.SPECIALIZATIONS = {
 balance.SPECIALIZATIONS_BY_ID = {} :: { [string]: SpecializationDef }
 for _, spec in balance.SPECIALIZATIONS do
 	balance.SPECIALIZATIONS_BY_ID[spec.id] = spec
+end
+
+-- FP4 row 47: endgame Rubble sinks for maxed-out players. Rubble (earned in
+-- game, never Robux) buys Master-tier cosmetics only — style, zero power.
+-- Cosmetic Crates grant the first pool cosmetic the player does not own yet
+-- (deterministic, never a dupe charge); Master items are direct purchases.
+export type SinkGrantDef = {
+	slot: string, -- "skin" | "trail" | "shatter_fx" | "audio_fx"
+	id: string,
+}
+
+export type EndgameSinkDef = {
+	id: string,
+	name: string,
+	kind: "crate" | "cosmetic",
+	description: string,
+	costRubble: number,
+	cosmeticSlot: string?,
+	cosmeticId: string?,
+	grantsPool: { SinkGrantDef }?,
+}
+
+balance.ENDGAME_SINKS = {
+	{
+		id = "cosmetic_crate",
+		name = "Master Cosmetic Crate",
+		kind = "crate",
+		description = "Unlocks a Master cosmetic you don't own yet. Style only — zero power!",
+		costRubble = 25000,
+		grantsPool = {
+			{ slot = "skin", id = "void_master" },
+			{ slot = "trail", id = "prism_master" },
+			{ slot = "shatter_fx", id = "master_burst" },
+			{ slot = "audio_fx", id = "master_horn" },
+		},
+	},
+	{
+		id = "master_skin_void",
+		name = "Void Master Skin",
+		kind = "cosmetic",
+		description = "Black-chrome Master skin with glowing seams. Style only — zero power!",
+		costRubble = 75000,
+		cosmeticSlot = "skin",
+		cosmeticId = "void_master",
+	},
+	{
+		id = "master_trail_prism",
+		name = "Prism Master Trail",
+		kind = "cosmetic",
+		description = "Rainbow-prism Master trail. Style only — zero power!",
+		costRubble = 50000,
+		cosmeticSlot = "trail",
+		cosmeticId = "prism_master",
+	},
+	{
+		id = "master_fx_burst",
+		name = "Master Burst Shatter FX",
+		kind = "cosmetic",
+		description = "Golden Master starburst shatter FX. Style only — zero power!",
+		costRubble = 50000,
+		cosmeticSlot = "shatter_fx",
+		cosmeticId = "master_burst",
+	},
+} :: { EndgameSinkDef }
+
+balance.ENDGAME_SINKS_BY_ID = {} :: { [string]: EndgameSinkDef }
+for _, sink in balance.ENDGAME_SINKS do
+	balance.ENDGAME_SINKS_BY_ID[sink.id] = sink
 end
 
 return balance

@@ -159,7 +159,9 @@ function CurrencyFormat.resolveFlyAgainIsCotD(wasCotD: boolean, action: string):
 	return wasCotD
 end
 
-local MILESTONE_GOALS = { 1000, 2500, 5000, 10000 }
+-- FP4 rows 42: distance ladder 500 -> 1,000 -> 2,000 -> 3,500 -> 5,000 -> 10,000m
+-- (mirrors balance.MILESTONES distance rungs used by MetaSystem.getNextDistanceMilestone).
+local MILESTONE_GOALS = { 500, 1000, 2000, 3500, 5000, 10000 }
 
 local function nextMilestoneGoal(distance: number): number
 	for _, goal in MILESTONE_GOALS do

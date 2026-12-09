@@ -37,6 +37,7 @@ export type HubCallbacks = {
 	onClaimDailyLogin: (() -> ())?,
 	onRerollContract: ((number) -> ())?,
 	onEquipCosmetic: ((string, string) -> ())?,
+	onBuyRubbleSink: ((string) -> ())?,
 	onQueueRace: ((string, boolean) -> ())?,
 	onNotice: (string) -> (),
 }
@@ -1010,11 +1011,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			cotdInfo.BackgroundTransparency = 1
 			cotdInfo.Font = UiTheme.FONT_BOLD
 			cotdInfo.Text = string.format(
-				"Your Daily Best: %s pts (%sm)  •  Daily Goal: %s pts → %s  •  %s",
+				"Your Daily Best: %s pts (%sm)  •  Daily Goal: %s pts → %s  •  Beat %sm today +%s  •  %s",
 				UiTheme.formatNumber((profile.CotDBestScore :: number?) or 0),
 				UiTheme.formatNumber((profile.CotDBestDistance :: number?) or 0),
 				UiTheme.formatNumber(balance.COTD.DAILY_SCORE_THRESHOLD),
 				UiTheme.formatRubbleDelta(balance.COTD.DAILY_THRESHOLD_RUBBLE),
+				UiTheme.formatNumber(balance.COTD.PARTICIPATION_DISTANCE_METERS),
+				UiTheme.formatRubbleDelta(balance.COTD.PARTICIPATION_RUBBLE),
 				formatDailyCountdown()
 			)
 			cotdInfo.TextColor3 = C.TEXT_WHITE
@@ -1141,6 +1144,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				{ id = "trails", label = "TRAILS & FX" },
 				{ id = "passes", label = "GAME PASSES" },
 				{ id = "packs", label = "RUBBLE PACKS" },
+				{ id = "sinks", label = "RUBBLE SINKS" },
 				{ id = "daily", label = "DAILY/CODES" },
 			}
 			local tabBar = Instance.new("Frame")
@@ -1432,6 +1436,89 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						giftBtn.Activated:Connect(function()
 							pendingGiftItemId = giftId
 							openDrawer("gift")
+						end)
+					end
+				end
+			elseif selectedShopTab == "sinks" then
+				-- FP4 row 47: endgame Rubble sinks — Master Cosmetic Crate and
+				-- Master cosmetics bought with earned Rubble (never purple:
+				-- purple is reserved for Robux buttons, row 22).
+				for idx, sinkDef in balance.ENDGAME_SINKS do
+					local ownedAll = false
+					if sinkDef.kind == "crate" then
+						ownedAll = true
+						local pool = sinkDef.grantsPool
+						if pool ~= nil then
+							for _, g in pool do
+								if not isCosmeticOwned(g.slot, g.id) then
+									ownedAll = false
+									break
+								end
+							end
+						end
+					else
+						ownedAll = isCosmeticOwned(
+							tostring(sinkDef.cosmeticSlot or ""),
+							tostring(sinkDef.cosmeticId or "")
+						)
+					end
+
+					local card = Instance.new("Frame")
+					card.Name = "RubbleSinkCard"
+					card.LayoutOrder = idx + 1
+					card.Size = UDim2.new(1, 0, 0, 66)
+					card.BackgroundColor3 = C.CARD_DARK
+					card.ZIndex = 19
+					card.Parent = drawerBody
+					UiTheme.styleCard(card, C.GOLD, 10, 1.5)
+
+					local nLbl = Instance.new("TextLabel")
+					nLbl.Size = UDim2.new(0.68, -12, 0, 24)
+					nLbl.Position = UDim2.fromOffset(12, 8)
+					nLbl.BackgroundTransparency = 1
+					nLbl.Font = UiTheme.FONT_DISPLAY
+					nLbl.Text = string.upper(sinkDef.name)
+					nLbl.TextColor3 = C.TEXT_WHITE
+					nLbl.TextSize = 13
+					nLbl.TextXAlignment = Enum.TextXAlignment.Left
+					nLbl.ZIndex = 20
+					nLbl.Parent = card
+
+					local dLbl = Instance.new("TextLabel")
+					dLbl.Size = UDim2.new(0.68, -12, 0, 22)
+					dLbl.Position = UDim2.fromOffset(12, 34)
+					dLbl.BackgroundTransparency = 1
+					dLbl.Font = UiTheme.FONT_BOLD
+					dLbl.Text = sinkDef.description
+					dLbl.TextColor3 = C.GOLD
+					dLbl.TextSize = 12
+					dLbl.TextXAlignment = Enum.TextXAlignment.Left
+					dLbl.ZIndex = 20
+					dLbl.Parent = card
+
+					local bBtn = Instance.new("TextButton")
+					bBtn.Name = "BuyRubbleSinkButton"
+					bBtn.Size = UDim2.new(0.25, -8, 0, 42)
+					bBtn.Position = UDim2.new(0.74, 0, 0.5, -21)
+					bBtn.Font = UiTheme.FONT_DISPLAY
+					bBtn.TextColor3 = C.TEXT_WHITE
+					bBtn.TextSize = 14
+					bBtn.ZIndex = 20
+					bBtn.Parent = card
+					if ownedAll then
+						bBtn.Text = "OWNED"
+						bBtn.Active = false
+						UiTheme.styleButton(bBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+					else
+						bBtn.Text = UiTheme.formatRubble(sinkDef.costRubble)
+						UiTheme.styleButton(bBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+						local sid = sinkDef.id
+						bBtn.Activated:Connect(function()
+							if callbacks.onBuyRubbleSink ~= nil then
+								callbacks.onBuyRubbleSink(sid)
+							else
+								callbacks.onNotice("Rubble sinks opening soon!")
+							end
 						end)
 					end
 				end
@@ -2255,7 +2342,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
 
 			-- Notification badges on GARAGE, SHOP (daily reward), and CONTRACTS (v2.3 Row 40)
+			-- FP4 rows 45/46: the GARAGE badge stays dark when all upgrades are maxed.
 			garageDot.Visible = state.hasAffordableUpgrade == true
+				and state.allUpgradesMaxed ~= true
 			shopDot.Visible = state.dailyLoginAvailable == true
 			local hasContractProg = false
 			if type(profile.ActiveContracts) == "table" then
@@ -2275,7 +2364,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				then profile.LifetimeDamageDealt
 				else 0
 			local reqDmg = math.max(1, balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD * (condemnLv + 1))
-			condemnProgFill.Size = UDim2.fromScale(math.clamp(lifetimeDmg / reqDmg, 0, 1), 1)
+			-- FP4 row 41: the CONDEMN gate is damage AND lifetime runs (~45-60 min).
+			local reqRuns = balance.CONDEMN.MIN_LIFETIME_RUNS * (condemnLv + 1)
+			local lifetimeRuns = math.floor((profile.LifetimeRuns :: number?) or 0)
+			local dmgFrac = math.clamp(lifetimeDmg / reqDmg, 0, 1)
+			local runsFrac = math.clamp(lifetimeRuns / math.max(1, reqRuns), 0, 1)
+			condemnProgFill.Size = UDim2.fromScale(math.min(dmgFrac, runsFrac), 1)
 			condemnBtn.BackgroundColor3 = if canCondemn
 				then Color3.fromRGB(168, 32, 42)
 				else Color3.fromRGB(84, 20, 28)

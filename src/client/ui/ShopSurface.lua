@@ -616,10 +616,16 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			then profile.TrackLevels
 			else TrackSystem.defaultLevels()
 		local rubble = if type(profile.Rubble) == "number" then profile.Rubble else 0
+		-- FP4 row 41: CONDEMN raises every line cap by +5 per level.
+		local condemnLevel = math.floor((profile.CondemnLevel :: number?) or 0)
 		-- v2.3 Row 6/58: Prefer server-calculated stats, falling back to TrackSystem.computeStats
 		local stats = if type(lastState.stats) == "table"
 			then lastState.stats
-			else TrackSystem.computeStats(levels)
+			else TrackSystem.computeStats(
+				levels,
+				profile.ActiveSpecialization :: string?,
+				condemnLevel
+			)
 		local morph = TrackSystem.computeMorph(levels)
 		local sums = stats.trackSums or TrackSystem.getTrackSums(levels)
 		local totalLvl = (sums.engine or 0)
@@ -649,7 +655,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		morphSub.Text = string.format("%s (Tier %d)", morph.chassisName, morph.chassisTier)
 
 		-- FP4 row 31: tier-evolution fill is real total progress / exact total max.
-		local trackMaxTotals = TrackSystem.getTrackMaxSums()
+		local trackMaxTotals = TrackSystem.getTrackMaxSums(condemnLevel)
 		local totalMaxLvl = trackMaxTotals.engine
 			+ trackMaxTotals.hull
 			+ trackMaxTotals.warhead
@@ -741,7 +747,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		end
 
 		-- Update Track Tabs with track-level completion badges (v2.3 Row 71)
-		local trackMaxSums = TrackSystem.getTrackMaxSums() -- FP4 row 29: exact denominators from line definitions
+		local trackMaxSums = TrackSystem.getTrackMaxSums(condemnLevel) -- FP4 row 29: exact denominators from line definitions
 		for trackId, btn in tabButtons do
 			local meta = TRACK_META[trackId]
 			local sVal = if trackId == "engine"
@@ -822,7 +828,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			if line.trackId == selectedTrack then
 				order += 1
 				local curLvl = levels[line.id] or 0
-				local cost = TrackSystem.getUpgradeCost(line.id, curLvl)
+				local cost = TrackSystem.getUpgradeCost(line.id, curLvl, condemnLevel)
 				local isMaxed = cost == nil
 				local maxPreview = TrackSystem.computeBuyMaxPreview(profile, line.id)
 

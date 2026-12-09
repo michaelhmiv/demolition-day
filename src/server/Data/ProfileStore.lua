@@ -25,6 +25,7 @@
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local ProfileCore = require(script.Parent.ProfileCore)
 
@@ -32,7 +33,11 @@ type ProfileData = ProfileCore.ProfileData
 
 local ProfileStore = {}
 
-local STORE_NAME = "PlayerData"
+-- FP4 row 55 segregation: Studio dev-test sessions write to a separate
+-- store so inflated test profiles can never masquerade as live launch data.
+-- The published place (IsStudio false) keeps "PlayerData"; leaderboards
+-- already segregate the same way in GameServer.
+local STORE_NAME = if RunService:IsStudio() then "PlayerData_DevTest" else "PlayerData"
 local AUTOSAVE_SECONDS = 120
 local CLAIM_ATTEMPTS = 4
 local SAVE_ATTEMPTS = 3
@@ -219,6 +224,65 @@ local function saveAllAndRelease()
 	while remaining > 0 do
 		task.wait()
 	end
+end
+
+--[[
+	FP4 row 55: guarded dev-test wipe EXECUTOR. MECHANISM ONLY -- nothing in
+	game code calls this (no remote, no UI, no startup path). At the Public
+	flip the supervisor calls it once, from a server script context, with an
+	explicit list of dev-tester userIds (DataStores cannot be enumerated),
+	the exact ProfileCore.WIPE_CONFIRMATION_PHRASE, and optionally the
+	leaderboard OrderedDataStore names to clear for those same userIds.
+	Any other confirmation refuses BEFORE any DataStore call is made.
+	Returns (executed, reason, profilesRemoved).
+]]
+function ProfileStore.executeDevDataWipe(
+	userIds: { number },
+	confirmation: any,
+	orderedStoreNames: { string }?
+): (boolean, string, number)
+	if not ProfileCore.authorizeDevDataWipe(confirmation) then
+		return false, "guard_not_met", 0
+	end
+	local removed = 0
+	for _, userId in userIds do
+		local key = "Player_" .. tostring(userId)
+		local ok, err = pcall(function()
+			store:RemoveAsync(key)
+		end)
+		if ok then
+			removed += 1
+		else
+			warn(string.format("[ProfileStore] dev wipe failed for %s: %s", key, tostring(err)))
+		end
+	end
+	if orderedStoreNames ~= nil then
+		for _, storeName in orderedStoreNames do
+			local okStore, ordered = pcall(function()
+				return DataStoreService:GetOrderedDataStore(storeName)
+			end)
+			if okStore and ordered ~= nil then
+				local orderedStore = ordered :: OrderedDataStore
+				for _, userId in userIds do
+					local key = "Player_" .. tostring(userId)
+					local ok, err = pcall(function()
+						orderedStore:RemoveAsync(key)
+					end)
+					if not ok then
+						warn(
+							string.format(
+								"[ProfileStore] leaderboard wipe failed for %s in %s: %s",
+								key,
+								storeName,
+								tostring(err)
+							)
+						)
+					end
+				end
+			end
+		end
+	end
+	return true, "ok", removed
 end
 
 -- Wire the lifecycle: load on join, save on leave and on shutdown, plus a

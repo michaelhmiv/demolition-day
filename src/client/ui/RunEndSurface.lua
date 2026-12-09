@@ -17,6 +17,7 @@ local TweenService = game:GetService("TweenService")
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local MetaSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MetaSystem"))
 
 local UiTheme = require(script.Parent.UiTheme)
 
@@ -906,8 +907,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				highlightBadge.Visible = false
 			end
 
-			local distRubble = math.floor(dist * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER + 0.5)
-			local dmgRubble = math.floor(dmg * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
+			-- FP4 rows 50/51: ledger lines quote the server's exact breakdown
+			-- (band-attributed damage at 100 dmg = 1 RBL base, band distance).
+			local distRubble = if type(summary.distanceRubble) == "number"
+				then summary.distanceRubble
+				else math.floor(dist * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER + 0.5)
+			local dmgRubble = if type(summary.damageRubble) == "number"
+				then summary.damageRubble
+				else math.floor(dmg * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
 			local coresSmashed = if type(summary.coresDestroyed) == "number"
 				then summary.coresDestroyed
 				else 0
@@ -916,7 +923,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				UiTheme.formatNumber(dist),
 				UiTheme.formatRubbleDelta(distRubble)
 			)
-			dmgLeft.Text = string.format("Damage Dealt (Max Chain %dx)", maxChain)
+			dmgLeft.Text = string.format("Damage (Chain %dx, 100=1 RBL)", maxChain)
+			dmgLeft.TextScaled = true
 			dmgRight.Text = string.format(
 				"%s  (%s)",
 				UiTheme.formatNumber(dmg),
@@ -929,25 +937,96 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					and type(profile.CondemnMultiplier) == "number"
 				then profile.CondemnMultiplier
 				else 1.0
-			local friendTag = if res.friendBonusActive == true then " +10% FRIEND" else ""
-			multRight.Text = string.format("%.2fx%s", condMult, friendTag)
+			local friendTag = ""
+			if res.friendBonusActive == true then
+				local pct = if type(res.friendBonusPercent) == "number"
+					then math.floor(res.friendBonusPercent)
+					else math.floor((balance.PAYOUT.FRIEND_BONUS_MULT - 1.0) * 100 + 0.5)
+				friendTag = string.format(" +%d%% PLAY WITH FRIENDS", pct)
+			end
+			local firstWinTag = if type(res.firstWinBonusRubble) == "number"
+					and res.firstWinBonusRubble > 0
+				then " FIRST WIN 2x!"
+				else ""
+			multRight.Text = string.format("%.2fx%s%s", condMult, friendTag, firstWinTag)
 
 			-- Next Milestone bar (v2.3 Row 243)
 			local bestD = if profile ~= nil and type(profile.BestDistance) == "number"
 				then math.max(dist, profile.BestDistance)
 				else dist
-			local nextGoal = if bestD < 1000 then 1000 elseif bestD < 5000 then 5000 else 10000
-			local rewardName = if nextGoal == 1000
-				then "+150 RBL Badge"
-				elseif nextGoal == 5000 then "Neon Trail"
-				else "Apex Legend"
-			milestoneLbl.Text = string.format(
-				"NEXT MILESTONE: %sm / %sm → %s",
-				UiTheme.formatNumber(bestD),
-				UiTheme.formatNumber(nextGoal),
-				rewardName
-			)
-			milestoneBarFill.Size = UDim2.fromScale(math.clamp(bestD / nextGoal, 0, 1), 1)
+			-- FP4 rows 42/43/44: Daily Course runs track today's participation
+			-- reward in this box; normal runs show the real distance ladder
+			-- (or the milestone just unlocked by this run).
+			if lastWasCotD then
+				local bestToday = if type(res.cotdBestDistanceToday) == "number"
+					then res.cotdBestDistanceToday
+					elseif
+						profile ~= nil and type(profile.CotDBestDistance) == "number"
+					then profile.CotDBestDistance
+					else dist
+				local partDist = if type(res.cotdParticipationDistance) == "number"
+					then res.cotdParticipationDistance
+					else balance.COTD.PARTICIPATION_DISTANCE_METERS
+				local partRubble = if type(res.cotdParticipationRubble) == "number"
+					then res.cotdParticipationRubble
+					else balance.COTD.PARTICIPATION_RUBBLE
+				local partClaimed = (
+					type(res.cotdParticipationReward) == "number"
+					and res.cotdParticipationReward > 0
+				) or bestToday >= partDist
+				if partClaimed then
+					milestoneLbl.Text = string.format(
+						"DAILY COURSE TODAY: %sm / %sm — +%s RBL CLAIMED",
+						UiTheme.formatNumber(bestToday),
+						UiTheme.formatNumber(partDist),
+						UiTheme.formatNumber(partRubble)
+					)
+				else
+					milestoneLbl.Text = string.format(
+						"DAILY COURSE TODAY: %sm / %sm — Beat %sm today for +%s RBL!",
+						UiTheme.formatNumber(bestToday),
+						UiTheme.formatNumber(partDist),
+						UiTheme.formatNumber(partDist),
+						UiTheme.formatNumber(partRubble)
+					)
+				end
+				milestoneBarFill.Size =
+					UDim2.fromScale(math.clamp(bestToday / math.max(1, partDist), 0, 1), 1)
+			elseif type(res.newMilestones) == "table" and #res.newMilestones > 0 then
+				local ms = res.newMilestones[1]
+				local msName = if type(ms) == "table" and type(ms.name) == "string"
+					then ms.name
+					else "Milestone"
+				local msReward = if type(ms) == "table"
+						and type(ms.rewardRubble) == "number"
+					then ms.rewardRubble
+					else 0
+				milestoneLbl.Text = string.format(
+					"MILESTONE UNLOCKED: %s (+%s RBL)!",
+					msName,
+					UiTheme.formatNumber(msReward)
+				)
+				milestoneBarFill.Size = UDim2.fromScale(1, 1)
+			else
+				local nextMs = MetaSystem.getNextDistanceMilestone(bestD)
+				if nextMs ~= nil then
+					milestoneLbl.Text = string.format(
+						"NEXT MILESTONE: %sm / %sm — %s (+%s RBL)",
+						UiTheme.formatNumber(bestD),
+						UiTheme.formatNumber(nextMs.target),
+						nextMs.name,
+						UiTheme.formatNumber(nextMs.rewardRubble)
+					)
+					milestoneBarFill.Size =
+						UDim2.fromScale(math.clamp(bestD / nextMs.target, 0, 1), 1)
+				else
+					milestoneLbl.Text = string.format(
+						"APEX LEGEND: %sm flown — 10,000m+ Club!",
+						UiTheme.formatNumber(bestD)
+					)
+					milestoneBarFill.Size = UDim2.fromScale(1, 1)
+				end
+			end
 
 			-- Fix Pass 4 rows 9/10: 2x THIS RUN shown ONLY on genuinely standout
 			-- runs, its bonus is locked to the final post-multiplier total
@@ -971,9 +1050,15 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 			populateContracts(profile, res.contractCompletions, res.activeContracts)
 
-			local canUpgrade = res.hasAffordableUpgrade == true
+			-- FP4 rows 45/46: never light UPGRADE READY! for a maxed player.
+			local canUpgrade = res.hasAffordableUpgrade == true and res.allUpgradesMaxed ~= true
 			local isFirstEnd = summary.isFirstRun == true
-			upgradePill.Visible = canUpgrade or isFirstEnd
+			upgradePill.Visible = canUpgrade
+				or (
+					isFirstEnd
+					and res.allUpgradesMaxed ~= true
+					and res.hasPurchasableUpgrade ~= false
+				)
 			upgradePill.Text = if isFirstEnd then "▼ TAP TO UPGRADE!" else "● UPGRADE READY!"
 			hubSub.Text = if canUpgrade then "Upgrade Ready in Garage!" else "Rocket Garage & Hub"
 

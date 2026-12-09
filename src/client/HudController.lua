@@ -312,7 +312,11 @@ function HudController.init()
 		onGoHubUpgrades = function()
 			isRunEndVisible = false
 			FlightController.onReturnToHub()
-			if latestState ~= nil and latestState.hasAffordableUpgrade == true then
+			if
+				latestState ~= nil
+				and latestState.hasAffordableUpgrade == true
+				and latestState.allUpgradesMaxed ~= true
+			then
 				updateSettingsVisibility(false)
 				if hub ~= nil then
 					hub.setVisible(false)
@@ -533,6 +537,35 @@ function HudController.init()
 				end)
 				if ok and type(res) == "table" and res.ok then
 					HudController.showServerCallout("Cosmetic equipped!")
+				end
+			end)
+		end,
+		onBuyRubbleSink = function(sinkId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "buy_rubble_sink",
+						sinkId = sinkId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					HudController.showServerCallout(
+						string.format(
+							"MASTER COSMETIC UNLOCKED: %s!",
+							tostring(res.data.cosmeticId or "cosmetic")
+						)
+					)
+				else
+					local reason = if type(res) == "table" then tostring(res.reason) else "failed"
+					if reason == "insufficient_rubble" then
+						HudController.showServerCallout(
+							"Not enough Rubble yet — keep demolishing!"
+						)
+					elseif reason == "already_owned" or reason == "all_owned" then
+						HudController.showServerCallout("You already own that Master cosmetic!")
+					else
+						HudController.showServerCallout("Sink purchase failed: " .. reason)
+					end
 				end
 			end)
 		end,

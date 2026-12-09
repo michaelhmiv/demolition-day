@@ -132,6 +132,7 @@ function RaceCore.createMatch(
 			userId: number,
 			name: string,
 			levels: TrackSystem.TrackLevels?,
+			condemnLevel: number?,
 		}
 	},
 	now: number
@@ -168,7 +169,8 @@ function RaceCore.createMatch(
 		local useLoaner = not openBuilds or p.levels == nil
 		local effectiveLevels = if openBuilds and p.levels ~= nil then p.levels else loanerLevels
 
-		local run = RunCore.createRun(idx, seed, effectiveLevels, false, useLoaner)
+		local run =
+			RunCore.createRun(idx, seed, effectiveLevels, false, useLoaner, nil, p.condemnLevel)
 		-- Share the exact same authoritative segments map
 		run.segments = match.segments
 
@@ -403,6 +405,25 @@ function RaceCore.getStandings(match: RaceMatch): {
 		individual = indiv,
 		teams = teams,
 	}
+end
+
+-- FP4 row 53: a race "win" is FFA rank 1, or membership on the winning 2v2
+-- team (with a positive team score). Used for FIRST WIN OF THE DAY.
+function RaceCore.isRaceWin(match: RaceMatch, userId: number): boolean
+	local standings = RaceCore.getStandings(match)
+	if match.mode == "team_2v2" then
+		local racer = match.racers[userId]
+		if racer == nil or #standings.teams == 0 then
+			return false
+		end
+		return standings.teams[1].teamId == racer.teamId and standings.teams[1].score > 0
+	end
+	for _, row in standings.individual do
+		if row.userId == userId then
+			return row.rank == 1 and row.score > 0
+		end
+	end
+	return false
 end
 
 -- Placement Bonuses (Row 30): normal run Rubble + 1st/2nd/3rd FFA or Winning Team 2v2 bonus

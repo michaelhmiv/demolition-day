@@ -57,6 +57,8 @@ export type RocketStats = {
 	behaviors: { [string]: boolean },
 	-- FP4 rows 39/40: normalized active specialization id ("" = none)
 	specializationId: string,
+	-- FP4 row 41: CONDEMN level whose cap bonus shaped these stats (0 = none)
+	condemnLevel: number,
 	-- Track level sums
 	trackSums: { engine: number, hull: number, warhead: number, guidance: number },
 	totalLevel: number,
@@ -84,13 +86,29 @@ function TrackSystem.defaultLevels(): TrackLevels
 	return levels
 end
 
-function TrackSystem.cloneLevels(levels: TrackLevels?): TrackLevels
+-- FP4 row 41: effective level cap for a line = base cap (20) + 5 per
+-- CONDEMN level (bonus capped at +50). All lines share the same base cap.
+function TrackSystem.getEffectiveLineMaxLevel(lineId: string, condemnLevel: number?): number
+	local line = balance.UPGRADE_LINES_BY_ID[lineId]
+	if line == nil then
+		return 0
+	end
+	local lv = math.max(0, math.floor(condemnLevel or 0))
+	local bonus = math.min(50, lv * balance.CONDEMN.TRACK_CAP_BONUS_PER_LEVEL)
+	return line.maxLevel + bonus
+end
+
+function TrackSystem.cloneLevels(levels: TrackLevels?, condemnLevel: number?): TrackLevels
 	local out = TrackSystem.defaultLevels()
 	if type(levels) == "table" then
 		for _, line in balance.UPGRADE_LINES do
 			local raw = levels[line.id]
 			if type(raw) == "number" and raw == raw and raw ~= math.huge and raw ~= -math.huge then
-				out[line.id] = math.clamp(math.floor(raw), 0, line.maxLevel)
+				out[line.id] = math.clamp(
+					math.floor(raw),
+					0,
+					TrackSystem.getEffectiveLineMaxLevel(line.id, condemnLevel)
+				)
 			end
 		end
 	end
@@ -102,7 +120,14 @@ end
 -- 25,000 / 120,000 at levels 1/5/10/15/20) and interpolates geometrically
 -- between anchors. Other lines scale by (baseCost / 35).
 function TrackSystem.anchorCostForLevel(nextLevel: number): number
-	local lvl = math.clamp(math.floor(nextLevel), 1, 20)
+	-- FP4 row 41: CONDEMN-raised caps (21+) continue the Lv15->Lv20 geometric
+	-- slope (25,000 -> 120,000 per 5 levels) instead of clamping at Lv20.
+	local rawLvl = math.floor(nextLevel)
+	if rawLvl > 20 then
+		local cappedLvl = math.min(rawLvl, 60)
+		return math.floor(120000 * ((120000 / 25000) ^ ((cappedLvl - 20) / 5)) + 0.5)
+	end
+	local lvl = math.clamp(rawLvl, 1, 20)
 	local anchors = balance.UPGRADE_COST_ANCHORS
 	for i = 1, #anchors - 1 do
 		local a = anchors[i]
@@ -118,13 +143,18 @@ function TrackSystem.anchorCostForLevel(nextLevel: number): number
 	return anchors[#anchors].cost
 end
 
-function TrackSystem.getUpgradeCost(lineId: string, currentLevel: number): number?
+function TrackSystem.getUpgradeCost(
+	lineId: string,
+	currentLevel: number,
+	condemnLevel: number?
+): number?
 	local line = balance.UPGRADE_LINES_BY_ID[lineId]
 	if line == nil then
 		return nil
 	end
-	local lvl = math.clamp(math.floor(currentLevel), 0, line.maxLevel)
-	if lvl >= line.maxLevel then
+	local effectiveMax = TrackSystem.getEffectiveLineMaxLevel(lineId, condemnLevel)
+	local lvl = math.clamp(math.floor(currentLevel), 0, effectiveMax)
+	if lvl >= effectiveMax then
 		return nil
 	end
 	local scale = line.baseCost / 35
@@ -133,7 +163,7 @@ end
 
 -- FP4 row 29: exact per-track denominators for the Garage tab counters,
 -- derived from the line definitions (never hard-coded in the UI).
-function TrackSystem.getTrackMaxSums(): {
+function TrackSystem.getTrackMaxSums(condemnLevel: number?): {
 	engine: number,
 	hull: number,
 	warhead: number,
@@ -141,14 +171,15 @@ function TrackSystem.getTrackMaxSums(): {
 }
 	local maxes = { engine = 0, hull = 0, warhead = 0, guidance = 0 }
 	for _, line in balance.UPGRADE_LINES do
+		local cap = TrackSystem.getEffectiveLineMaxLevel(line.id, condemnLevel)
 		if line.trackId == "engine" then
-			maxes.engine += line.maxLevel
+			maxes.engine += cap
 		elseif line.trackId == "hull" then
-			maxes.hull += line.maxLevel
+			maxes.hull += cap
 		elseif line.trackId == "warhead" then
-			maxes.warhead += line.maxLevel
+			maxes.warhead += cap
 		elseif line.trackId == "guidance" then
-			maxes.guidance += line.maxLevel
+			maxes.guidance += cap
 		end
 	end
 	return maxes
@@ -211,8 +242,12 @@ function TrackSystem.getUnlockedBehaviors(levels: TrackLevels): { [string]: bool
 	return unlocked
 end
 
-function TrackSystem.computeStats(levels: TrackLevels, specializationId: string?): RocketStats
-	local clean = TrackSystem.cloneLevels(levels)
+function TrackSystem.computeStats(
+	levels: TrackLevels,
+	specializationId: string?,
+	condemnLevel: number?
+): RocketStats
+	local clean = TrackSystem.cloneLevels(levels, condemnLevel)
 	local sums = TrackSystem.getTrackSums(clean)
 	local behaviors = TrackSystem.getUnlockedBehaviors(clean)
 	local totalLevel = sums.engine + sums.hull + sums.warhead + sums.guidance
@@ -353,6 +388,7 @@ function TrackSystem.computeStats(levels: TrackLevels, specializationId: string?
 		airBrakeFuelCostMult = airBrakeFuelCostMult,
 		behaviors = behaviors,
 		specializationId = specId,
+		condemnLevel = math.max(0, math.floor(condemnLevel or 0)),
 		trackSums = sums,
 		totalLevel = totalLevel,
 	}
@@ -408,8 +444,9 @@ function TrackSystem.tryUpgradeLine(
 	if type(profile.TrackLevels) ~= "table" then
 		profile.TrackLevels = TrackSystem.defaultLevels()
 	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
 	local currentLvl = math.floor((profile.TrackLevels[lineId] :: number?) or 0)
-	local cost = TrackSystem.getUpgradeCost(lineId, currentLvl)
+	local cost = TrackSystem.getUpgradeCost(lineId, currentLvl, condemnLevel)
 	if cost == nil then
 		return false, "max_level", 0
 	end
@@ -435,10 +472,12 @@ function TrackSystem.computeBuyMaxPreview(
 	if line == nil then
 		return { levelsToBuy = 0, totalCost = 0, targetLevel = 0 }
 	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local effectiveMax = TrackSystem.getEffectiveLineMaxLevel(lineId, condemnLevel)
 	local currentLvl = 0
 	if type(profile.TrackLevels) == "table" then
 		currentLvl =
-			math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
+			math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, effectiveMax)
 	end
 	local rubble = if type(profile.Rubble) == "number" and profile.Rubble == profile.Rubble
 		then math.max(0, math.floor(profile.Rubble))
@@ -446,8 +485,8 @@ function TrackSystem.computeBuyMaxPreview(
 	local simLvl = currentLvl
 	local totalCost = 0
 	local bought = 0
-	while simLvl < line.maxLevel do
-		local nextCost = TrackSystem.getUpgradeCost(lineId, simLvl)
+	while simLvl < effectiveMax do
+		local nextCost = TrackSystem.getUpgradeCost(lineId, simLvl, condemnLevel)
 		if nextCost == nil or (totalCost + nextCost) > rubble then
 			break
 		end
@@ -474,14 +513,16 @@ function TrackSystem.tryUpgradeLineMax(
 	if type(profile.TrackLevels) ~= "table" then
 		profile.TrackLevels = TrackSystem.defaultLevels()
 	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local effectiveMax = TrackSystem.getEffectiveLineMaxLevel(lineId, condemnLevel)
 	local currentLvl =
-		math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
-	if currentLvl >= line.maxLevel then
+		math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, effectiveMax)
+	if currentLvl >= effectiveMax then
 		return false, "max_level", 0, 0
 	end
 	local preview = TrackSystem.computeBuyMaxPreview(profile, lineId)
 	if preview.levelsToBuy <= 0 then
-		local singleCost = TrackSystem.getUpgradeCost(lineId, currentLvl) or 0
+		local singleCost = TrackSystem.getUpgradeCost(lineId, currentLvl, condemnLevel) or 0
 		return false, "insufficient_rubble", singleCost, 0
 	end
 	local rubble = (profile.Rubble :: number?) or 0

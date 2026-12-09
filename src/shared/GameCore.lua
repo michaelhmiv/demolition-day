@@ -75,6 +75,7 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	UpgradeLine = 0.03,
 	SelectLoadout = 0.1,
 	SelectSpecialization = 0.1,
+	BuyRubbleSink = 0.15,
 	SaveLoadout = 0.15,
 	Condemn = 0.5,
 	RedeemCode = 0.25,
@@ -245,7 +246,8 @@ function GameCore.handleStartRun(
 		session.profile.TrackLevels,
 		isFirstRun,
 		isCotD,
-		activeSpec
+		activeSpec,
+		math.floor((session.profile.CondemnLevel :: number?) or 0) -- FP4 row 41: CONDEMN track caps
 	)
 	session.activeRun = run
 	session.notifiedContracts = {}
@@ -281,6 +283,13 @@ function GameCore.handleStartRun(
 			trackLevels = session.profile.TrackLevels,
 			equippedSkin = (session.profile.EquippedSkin :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
+			condemnAuraId = MetaSystem.getCondemnAuraId(
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel(
+				"tank_capacity",
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
 		}
 end
@@ -426,7 +435,7 @@ function GameCore.handleFlightIntent(
 	end
 	local estimatedRubble = math.floor(
 		RunCore.computeDamageRubble(run) -- FP4 row 27: band-attributed, matches settlement
-			+ run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER
+			+ RunCore.computeDistanceRubble(run) -- FP4 row 50: band-attributed distance stream
 			+ run.bankedScorePickups
 			+ 0.5
 	)
@@ -663,6 +672,13 @@ function GameCore.handleSettleRun(
 	end
 
 	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	-- FP4 row 53: fold the FIRST WIN OF THE DAY bonus into the settled total
+	-- so the Run Complete odometer, the 2x-This-Run bonus lock, telemetry,
+	-- and the profile ledger all quote the same final number. (MetaSystem
+	-- already credited original + bonus to the profile.)
+	if metaResult.firstWinBonusRubble > 0 then
+		summary.finalRubble += metaResult.firstWinBonusRubble
+	end
 	session.lastRunSummary = summary
 	session.lastRunId = summary.runId
 
@@ -724,6 +740,17 @@ function GameCore.handleSettleRun(
 			contractCompletions = metaResult.contractCompletions,
 			contractStreakBonus = metaResult.contractStreakBonus,
 			cotdThresholdReward = metaResult.cotdThresholdReward,
+			cotdParticipationReward = metaResult.cotdParticipationReward,
+			cotdBestDistanceToday = metaResult.cotdBestDistanceToday,
+			cotdParticipationDistance = balance.COTD.PARTICIPATION_DISTANCE_METERS,
+			cotdParticipationRubble = balance.COTD.PARTICIPATION_RUBBLE,
+			firstWinBonusRubble = metaResult.firstWinBonusRubble,
+			hasPurchasableUpgrade = metaResult.hasPurchasableUpgrade,
+			allUpgradesMaxed = metaResult.allUpgradesMaxed,
+			friendBonusMult = if hasFriendBonus then balance.PAYOUT.FRIEND_BONUS_MULT else 1.0,
+			friendBonusPercent = if hasFriendBonus
+				then math.floor((balance.PAYOUT.FRIEND_BONUS_MULT - 1.0) * 100 + 0.5)
+				else 0,
 			newMilestones = metaResult.newMilestones,
 			activeContracts = session.profile.ActiveContracts,
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
@@ -778,7 +805,8 @@ function GameCore.handleUpgradeLine(
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
 			stats = TrackSystem.computeStats(
 				session.profile.TrackLevels,
-				session.profile.ActiveSpecialization :: string?
+				session.profile.ActiveSpecialization :: string?,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
 			),
 			specializationId = TrackSystem.normalizeSpecializationId(
 				session.profile.ActiveSpecialization :: string?
@@ -875,7 +903,11 @@ function GameCore.handleSelectSpecialization(
 		{
 			specializationId = wanted,
 			activeSlot = slot,
-			stats = TrackSystem.computeStats(session.profile.TrackLevels, wanted),
+			stats = TrackSystem.computeStats(
+				session.profile.TrackLevels,
+				wanted,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
 		}
 end
 
@@ -909,6 +941,8 @@ function GameCore.handleCondemn(
 		{
 			condemnLevel = newLevel,
 			condemnMultiplier = session.profile.CondemnMultiplier,
+			condemnAuraId = MetaSystem.getCondemnAuraId(newLevel),
+			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel("tank_capacity", newLevel),
 		}
 end
 
@@ -1053,6 +1087,39 @@ function GameCore.handleSpectateTarget(
 			targetUserId = targetId,
 			targetCourseIndex = targetSession.courseIndex,
 			targetName = targetSession.name,
+		}
+end
+
+-- FP4 row 47: endgame Rubble sink purchase (Master Cosmetic Crate / Master
+-- cosmetics). Rubble only, zero power; validated against balance.ENDGAME_SINKS.
+function GameCore.handleBuyRubbleSink(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.sinkId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "BuyRubbleSink", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, grant = MetaSystem.purchaseEndgameSink(session.profile, payload.sinkId)
+	if not ok or grant == nil then
+		return false, reason, nil
+	end
+	return true,
+		"ok",
+		{
+			sinkId = grant.sinkId,
+			cosmeticSlot = grant.cosmeticSlot,
+			cosmeticId = grant.cosmeticId,
+			costRubble = grant.costRubble,
+			rubble = session.profile.Rubble,
 		}
 end
 

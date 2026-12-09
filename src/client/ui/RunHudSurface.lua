@@ -1204,7 +1204,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local winDur = if type(state.chainWindowDuration) == "number"
 					and state.chainWindowDuration > 0
 				then state.chainWindowDuration
-				else 2.8
+				else 2.5 -- FP4 row 49: strict 2.5s drain (server sends the real duration)
 			if chain > 1 then
 				chainBadge.Visible = true
 				chainText.Text = string.format("%dx CHAIN!", chain)

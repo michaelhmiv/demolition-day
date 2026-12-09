@@ -536,7 +536,11 @@ function DamageModel.applyImpact(
 		end
 	end
 
-	local safeChain = math.max(1, chainMultiplier)
+	-- FP4 row 49: server-side chain cap — 5x, or 8x on the Pinball Core.
+	local chainCap = if stats.specializationId == "pinball"
+		then balance.DESTRUCTION_CHAIN.RICOCHET_CORE_MAX_MULT
+		else balance.DESTRUCTION_CHAIN.BASE_MAX_MULT
+	local safeChain = math.max(1, math.min(chainMultiplier, chainCap))
 	return {
 		appliedDamage = appliedDamage,
 		effectiveScoreDamage = scoreDamage * safeChain,

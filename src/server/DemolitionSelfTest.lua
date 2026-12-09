@@ -1135,6 +1135,159 @@ local function checkV24EconomyRebalance(): SelfTest.CheckResult
 	}
 end
 
+-- Fix Pass 4 Section 2 part 2 (rows 41-55): CONDEMN time gate + caps/auras,
+-- milestone ladder, CotD participation, maxed-pill suppression, Rubble
+-- sinks, Core band multipliers, chain caps, clean damage ratio, friends
+-- 1.15x, first-win-of-day, and the guarded dev-wipe mechanism.
+local function checkV24EconomyRebalance2(): SelfTest.CheckResult
+	local name = "FP4 Economy Rebalance Pt2 (rows 41-55)"
+	if balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD ~= 750000 then
+		return { name = name, passed = false, detail = "condemn damage threshold must be 750,000" }
+	end
+	if balance.CONDEMN.MIN_LIFETIME_RUNS ~= 25 then
+		return { name = name, passed = false, detail = "condemn runs floor must be 25" }
+	end
+	local gateProfile = ProfileCore.defaultData()
+	gateProfile.LifetimeDamageDealt = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD
+	gateProfile.LifetimeRuns = balance.CONDEMN.MIN_LIFETIME_RUNS - 1
+	if MetaSystem.canCondemn(gateProfile) then
+		return { name = name, passed = false, detail = "condemn unlocked on damage alone" }
+	end
+	gateProfile.LifetimeRuns = balance.CONDEMN.MIN_LIFETIME_RUNS
+	if not MetaSystem.canCondemn(gateProfile) then
+		return { name = name, passed = false, detail = "condemn gate must open at damage + runs" }
+	end
+	local okCondemn, _, condemnLvl = MetaSystem.tryCondemn(gateProfile)
+	if not okCondemn or condemnLvl ~= 1 or gateProfile.CondemnAuraId ~= "condemn_ember" then
+		return { name = name, passed = false, detail = "condemn level 1 aura grant failed" }
+	end
+	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 25 then
+		return { name = name, passed = false, detail = "condemn 1 cap must be 25" }
+	end
+	local costBeyond = TrackSystem.getUpgradeCost("tank_capacity", 20, 1)
+	if costBeyond == nil or 120000 >= costBeyond then
+		return { name = name, passed = false, detail = "level 21 cost must exceed the Lv20 anchor" }
+	end
+
+	local nextMs = MetaSystem.getNextDistanceMilestone(7490)
+	if nextMs == nil or nextMs.target ~= 10000 then
+		return { name = name, passed = false, detail = "next milestone after 7490m must be 10,000m" }
+	end
+
+	local cotdProfile = ProfileCore.defaultData()
+	local cotdSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 4242,
+		endReason = "fuel",
+		distance = 1200,
+		elapsed = 40,
+		damageDealt = 500,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 10,
+		glassBroken = 0,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 0,
+		explosivesDetonated = 0,
+		tankersDestroyed = 0,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 10,
+		baseRubble = 100,
+		finalRubble = 100,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
+		isCotD = true,
+		isFirstRun = false,
+	}
+	local _, cotdTotal, cotdPart = MetaSystem.settleCotD(cotdProfile, "2026-12-09", cotdSummary)
+	if cotdPart ~= 500 or cotdTotal ~= 500 or cotdProfile.Rubble ~= 500 then
+		return { name = name, passed = false, detail = "CotD participation reward failed" }
+	end
+
+	local maxedProfile = ProfileCore.defaultData()
+	for lineId in maxedProfile.TrackLevels do
+		maxedProfile.TrackLevels[lineId] = 20
+	end
+	maxedProfile.Rubble = 10000000
+	if
+		MetaSystem.hasPurchasableUpgrade(maxedProfile)
+		or MetaSystem.hasAffordableUpgrade(maxedProfile)
+	then
+		return {
+			name = name,
+			passed = false,
+			detail = "maxed profile still reports purchasable upgrades",
+		}
+	end
+
+	local sinkProfile = ProfileCore.defaultData()
+	sinkProfile.Rubble = 100000
+	local okSink, _, sinkGrant = MetaSystem.purchaseEndgameSink(sinkProfile, "cosmetic_crate")
+	if not okSink or sinkGrant == nil or sinkGrant.cosmeticId ~= "void_master" then
+		return { name = name, passed = false, detail = "cosmetic crate grant failed" }
+	end
+	local okDupe = MetaSystem.purchaseEndgameSink(sinkProfile, "master_skin_void")
+	if okDupe then
+		return { name = name, passed = false, detail = "sink dupe purchase was charged" }
+	end
+
+	if balance.PAYOUT.CORE_BAND_MULT.band_4_abyss ~= 8 then
+		return { name = name, passed = false, detail = "band 4 core multiplier must be 8x" }
+	end
+	if
+		RunCore.computeChainMultiplier(50) ~= 5
+		or RunCore.computeChainMultiplier(50, "pinball") ~= 8
+	then
+		return { name = name, passed = false, detail = "chain caps must be 5x base / 8x pinball" }
+	end
+	if math.abs(balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - 2.5) > 0.001 then
+		return { name = name, passed = false, detail = "chain window must be strict 2.5s" }
+	end
+	if math.abs(balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE - 0.01) > 0.0001 then
+		return {
+			name = name,
+			passed = false,
+			detail = "damage rate must be exactly 100 dmg = 1 RBL",
+		}
+	end
+	if math.abs(balance.PAYOUT.FRIEND_BONUS_MULT - 1.15) > 0.001 then
+		return { name = name, passed = false, detail = "friend bonus must be 1.15x" }
+	end
+
+	local fwProfile = ProfileCore.defaultData()
+	local fwOk, fwBonus = MetaSystem.claimFirstWinOfDay(fwProfile, "2026-12-09", 300)
+	local fwAgain = MetaSystem.claimFirstWinOfDay(fwProfile, "2026-12-09", 300)
+	if not fwOk or fwBonus ~= 300 or fwAgain or fwProfile.Rubble ~= 300 then
+		return { name = name, passed = false, detail = "first-win-of-day must pay once per day" }
+	end
+
+	if not ProfileCore.authorizeDevDataWipe(ProfileCore.WIPE_CONFIRMATION_PHRASE) then
+		return { name = name, passed = false, detail = "wipe guard must accept the exact phrase" }
+	end
+	if ProfileCore.authorizeDevDataWipe("wipe it") then
+		return { name = name, passed = false, detail = "wipe guard accepted a wrong phrase" }
+	end
+	local residue = ProfileCore.defaultData()
+	residue.Rubble = 65170
+	residue.BestDistance = 7490
+	residue.BestScore = 176915
+	local wipePlan = ProfileCore.planDevDataWipe({ [42] = residue })
+	if #wipePlan ~= 1 or wipePlan[1] ~= 42 or residue.Rubble ~= 65170 then
+		return { name = name, passed = false, detail = "dev-wipe dry-run plan failed" }
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "condemn gate/caps/auras, milestone ladder, CotD participation, maxed suppression, sinks, core bands, chain caps, 100=1 ratio, friends 1.15x, first-win once, wipe guard verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1148,6 +1301,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV23LayoutAndHubCleanliness)
 	SelfTest.RegisterCheck(checkV24CurrencyAndMonetization)
 	SelfTest.RegisterCheck(checkV24EconomyRebalance)
+	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
 end
 
 return DemolitionSelfTest

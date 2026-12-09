@@ -54,6 +54,10 @@ export type RunSummary = {
 	bestSingleStructurePayout: number,
 	baseRubble: number,
 	finalRubble: number,
+	-- FP4 rows 50/51: pre-multiplier payout breakdown for the Run Complete
+	-- ledger lines (optional so hand-built summaries in tests stay valid).
+	damageRubble: number?,
+	distanceRubble: number?,
 	usedEmergencyRefuel: boolean,
 	nonQualifying: boolean,
 	isCotD: boolean,
@@ -102,6 +106,9 @@ export type RunState = {
 	isLoaner: boolean,
 	-- FP4 rows 39/40: specialization core applied to this run's stats.
 	specializationId: string,
+	-- FP4 row 41: CONDEMN level shaping track caps for this run (0 = none;
+	-- always 0 on the equalized CotD loaner).
+	condemnLevel: number,
 	stats: RocketStats,
 	active: boolean,
 	ended: boolean,
@@ -141,6 +148,9 @@ export type RunState = {
 	damageDealt: number,
 	-- FP4 row 27: damage attributed per distance band for band-scaled payout.
 	damageDealtByBand: { [string]: number },
+	-- FP4 row 50: distance flown attributed per distance band for the
+	-- band-scaled Distance Bonus stream.
+	distanceByBand: { [string]: number },
 	bankedScorePickups: number,
 	partsBroken: number,
 	glassBroken: number,
@@ -174,14 +184,24 @@ local function sanitizeFinite(v: any, fallback: number): number
 	return fallback
 end
 
-function RunCore.computeChainMultiplier(chainHits: number): number
+-- FP4 row 49: chain caps at 5x, or 8x with the Pinball (Ricochet) Core.
+function RunCore.computeChainMultiplier(chainHits: number, specializationId: string?): number
 	local mult = 1
 	for _, tier in balance.DESTRUCTION_CHAIN.TIERS do
 		if chainHits >= tier.minHits then
 			mult = tier.multiplier
 		end
 	end
-	return mult
+	local cap = balance.DESTRUCTION_CHAIN.BASE_MAX_MULT
+	if specializationId == "pinball" then
+		cap = balance.DESTRUCTION_CHAIN.RICOCHET_CORE_MAX_MULT
+		for _, tier in balance.DESTRUCTION_CHAIN.RICOCHET_TIERS do
+			if chainHits >= tier.minHits then
+				mult = tier.multiplier
+			end
+		end
+	end
+	return math.min(mult, cap)
 end
 
 function RunCore.ensureSegmentsAhead(run: RunState, currentSegIndex: number, lookahead: number)
@@ -211,13 +231,18 @@ function RunCore.createRun(
 	isCotD: boolean,
 	-- FP4 rows 39/40: optional active specialization core (ignored on the
 	-- equalized CotD loaner so every daily-course pilot flies the same rocket).
-	specializationId: string?
+	specializationId: string?,
+	-- FP4 row 41: optional CONDEMN level raising track caps (ignored on CotD).
+	condemnLevel: number?
 ): RunState
 	local effectiveLevels = if isCotD
 		then TrackSystem.getPresetBuild("cotd_loaner")
-		else TrackSystem.cloneLevels(levels)
-	local stats =
-		TrackSystem.computeStats(effectiveLevels, if isCotD then nil else specializationId)
+		else TrackSystem.cloneLevels(levels, condemnLevel) -- FP4 row 41: keep CONDEMN-raised levels
+	local stats = TrackSystem.computeStats(
+		effectiveLevels,
+		if isCotD then nil else specializationId,
+		if isCotD then 0 else condemnLevel
+	)
 
 	local run: RunState = {
 		runId = runId,
@@ -226,6 +251,7 @@ function RunCore.createRun(
 		isCotD = isCotD,
 		isLoaner = isCotD,
 		specializationId = stats.specializationId,
+		condemnLevel = stats.condemnLevel,
 		stats = stats,
 		active = true,
 		ended = false,
@@ -266,6 +292,7 @@ function RunCore.createRun(
 		coreLockTargetPos = nil,
 		damageDealt = 0,
 		damageDealtByBand = {},
+		distanceByBand = {},
 		bankedScorePickups = 0,
 		partsBroken = 0,
 		glassBroken = 0,
@@ -562,11 +589,19 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local vz = -run.speed + run.ricochetVelOffset[3]
 
 	local p0 = { run.pos[1], run.pos[2], run.pos[3] }
+	local prevDistance = run.distance
 	run.vel = { vx, vy, vz }
 	run.pos[1] += vx * safeDt
 	run.pos[2] += vy * safeDt
 	run.pos[3] += vz * safeDt
 	run.distance = math.max(run.distance, -run.pos[3])
+	-- FP4 row 50: attribute this step's travel to the band it was flown in
+	-- so the Distance Bonus stream scales visibly with depth.
+	local flownDelta = run.distance - prevDistance
+	if flownDelta > 0 then
+		local flownBandId = balance.getDistanceBand(prevDistance).id
+		run.distanceByBand[flownBandId] = (run.distanceByBand[flownBandId] or 0) + flownDelta
+	end
 
 	-- Soft-deflecting canyon walls & ceiling with bounce impulse (#47)
 	if run.pos[1] < -f.CANYON_HALF_WIDTH then
@@ -851,7 +886,7 @@ function RunCore.reportImpact(
 			<= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
 		then run.chainHits + 1
 		else 1
-	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits)
+	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits, run.specializationId)
 
 	local isRicochetHit = run.ricochetCount > 0
 	local outcome = DamageModel.applyImpact(
@@ -1057,6 +1092,30 @@ function RunCore.computeDamageRubble(run: RunState): number
 	return total
 end
 
+-- FP4 row 50: distance-to-Rubble rate for a distance band (base x band mult).
+function RunCore.getBandDistanceRate(bandId: string): number
+	local mult = balance.PAYOUT.BAND_DISTANCE_RATE_MULT[bandId] or 1.0
+	return balance.PAYOUT.DISTANCE_RUBBLE_PER_METER * mult
+end
+
+-- FP4 row 50: Rubble value of distance flown, attributed per band.
+-- Unattributed distance (manually constructed run states in tests/tools,
+-- where only run.distance was set) converts at the band-1 rate so the
+-- locked formula stays exact there.
+function RunCore.computeDistanceRubble(run: RunState): number
+	local attributed = 0
+	local total = 0.0
+	for bandId, dist in run.distanceByBand do
+		attributed += dist
+		total += dist * RunCore.getBandDistanceRate(bandId)
+	end
+	local unattributed = math.max(0, run.distance - attributed)
+	if unattributed > 0 then
+		total += unattributed * RunCore.getBandDistanceRate("band_1_opener")
+	end
+	return total
+end
+
 -- Locked §6.11 payout formula:
 -- Rubble = (damage dealt * config conversion rate) + banked score pickups + (distance * minor config stream)
 -- Multiplied by CONDEMN, 2x Rubble Pass/Boost, and Server Frenzy.
@@ -1072,7 +1131,7 @@ function RunCore.computePayout(
 	-- paid separately at their stored amount and are never frenzy-scaled.
 	local baseRubble = RunCore.computeDamageRubble(run)
 		+ run.bankedScorePickups
-		+ (run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER)
+		+ RunCore.computeDistanceRubble(run) -- FP4 row 50: band-attributed distance stream
 	local mult = math.max(1.0, condemnMultiplier)
 	if has2xRubble then
 		mult *= 2.0
@@ -1102,6 +1161,9 @@ function RunCore.settleRun(
 
 	local baseRubble, finalRubble =
 		RunCore.computePayout(run, condemnMultiplier, has2xRubble, hasServerFrenzy, hasFriendBonus)
+	-- FP4 rows 50/51: pre-multiplier ledger components for Run Complete.
+	local damageRubble = math.floor(RunCore.computeDamageRubble(run) + 0.5)
+	local distanceRubble = math.floor(RunCore.computeDistanceRubble(run) + 0.5)
 
 	return {
 		runId = run.runId,
@@ -1127,6 +1189,8 @@ function RunCore.settleRun(
 		bestSingleStructurePayout = run.bestSingleStructurePayout,
 		baseRubble = baseRubble,
 		finalRubble = finalRubble,
+		damageRubble = damageRubble,
+		distanceRubble = distanceRubble,
 		usedEmergencyRefuel = run.emergencyRefuelsUsed > 0,
 		nonQualifying = run.nonQualifying,
 		isCotD = run.isCotD,

@@ -129,6 +129,9 @@ function ProfileCore.defaultData(): ProfileData
 		ContractsCompleted = 0,
 		CondemnLevel = 0,
 		CondemnMultiplier = 1.0,
+		-- FP4 row 41: CONDEMN aura owned/equipped (latest unlocked aura id).
+		CondemnAuraId = "",
+		OwnedCondemnAuras = {},
 		OwnedSkins = {},
 		EquippedSkin = "",
 		OwnedTrails = {},
@@ -144,6 +147,10 @@ function ProfileCore.defaultData(): ProfileData
 		CotDBestScore = 0,
 		CotDBestDistance = 0,
 		CotDRewardedDate = "",
+		-- FP4 row 44: UTC date the CotD participation reward was claimed.
+		CotDParticipationRewardedDate = "",
+		-- FP4 row 53: UTC date the FIRST WIN OF THE DAY bonus was claimed.
+		FirstWinBonusDate = "",
 		CotDFlairOwned = false,
 		HasCompletedFirstRun = false,
 		LifetimeRuns = 0,
@@ -222,13 +229,17 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
 
+	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
+	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).
+	local effectiveLineCap = 20 + math.min(50, math.max(0, math.floor(data.CondemnLevel)) * 5)
+
 	-- Repair TrackLevels
 	local repairedTracks = defaultTrackLevels()
 	if type(data.TrackLevels) == "table" then
 		for _, id in TRACK_LINE_IDS do
 			local v = data.TrackLevels[id]
 			if isFinite(v) then
-				repairedTracks[id] = math.clamp(math.floor(v), 0, 20) -- FP4 row 30: lines run 0..20
+				repairedTracks[id] = math.clamp(math.floor(v), 0, effectiveLineCap)
 			end
 		end
 	end
@@ -253,7 +264,7 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 				for _, id in TRACK_LINE_IDS do
 					local v = lo.levels[id]
 					if isFinite(v) then
-						loLevels[id] = math.clamp(math.floor(v), 0, 20)
+						loLevels[id] = math.clamp(math.floor(v), 0, effectiveLineCap) -- FP4 row 41: CONDEMN-raised cap
 					end
 				end
 			end
@@ -473,6 +484,66 @@ function ProfileCore.sanitize(data: ProfileData): ProfileData
 		return cleaned
 	end
 	return {}
+end
+
+--------------------------------------------------------------------------------
+-- FP4 row 55: dev-test data wipe MECHANISM ONLY (guarded; never auto-runs).
+--
+-- The wipe itself executes at the Public flip, by the supervisor, with an
+-- explicit list of dev-tester userIds. Nothing in game code calls this: no
+-- remote, no UI, no startup path. ProfileStore.executeDevDataWipe checks
+-- authorizeDevDataWipe(confirmation) before issuing any RemoveAsync, and
+-- the residue classifier below only PLANS a dry run over in-memory profiles
+-- (it never mutates its input).
+--------------------------------------------------------------------------------
+
+-- Exact confirmation phrase the supervisor must supply at the Public flip.
+ProfileCore.WIPE_CONFIRMATION_PHRASE = "WIPE_DEV_TEST_DATA_FOR_PUBLIC_LAUNCH"
+
+-- Inflated dev-residue signatures from the FP4 audit recording (row 55):
+-- 65,170 Rubble, 7,490m PB, 176,915 BestScore on dev-test profiles.
+ProfileCore.DEV_RESIDUE_THRESHOLDS = {
+	rubble = 65170,
+	bestDistance = 7490,
+	bestScore = 176915,
+}
+
+function ProfileCore.authorizeDevDataWipe(confirmation: any): boolean
+	return confirmation == ProfileCore.WIPE_CONFIRMATION_PHRASE
+end
+
+-- Classifies one profile as dev-test residue: an explicit DevTest flag, or
+-- any inflated-residue signature at/above the audit values. Pure.
+function ProfileCore.classifyDevTestProfile(data: ProfileData): (boolean, { string })
+	local reasons: { string } = {}
+	if data.DevTest == true then
+		table.insert(reasons, "devtest_flag")
+	end
+	local t = ProfileCore.DEV_RESIDUE_THRESHOLDS
+	if isFinite(data.Rubble) and (data.Rubble :: number) >= t.rubble then
+		table.insert(reasons, "inflated_rubble")
+	end
+	if isFinite(data.BestDistance) and (data.BestDistance :: number) >= t.bestDistance then
+		table.insert(reasons, "inflated_best_distance")
+	end
+	if isFinite(data.BestScore) and (data.BestScore :: number) >= t.bestScore then
+		table.insert(reasons, "inflated_best_score")
+	end
+	return #reasons > 0, reasons
+end
+
+-- Dry-run plan: sorted userIds whose profiles classify as dev-test residue.
+-- Pure — the input table (and every profile in it) is never mutated.
+function ProfileCore.planDevDataWipe(profilesByUserId: { [number]: ProfileData }): { number }
+	local ids: { number } = {}
+	for userId, data in profilesByUserId do
+		local flagged = ProfileCore.classifyDevTestProfile(data)
+		if flagged then
+			table.insert(ids, userId)
+		end
+	end
+	table.sort(ids)
+	return ids
 end
 
 function ProfileCore.retryDelay(attempt: number, random01: number): number
