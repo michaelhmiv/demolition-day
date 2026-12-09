@@ -94,9 +94,13 @@ local function resolveSkinPalette(
 	elseif morph.chassisTier == 1 then
 		return Color3.fromRGB(164, 176, 192), Enum.Material.Metal, Color3.fromRGB(234, 118, 24)
 	elseif morph.chassisTier == 2 then
-		return Color3.fromRGB(216, 224, 236), Enum.Material.SmoothPlastic, Color3.fromRGB(36, 198, 255)
+		return Color3.fromRGB(216, 224, 236),
+			Enum.Material.SmoothPlastic,
+			Color3.fromRGB(36, 198, 255)
 	elseif morph.chassisTier == 3 then
-		return Color3.fromRGB(92, 104, 122), Enum.Material.DiamondPlate, Color3.fromRGB(246, 168, 32)
+		return Color3.fromRGB(92, 104, 122),
+			Enum.Material.DiamondPlate,
+			Color3.fromRGB(246, 168, 32)
 	else
 		return Color3.fromRGB(232, 238, 248), Enum.Material.Metal, Color3.fromRGB(56, 212, 255)
 	end
@@ -217,7 +221,9 @@ function RocketVisuals.buildModularChassis(
 		elseif tier == 1 then Color3.fromRGB(218, 172, 62)
 		elseif tier >= 3 then Color3.fromRGB(72, 82, 98)
 		else Color3.fromRGB(232, 54, 48)
-	local noseMat = if morph.warheadTipScale >= 1.25 then Enum.Material.Neon else Enum.Material.Metal
+	local noseMat = if morph.warheadTipScale >= 1.25
+		then Enum.Material.Neon
+		else Enum.Material.Metal
 	local noseRad = fuseDiam * 0.82 * math.min(1.25, morph.warheadTipScale)
 	local nose = addChild(
 		"NoseCone",
@@ -386,7 +392,12 @@ function RocketVisuals.create(
 	root.CastShadow = true
 
 	-- Dual sleek wingtip ribbons + center thruster stream (v2.3 Row 140)
-	local function addRibbon(parentPart: Part, offsetA: Vector3, offsetB: Vector3, col: ColorSequence)
+	local function addRibbon(
+		parentPart: Part,
+		offsetA: Vector3,
+		offsetB: Vector3,
+		col: ColorSequence
+	)
 		local a0 = Instance.new("Attachment")
 		a0.Position = offsetA
 		a0.Parent = parentPart
@@ -767,7 +778,9 @@ function RocketVisuals.update(
 	end
 
 	-- Slight nose-wobble during 0% fuel glide phase (Row 147)
-	local wobblePitch = if glidingEmpty == true then math.sin(os.clock() * 14) * math.rad(4.5) else 0
+	local wobblePitch = if glidingEmpty == true
+		then math.sin(os.clock() * 14) * math.rad(4.5)
+		else 0
 	local wobbleRoll = if glidingEmpty == true then math.cos(os.clock() * 11) * math.rad(6.0) else 0
 	local rocketCF = CFrame.new(rocketPos)
 		* CFrame.Angles(pitchRad + wobblePitch, yawRad, rollRad + wobbleRoll)
@@ -811,7 +824,10 @@ function RocketVisuals.update(
 	rig.flameOuter.CFrame = rocketCF
 		* CFrame.new(0, 0, 3.8 + flameLen * 0.5)
 		* CFrame.Angles(0, math.rad(90), 0)
-	rig.flameOuter.Transparency = if glidingEmpty == true then 0.95 elseif airBrake then 0.72 else 0.54
+	rig.flameOuter.Transparency = if glidingEmpty == true
+		then 0.95
+		elseif airBrake then 0.72
+		else 0.54
 	rig.flameOuter.Color = if isAfterburner
 		then Color3.fromRGB(88, 212, 255)
 		elseif airBrake then Color3.fromRGB(234, 88, 12)
@@ -828,7 +844,11 @@ function RocketVisuals.update(
 		end
 	end
 
-	rig.flameEmitter.Rate = if glidingEmpty == true then 4 elseif airBrake then 10 elseif isAfterburner then 68 else 40
+	rig.flameEmitter.Rate = if glidingEmpty == true
+		then 4
+		elseif airBrake then 10
+		elseif isAfterburner then 68
+		else 40
 	rig.smokeEmitter.Rate = if airBrake then 8 elseif isAfterburner then 36 else 22
 
 	-- Live cosmetic wear & Tier Behavior glow pulse (Rows 138, 148)
@@ -864,13 +884,17 @@ function RocketVisuals.update(
 	local alt = math.max(0, rocketPos.Y)
 	local shadowDiam = math.clamp(4.4 + alt * 0.08, 4.4, 9.0)
 	rig.shadowPart.Size = Vector3.new(0.12, shadowDiam, shadowDiam)
-	rig.shadowPart.CFrame = CFrame.new(rocketPos.X, 0.25, rocketPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	rig.shadowPart.CFrame = CFrame.new(rocketPos.X, 0.25, rocketPos.Z)
+		* CFrame.Angles(0, 0, math.rad(90))
 	rig.shadowPart.Transparency = math.clamp(0.46 + alt * 0.008, 0.46, 0.82)
 
 	if alt <= 15 then
 		local warnT = math.clamp(1 - alt / 15, 0, 1)
-		rig.altWarnRing.CFrame = CFrame.new(rocketPos.X, 0.30, rocketPos.Z) * CFrame.Angles(0, 0, math.rad(90))
-		rig.altWarnRing.Color = if alt <= 7 then Color3.fromRGB(239, 68, 68) else Color3.fromRGB(249, 115, 22)
+		rig.altWarnRing.CFrame = CFrame.new(rocketPos.X, 0.30, rocketPos.Z)
+			* CFrame.Angles(0, 0, math.rad(90))
+		rig.altWarnRing.Color = if alt <= 7
+			then Color3.fromRGB(239, 68, 68)
+			else Color3.fromRGB(249, 115, 22)
 		rig.altWarnRing.Transparency = 0.72 - warnT * 0.42
 	else
 		rig.altWarnRing.Transparency = 1

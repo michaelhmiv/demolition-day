@@ -230,7 +230,9 @@ function FlightController.init()
 
 		-- Fade nearby debris within 14 studs of camera lens so chunks never occlude sightline (v2.3 Row 137)
 		local courses = Workspace:FindFirstChild("Courses")
-		local course = if courses ~= nil then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex)) else nil
+		local course = if courses ~= nil
+			then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
+			else nil
 		local activeFolder = if course ~= nil then course:FindFirstChild("ActiveRun") else nil
 		if activeFolder ~= nil then
 			for _, desc in activeFolder:GetDescendants() do

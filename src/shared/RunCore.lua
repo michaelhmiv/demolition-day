@@ -827,7 +827,8 @@ function RunCore.reportImpact(
 		else serverImpulse
 
 	-- Evaluate impact first; only refresh Destruction Chain on actual damage (v2.3 Row 14/228)
-	local nextChainHits = if (run.elapsed - run.lastHitTime) <= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+	local nextChainHits = if (run.elapsed - run.lastHitTime)
+			<= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
 		then run.chainHits + 1
 		else 1
 	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits)

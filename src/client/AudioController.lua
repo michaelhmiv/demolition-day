@@ -88,7 +88,12 @@ function AudioController.init()
 						end)
 					end
 				end
-				local distant = makeSound("HubDistantLaunch", AudioController.SOUND_IDS.thrusterLoop, false, 0.08)
+				local distant = makeSound(
+					"HubDistantLaunch",
+					AudioController.SOUND_IDS.thrusterLoop,
+					false,
+					0.08
+				)
 				distant.PlaybackSpeed = 0.55
 				pcall(function()
 					distant:Play()

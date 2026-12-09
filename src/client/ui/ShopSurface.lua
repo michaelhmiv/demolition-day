@@ -40,10 +40,22 @@ export type ShopHandle = {
 }
 
 local TRACK_META: { [string]: { label: string, color: Color3, cardTint: Color3 } } = {
-	engine = { label = "ENGINE", color = UiTheme.COLORS.ORANGE, cardTint = Color3.fromRGB(48, 36, 26) },
+	engine = {
+		label = "ENGINE",
+		color = UiTheme.COLORS.ORANGE,
+		cardTint = Color3.fromRGB(48, 36, 26),
+	},
 	hull = { label = "HULL", color = UiTheme.COLORS.CYAN, cardTint = Color3.fromRGB(22, 42, 58) },
-	warhead = { label = "WARHEAD", color = UiTheme.COLORS.RED_TRACK, cardTint = Color3.fromRGB(52, 26, 34) },
-	guidance = { label = "GUIDANCE", color = UiTheme.COLORS.GREEN, cardTint = Color3.fromRGB(22, 48, 38) },
+	warhead = {
+		label = "WARHEAD",
+		color = UiTheme.COLORS.RED_TRACK,
+		cardTint = Color3.fromRGB(52, 26, 34),
+	},
+	guidance = {
+		label = "GUIDANCE",
+		color = UiTheme.COLORS.GREEN,
+		cardTint = Color3.fromRGB(22, 48, 38),
+	},
 }
 
 -- Builds the exact same modular Tier 0–4 rocket model as in-flight inside ViewportFrame (v2.3 Row 51/53/54)
@@ -70,7 +82,11 @@ local function build3DRocketInWorld(
 
 	local model, root = RocketVisuals.buildModularChassis(world, morph, skin, condemnLevel)
 	-- Stand nose-up upright on the Garage turntable (pitch +90° around X)
-	RocketVisuals.pivotModularChassis(model, root, CFrame.new(0, 0.2, 0) * CFrame.Angles(math.rad(90), 0, 0))
+	RocketVisuals.pivotModularChassis(
+		model,
+		root,
+		CFrame.new(0, 0.2, 0) * CFrame.Angles(math.rad(90), 0, 0)
+	)
 	return model, root
 end
 
@@ -514,7 +530,10 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	infoBtn.Activated:Connect(function()
 		local lines: { string } = {}
 		for _, def in balance.TIER_BEHAVIORS do
-			table.insert(lines, string.format("%s (%d): %s", def.name, def.requiredTrackLevelSum, def.description))
+			table.insert(
+				lines,
+				string.format("%s (%d): %s", def.name, def.requiredTrackLevelSum, def.description)
+			)
 		end
 		callbacks.onNotice(table.concat(lines, "  |  "))
 	end)
@@ -580,7 +599,9 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			RocketVisuals.pivotModularChassis(
 				previewModel,
 				previewRoot,
-				CFrame.new(0, 0.2, 0) * CFrame.Angles(0, spinAngle, 0) * CFrame.Angles(math.rad(90), 0, 0)
+				CFrame.new(0, 0.2, 0)
+					* CFrame.Angles(0, spinAngle, 0)
+					* CFrame.Angles(math.rad(90), 0, 0)
 			)
 		end
 	end)
@@ -600,7 +621,10 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			else TrackSystem.computeStats(levels)
 		local morph = TrackSystem.computeMorph(levels)
 		local sums = stats.trackSums or TrackSystem.getTrackSums(levels)
-		local totalLvl = (sums.engine or 0) + (sums.hull or 0) + (sums.warhead or 0) + (sums.guidance or 0)
+		local totalLvl = (sums.engine or 0)
+			+ (sums.hull or 0)
+			+ (sums.warhead or 0)
+			+ (sums.guidance or 0)
 
 		-- v2.3 Row 60: Celebratory callout when a new Qualitative Tier Behavior unlocks
 		local curBehaviors = TrackSystem.getUnlockedBehaviors(levels)
@@ -608,7 +632,11 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			for _, def in balance.TIER_BEHAVIORS do
 				if curBehaviors[def.id] and not prevUnlockedBehaviors[def.id] then
 					callbacks.onNotice(
-						string.format("★ TIER UNLOCKED: %s — %s", string.upper(def.name), def.description)
+						string.format(
+							"★ TIER UNLOCKED: %s — %s",
+							string.upper(def.name),
+							def.description
+						)
 					)
 				end
 			end
@@ -670,7 +698,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			btn.Name = "Loadout_" .. tostring(slot)
 			btn.LayoutOrder = slot
 			btn.Font = UiTheme.FONT_BOLD
-			btn.Text = string.format("%s%d • %s", if isAct then "✓ " else "", slot, string.upper(loName))
+			btn.Text = string.format(
+				"%s%d • %s",
+				if isAct then "✓ " else "",
+				slot,
+				string.upper(loName)
+			)
 			btn.TextColor3 = C.TEXT_WHITE
 			btn.TextSize = 11
 			btn.TextTruncate = Enum.TextTruncate.AtEnd
@@ -790,7 +823,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				row.ClipsDescendants = true
 				row.ZIndex = 11
 				row.Parent = linesScroll
-				UiTheme.styleCard(row, if isMaxed then C.GOLD else C.BORDER_SUBTLE, 12, if isMaxed then 2 else 1.5)
+				UiTheme.styleCard(
+					row,
+					if isMaxed then C.GOLD else C.BORDER_SUBTLE,
+					12,
+					if isMaxed then 2 else 1.5
+				)
 
 				-- Live green +delta preview on hover (v2.3 Row 57)
 				row.MouseEnter:Connect(function()
@@ -798,13 +836,29 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 						return
 					end
 					if line.id == "tank_capacity" then
-						statFuelPill.Text = string.format("FUEL: %d (+%d)", math.floor(stats.fuelCapacity + 0.5), math.floor(line.perLevelDelta))
+						statFuelPill.Text = string.format(
+							"FUEL: %d (+%d)",
+							math.floor(stats.fuelCapacity + 0.5),
+							math.floor(line.perLevelDelta)
+						)
 					elseif line.id == "max_integrity" then
-						statHullPill.Text = string.format("HULL: %d (+%d)", math.floor(stats.maxIntegrity + 0.5), math.floor(line.perLevelDelta))
+						statHullPill.Text = string.format(
+							"HULL: %d (+%d)",
+							math.floor(stats.maxIntegrity + 0.5),
+							math.floor(line.perLevelDelta)
+						)
 					elseif line.id == "throttle_power" then
-						statSpeedPill.Text = string.format("SPEED: %d (+%d)", math.floor(stats.cruiseSpeed + 0.5), math.floor(line.perLevelDelta))
+						statSpeedPill.Text = string.format(
+							"SPEED: %d (+%d)",
+							math.floor(stats.cruiseSpeed + 0.5),
+							math.floor(line.perLevelDelta)
+						)
 					elseif line.id == "splash_radius" then
-						statSplashPill.Text = string.format("SPLASH: %.1f (+%.1f)", stats.splashRadius, line.perLevelDelta)
+						statSplashPill.Text = string.format(
+							"SPLASH: %.1f (+%.1f)",
+							stats.splashRadius,
+							line.perLevelDelta
+						)
 					end
 				end)
 				row.MouseLeave:Connect(resetStatPills)

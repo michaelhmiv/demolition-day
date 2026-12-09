@@ -601,11 +601,7 @@ function HudController.showGateToast(gateText: string)
 	end
 end
 
-function HudController.showEmergencyRefuel(
-	isCotD: boolean,
-	onDone: () -> (),
-	curDist: number?
-)
+function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> (), curDist: number?)
 	-- v2.3 Row 23/24: Hide flight HUD and Settings gear behind Emergency Refuel modal
 	if runHud ~= nil then
 		runHud.setVisible(false)

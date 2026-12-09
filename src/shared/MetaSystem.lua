@@ -232,7 +232,11 @@ end
 function MetaSystem.claimDailyLogin(
 	profile: { [string]: any },
 	utcDate: string
-): (boolean, string, { day: number, rubble: number, cosmeticId: string? }?)
+): (boolean, string, {
+	day: number,
+	rubble: number,
+	cosmeticId: string?,
+}?)
 	if profile.LastDailyLoginDate == utcDate then
 		return false, "already_claimed_today", nil
 	end
@@ -263,14 +267,20 @@ function MetaSystem.claimDailyLogin(
 end
 
 -- Milestone Achievements / Badges evaluator (v2.3 Row 237).
-function MetaSystem.evaluateMilestones(
-	profile: { [string]: any }
-): { { id: string, name: string, rewardRubble: number, badgeId: number } }
+function MetaSystem.evaluateMilestones(profile: { [string]: any }): {
+	{
+		id: string,
+		name: string,
+		rewardRubble: number,
+		badgeId: number,
+	}
+}
 	if type(profile.UnlockedMilestones) ~= "table" then
 		profile.UnlockedMilestones = {}
 	end
 	local unlocked = profile.UnlockedMilestones :: { [string]: boolean }
-	local newlyUnlocked: { { id: string, name: string, rewardRubble: number, badgeId: number } } = {}
+	local newlyUnlocked: { { id: string, name: string, rewardRubble: number, badgeId: number } } =
+		{}
 	for _, m in balance.MILESTONES do
 		if not unlocked[m.id] then
 			local curVal = 0

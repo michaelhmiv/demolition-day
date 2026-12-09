@@ -518,7 +518,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		callbacks.onGoHubUpgrades()
 	end)
 
-	local function populateContracts(profile: { [string]: any }?, completions: any, overrideActive: any)
+	local function populateContracts(
+		profile: { [string]: any }?,
+		completions: any,
+		overrideActive: any
+	)
 		for _, child in contractsBox:GetChildren() do
 			if child:IsA("Frame") then
 				child:Destroy()
@@ -577,7 +581,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		local validActive: { { title: string, prog: number, target: number, ratio: number } } = {}
 		local contracts = if type(overrideActive) == "table" and #overrideActive > 0
 			then overrideActive
-			elseif profile ~= nil and type(profile.ActiveContracts) == "table" then profile.ActiveContracts
+			elseif
+				profile ~= nil and type(profile.ActiveContracts) == "table"
+			then profile.ActiveContracts
 			else {}
 		for _, c in contracts do
 			if type(c) == "table" then
@@ -779,7 +785,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 						UiTheme.formatNumber(pbDelta)
 					)
 				else
-					highlightBadge.Text = "★ NEW PERSONAL BEST! " .. UiTheme.formatNumber(dist) .. "m"
+					highlightBadge.Text = "★ NEW PERSONAL BEST! "
+						.. UiTheme.formatNumber(dist)
+						.. "m"
 				end
 			elseif maxChain >= 3 then
 				highlightBadge.Visible = true
@@ -812,11 +820,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				UiTheme.formatNumber(dmg),
 				UiTheme.formatNumber(dmgRubble)
 			)
-			coresRight.Text = string.format(
-				"%d Cores • +%s R",
-				coresSmashed,
-				UiTheme.formatNumber(pickups)
-			)
+			coresRight.Text =
+				string.format("%d Cores • +%s R", coresSmashed, UiTheme.formatNumber(pickups))
 
 			local condMult = if profile ~= nil
 					and type(profile.CondemnMultiplier) == "number"
@@ -829,10 +834,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			local bestD = if profile ~= nil and type(profile.BestDistance) == "number"
 				then math.max(dist, profile.BestDistance)
 				else dist
-			local nextGoal = if bestD < 1000
-				then 1000
-				elseif bestD < 5000 then 5000
-				else 10000
+			local nextGoal = if bestD < 1000 then 1000 elseif bestD < 5000 then 5000 else 10000
 			local rewardName = if nextGoal == 1000
 				then "+150 R Badge"
 				elseif nextGoal == 5000 then "Neon Trail"

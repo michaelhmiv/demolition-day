@@ -77,7 +77,10 @@ return {
 				pbDistanceDelta = 0,
 			})
 			assertTrue(#completed == 0, "none should complete yet")
-			assertTrue(profile.ActiveContracts[1].progress == 2, "tanker contract did not increment")
+			assertTrue(
+				profile.ActiveContracts[1].progress == 2,
+				"tanker contract did not increment"
+			)
 			assertTrue(profile.ActiveContracts[2].progress == 1, "core contract did not increment")
 			assertTrue(
 				profile.ActiveContracts[3].progress == 3,
@@ -101,7 +104,10 @@ return {
 			)
 			assertTrue(
 				stats.integrityRegenPerSec < 1.0,
-				string.format("expected nerfed Nano-Hull regen < 1.0 HP/s, got %.2f", stats.integrityRegenPerSec)
+				string.format(
+					"expected nerfed Nano-Hull regen < 1.0 HP/s, got %.2f",
+					stats.integrityRegenPerSec
+				)
 			)
 		end,
 	},
@@ -147,7 +153,10 @@ return {
 				info ~= nil and (info.levelsBought or 0) >= 3,
 				"BUY MAX should buy multiple levels in one request"
 			)
-			assertTrue(profile.TrackLevels.tank_capacity >= 3, "tank_capacity level did not advance")
+			assertTrue(
+				profile.TrackLevels.tank_capacity >= 3,
+				"tank_capacity level did not advance"
+			)
 		end,
 	},
 }

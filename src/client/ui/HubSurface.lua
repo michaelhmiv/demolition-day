@@ -302,9 +302,16 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	end)
 	local shopDot = makeBadgeDot(shopNavBtn, "DailyRewardDot")
 
-	local contractsNavBtn = makeNavButton("ContractsDrawerButton", 3, "📋", "CONTRACTS", C.ORANGE, function()
-		openDrawer("contracts")
-	end)
+	local contractsNavBtn = makeNavButton(
+		"ContractsDrawerButton",
+		3,
+		"📋",
+		"CONTRACTS",
+		C.ORANGE,
+		function()
+			openDrawer("contracts")
+		end
+	)
 	local contractsDot = makeBadgeDot(contractsNavBtn, "ContractsDot")
 
 	makeNavButton("RacesDrawerButton", 4, "🏁", "RACES", C.CRIMSON, function()
@@ -640,7 +647,11 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		local morph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("median"))
 		if slotKey == "skin" then
 			local m, r = RocketVisuals.buildModularChassis(world, morph, cosmeticId, 0)
-			RocketVisuals.pivotModularChassis(m, r, CFrame.Angles(0, math.rad(35), 0) * CFrame.Angles(math.rad(90), 0, 0))
+			RocketVisuals.pivotModularChassis(
+				m,
+				r,
+				CFrame.Angles(0, math.rad(35), 0) * CFrame.Angles(math.rad(90), 0, 0)
+			)
 			if trackSpin == true then
 				previewVpModel = m
 				previewVpRoot = r
@@ -695,7 +706,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					local metric = tostring(c.metric or "glass_broken")
 					local iconKind = if metric == "tankers_destroyed"
 						then "fuel"
-						elseif metric == "cores_destroyed" or metric == "explosives_detonated" then "warhead"
+						elseif
+							metric == "cores_destroyed" or metric == "explosives_detonated"
+						then "warhead"
 						elseif metric == "updrafts_used" then "throttle"
 						else "rubble"
 
@@ -901,7 +914,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				local pItem = activePreviewItem
 				local pSlot = tostring(pItem.cosmeticSlot or "skin")
 				local pCid = tostring(pItem.cosmeticId or "")
-				local rarityName, rarityCol = getRarityMeta(math.floor((pItem.priceRobux :: number?) or 49))
+				local rarityName, rarityCol =
+					getRarityMeta(math.floor((pItem.priceRobux :: number?) or 49))
 
 				local backBtn = Instance.new("TextButton")
 				backBtn.LayoutOrder = 1
@@ -926,7 +940,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				stage.Parent = drawerBody
 				UiTheme.styleCard(stage, rarityCol, 12, 2)
 
-				buildCosmeticViewport(stage, pSlot, pCid, rarityCol, UDim2.new(0.55, -16, 1, -20), UDim2.fromOffset(10, 10), true)
+				buildCosmeticViewport(
+					stage,
+					pSlot,
+					pCid,
+					rarityCol,
+					UDim2.new(0.55, -16, 1, -20),
+					UDim2.fromOffset(10, 10),
+					true
+				)
 
 				local pTitle = Instance.new("TextLabel")
 				pTitle.Size = UDim2.new(0.43, -10, 0, 30)
@@ -957,7 +979,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				buyNow.Size = UDim2.new(0.41, 0, 0, 48)
 				buyNow.Position = UDim2.new(0.56, 0, 1, -64)
 				buyNow.Font = UiTheme.FONT_DISPLAY
-				buyNow.Text = string.format("GET FOR %d R$", math.floor((pItem.priceRobux :: number?) or 49))
+				buyNow.Text =
+					string.format("GET FOR %d R$", math.floor((pItem.priceRobux :: number?) or 49))
 				buyNow.TextColor3 = C.TEXT_WHITE
 				buyNow.TextSize = 16
 				buyNow.ZIndex = 20
@@ -1069,7 +1092,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				for _, dayDef in balance.DAILY_LOGIN_REWARDS do
 					local tile = Instance.new("TextLabel")
 					tile.Size = UDim2.new(1 / 7, -4, 1, 0)
-					tile.BackgroundColor3 = if dayDef.day <= streakDay then C.GREEN_DARK elseif dayDef.day == 7 then C.PURPLE_DARK else C.CARD_ROW
+					tile.BackgroundColor3 = if dayDef.day <= streakDay
+						then C.GREEN_DARK
+						elseif dayDef.day == 7 then C.PURPLE_DARK
+						else C.CARD_ROW
 					tile.Font = UiTheme.FONT_BOLD
 					tile.Text = string.format("D%d\n%s", dayDef.day, dayDef.label)
 					tile.TextColor3 = if dayDef.day == 7 then C.GOLD else C.TEXT_WHITE
@@ -1094,7 +1120,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					if canClaim and callbacks.onClaimDailyLogin ~= nil then
 						callbacks.onClaimDailyLogin()
 					else
-						callbacks.onNotice("Daily Reward already claimed today! Come back tomorrow.")
+						callbacks.onNotice(
+							"Daily Reward already claimed today! Come back tomorrow."
+						)
 					end
 				end)
 
@@ -1142,9 +1170,24 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			elseif selectedShopTab == "passes" then
 				-- Game Passes tab with LAUNCH WEEK SALE anchor (Rows 83 & 240)
 				local passList = {
-					{ id = "pass_2x_rubble", title = "2x RUBBLE PASS (LAUNCH WEEK SALE!)", desc = "Permanent 2x Rubble on every run! Was 249 R$ → Now 149 R$", price = 149 },
-					{ id = "pass_vip", title = "VIP PASS", desc = "VIP Chat Tag, Gold Hub Aura & +1 Daily Reroll", price = 149 },
-					{ id = "pass_extra_loadouts", title = "EXTRA LOADOUT SLOTS", desc = "Unlock +4 Build Loadout slots (6 total)", price = 119 },
+					{
+						id = "pass_2x_rubble",
+						title = "2x RUBBLE PASS (LAUNCH WEEK SALE!)",
+						desc = "Permanent 2x Rubble on every run! Was 249 R$ → Now 149 R$",
+						price = 149,
+					},
+					{
+						id = "pass_vip",
+						title = "VIP PASS",
+						desc = "VIP Chat Tag, Gold Hub Aura & +1 Daily Reroll",
+						price = 149,
+					},
+					{
+						id = "pass_extra_loadouts",
+						title = "EXTRA LOADOUT SLOTS",
+						desc = "Unlock +4 Build Loadout slots (6 total)",
+						price = 119,
+					},
 				}
 				for idx, gp in passList do
 					local card = Instance.new("Frame")
@@ -1215,7 +1258,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						card.BackgroundColor3 = C.CARD_DARK
 						card.ZIndex = 19
 						card.Parent = drawerBody
-						UiTheme.styleCard(card, if idx == 4 or idx == 1 then C.GOLD else C.CYAN, 10, 1.5)
+						UiTheme.styleCard(
+							card,
+							if idx == 4 or idx == 1 then C.GOLD else C.CYAN,
+							10,
+							1.5
+						)
 
 						local nLbl = Instance.new("TextLabel")
 						nLbl.Size = UDim2.new(0.68, -12, 0, 24)
@@ -1235,8 +1283,14 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						dLbl.BackgroundTransparency = 1
 						dLbl.Font = UiTheme.FONT_BOLD
 						dLbl.Text = if pk.id == "prod_starter_pack"
-							then string.format("Hazard Skin + Flame Trail + 30m 2x + %s R!", UiTheme.formatNumber(scaledAmt))
-							else string.format("+%s Rubble (scales with your runs!)", UiTheme.formatNumber(scaledAmt))
+							then string.format(
+								"Hazard Skin + Flame Trail + 30m 2x + %s R!",
+								UiTheme.formatNumber(scaledAmt)
+							)
+							else string.format(
+								"+%s Rubble (scales with your runs!)",
+								UiTheme.formatNumber(scaledAmt)
+							)
 						dLbl.TextColor3 = C.GOLD
 						dLbl.TextSize = 12
 						dLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -1300,7 +1354,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					card.Parent = drawerBody
 					UiTheme.styleCard(card, rarityCol, 12, 2)
 
-					buildCosmeticViewport(card, slotKey, cid, rarityCol, UDim2.fromOffset(56, 56), UDim2.fromOffset(8, 8), false)
+					buildCosmeticViewport(
+						card,
+						slotKey,
+						cid,
+						rarityCol,
+						UDim2.fromOffset(56, 56),
+						UDim2.fromOffset(8, 8),
+						false
+					)
 
 					local nameLbl = Instance.new("TextLabel")
 					nameLbl.Size = UDim2.new(0.45, -10, 0, 24)
@@ -1413,7 +1475,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			auraVP.CurrentCamera = aCam
 
 			local t4Morph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("cotd_loaner"))
-			local cm, cr = RocketVisuals.buildModularChassis(aWorld, t4Morph, "gold", math.max(1, curLvl + 1))
+			local cm, cr =
+				RocketVisuals.buildModularChassis(aWorld, t4Morph, "gold", math.max(1, curLvl + 1))
 			RocketVisuals.pivotModularChassis(cm, cr, CFrame.Angles(math.rad(90), 0, 0))
 			previewVpModel = cm
 			previewVpRoot = cr
@@ -1450,7 +1513,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			rightColLbl.Position = UDim2.new(0.52, 0, 0, 6)
 			rightColLbl.BackgroundTransparency = 1
 			rightColLbl.Font = UiTheme.FONT_BOLD
-			rightColLbl.Text = "✓ KEPT FOREVER:\n• All Skins, Trails & Shatter FX\n• Build Loadouts & Contracts\n• Personal Bests & Condemn Aura"
+			rightColLbl.Text =
+				"✓ KEPT FOREVER:\n• All Skins, Trails & Shatter FX\n• Build Loadouts & Contracts\n• Personal Bests & Condemn Aura"
 			rightColLbl.TextColor3 = Color3.fromRGB(168, 255, 198)
 			rightColLbl.TextSize = 12
 			rightColLbl.TextWrapped = true

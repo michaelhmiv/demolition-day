@@ -302,10 +302,30 @@ function HubBuilder.ensureSocialHub(
 
 	-- Subtle painted floor guide lines connecting Spawn -> Garage -> Leaderboard -> Race Pad -> Launch Pads (Row 47)
 	local guideLines = {
-		{ name = "Guide_ToLeaderboard", cf = CFrame.new(0, 0.56, -12), sz = Vector3.new(1.4, 0.08, 26), col = Color3.fromRGB(252, 206, 44) },
-		{ name = "Guide_ToGarage", cf = CFrame.new(-16, 0.56, 6), sz = Vector3.new(30, 0.08, 1.4), col = Color3.fromRGB(56, 189, 248) },
-		{ name = "Guide_ToRacePad", cf = CFrame.new(16, 0.56, 2), sz = Vector3.new(30, 0.08, 1.4), col = Color3.fromRGB(232, 68, 72) },
-		{ name = "Guide_ToOverlook", cf = CFrame.new(0, 0.56, -34), sz = Vector3.new(64, 0.08, 1.4), col = Color3.fromRGB(250, 172, 24) },
+		{
+			name = "Guide_ToLeaderboard",
+			cf = CFrame.new(0, 0.56, -12),
+			sz = Vector3.new(1.4, 0.08, 26),
+			col = Color3.fromRGB(252, 206, 44),
+		},
+		{
+			name = "Guide_ToGarage",
+			cf = CFrame.new(-16, 0.56, 6),
+			sz = Vector3.new(30, 0.08, 1.4),
+			col = Color3.fromRGB(56, 189, 248),
+		},
+		{
+			name = "Guide_ToRacePad",
+			cf = CFrame.new(16, 0.56, 2),
+			sz = Vector3.new(30, 0.08, 1.4),
+			col = Color3.fromRGB(232, 68, 72),
+		},
+		{
+			name = "Guide_ToOverlook",
+			cf = CFrame.new(0, 0.56, -34),
+			sz = Vector3.new(64, 0.08, 1.4),
+			col = Color3.fromRGB(250, 172, 24),
+		},
 	}
 	for _, g in guideLines do
 		makeHubPart(g.name, g.sz, g.cf, g.col, Enum.Material.SmoothPlastic, propsFolder, false)
@@ -376,7 +396,10 @@ function HubBuilder.ensureSocialHub(
 				lbl.Parent = sg
 
 				-- Interactive Launch ProximityPrompt on pad (Row 46)
-				if onPromptLaunchPad ~= nil and pad:FindFirstChildOfClass("ProximityPrompt") == nil then
+				if
+					onPromptLaunchPad ~= nil
+					and pad:FindFirstChildOfClass("ProximityPrompt") == nil
+				then
 					local lp = Instance.new("ProximityPrompt")
 					lp.ActionText = "LAUNCH!"
 					lp.ObjectText = string.format("Launch Pad %02d", i)
@@ -439,9 +462,30 @@ function HubBuilder.ensureSocialHub(
 	)
 
 	local podiumSpecs = {
-		{ rank = 1, x = 0, h = 4.2, color = Color3.fromRGB(238, 192, 48), trim = Color3.fromRGB(255, 228, 120), label = "#1 CHAMPION" },
-		{ rank = 2, x = -9.5, h = 3.0, color = Color3.fromRGB(196, 206, 218), trim = Color3.fromRGB(228, 236, 245), label = "#2 RUNNER-UP" },
-		{ rank = 3, x = 9.5, h = 2.2, color = Color3.fromRGB(205, 127, 50), trim = Color3.fromRGB(238, 168, 92), label = "#3 CONTENDER" },
+		{
+			rank = 1,
+			x = 0,
+			h = 4.2,
+			color = Color3.fromRGB(238, 192, 48),
+			trim = Color3.fromRGB(255, 228, 120),
+			label = "#1 CHAMPION",
+		},
+		{
+			rank = 2,
+			x = -9.5,
+			h = 3.0,
+			color = Color3.fromRGB(196, 206, 218),
+			trim = Color3.fromRGB(228, 236, 245),
+			label = "#2 RUNNER-UP",
+		},
+		{
+			rank = 3,
+			x = 9.5,
+			h = 2.2,
+			color = Color3.fromRGB(205, 127, 50),
+			trim = Color3.fromRGB(238, 168, 92),
+			label = "#3 CONTENDER",
+		},
 	}
 	for _, spec in podiumSpecs do
 		local block = makeHubPart(
@@ -463,20 +507,28 @@ function HubBuilder.ensureSocialHub(
 			plaza,
 			true
 		)
-		makeSurfaceBoard(
-			block,
-			Enum.NormalId.Back,
-			spec.label,
-			"OPEN SLOT",
-			spec.trim,
-			75
-		)
+		makeSurfaceBoard(block, Enum.NormalId.Back, spec.label, "OPEN SLOT", spec.trim, 75)
 	end
 
 	local boardSpecs = {
-		{ name = "Board_BestDistance", x = -14, title = "BEST DISTANCE", color = Color3.fromRGB(56, 189, 248) },
-		{ name = "Board_BestScore", x = 0, title = "BEST SCORE", color = Color3.fromRGB(252, 212, 44) },
-		{ name = "Board_CotD", x = 14, title = "COURSE OF THE DAY", color = Color3.fromRGB(246, 118, 24) },
+		{
+			name = "Board_BestDistance",
+			x = -14,
+			title = "BEST DISTANCE",
+			color = Color3.fromRGB(56, 189, 248),
+		},
+		{
+			name = "Board_BestScore",
+			x = 0,
+			title = "BEST SCORE",
+			color = Color3.fromRGB(252, 212, 44),
+		},
+		{
+			name = "Board_CotD",
+			x = 14,
+			title = "COURSE OF THE DAY",
+			color = Color3.fromRGB(246, 118, 24),
+		},
 	}
 	for _, bSpec in boardSpecs do
 		local board = makeHubPart(
@@ -488,7 +540,14 @@ function HubBuilder.ensureSocialHub(
 			plaza,
 			true
 		)
-		makeSurfaceBoard(board, Enum.NormalId.Back, bSpec.title, "Fly to claim #1!", bSpec.color, 85)
+		makeSurfaceBoard(
+			board,
+			Enum.NormalId.Back,
+			bSpec.title,
+			"Fly to claim #1!",
+			bSpec.color,
+			85
+		)
 	end
 
 	-- Co-op Server Demolition Meter gantry cleanly mounted above Leaderboard Plaza
@@ -753,27 +812,120 @@ function HubBuilder.ensureSocialHub(
 
 	-- 7) WEST/SOUTH: Environmental storytelling props & ROCKET GARAGE hangar archway (Row 38)
 	local hangarX, hangarZ = -26, 22
-	makeHubPart("HangarPillarL", Vector3.new(3, 13, 3), CFrame.new(hangarX - 9, 7, hangarZ), Color3.fromRGB(78, 88, 106), Enum.Material.Metal, propsFolder, true)
-	makeHubPart("HangarPillarR", Vector3.new(3, 13, 3), CFrame.new(hangarX + 9, 7, hangarZ), Color3.fromRGB(78, 88, 106), Enum.Material.Metal, propsFolder, true)
-	local hangarLint = makeHubPart("HangarLintel", Vector3.new(22, 3.4, 3.2), CFrame.new(hangarX, 14.5, hangarZ), Color3.fromRGB(24, 36, 58), Enum.Material.Metal, propsFolder, true)
-	makeSurfaceBoard(hangarLint, Enum.NormalId.Front, "ROCKET GARAGE", "UPGRADE 4 TRACKS & LOADOUTS", Color3.fromRGB(56, 189, 248), 85)
+	makeHubPart(
+		"HangarPillarL",
+		Vector3.new(3, 13, 3),
+		CFrame.new(hangarX - 9, 7, hangarZ),
+		Color3.fromRGB(78, 88, 106),
+		Enum.Material.Metal,
+		propsFolder,
+		true
+	)
+	makeHubPart(
+		"HangarPillarR",
+		Vector3.new(3, 13, 3),
+		CFrame.new(hangarX + 9, 7, hangarZ),
+		Color3.fromRGB(78, 88, 106),
+		Enum.Material.Metal,
+		propsFolder,
+		true
+	)
+	local hangarLint = makeHubPart(
+		"HangarLintel",
+		Vector3.new(22, 3.4, 3.2),
+		CFrame.new(hangarX, 14.5, hangarZ),
+		Color3.fromRGB(24, 36, 58),
+		Enum.Material.Metal,
+		propsFolder,
+		true
+	)
+	makeSurfaceBoard(
+		hangarLint,
+		Enum.NormalId.Front,
+		"ROCKET GARAGE",
+		"UPGRADE 4 TRACKS & LOADOUTS",
+		Color3.fromRGB(56, 189, 248),
+		85
+	)
 
 	-- Parked Fuel Truck prop
-	makeHubPart("FuelTruckCab", Vector3.new(5.5, 4.2, 4.2), CFrame.new(-14, 2.8, 22), Color3.fromRGB(232, 62, 52), Enum.Material.SmoothPlastic, propsFolder, true)
-	local tankCyl = makeHubPart("FuelTruckTank", Vector3.new(4.2, 9.5, 4.2), CFrame.new(-6.8, 3.2, 22) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(240, 242, 248), Enum.Material.Metal, propsFolder, true)
+	makeHubPart(
+		"FuelTruckCab",
+		Vector3.new(5.5, 4.2, 4.2),
+		CFrame.new(-14, 2.8, 22),
+		Color3.fromRGB(232, 62, 52),
+		Enum.Material.SmoothPlastic,
+		propsFolder,
+		true
+	)
+	local tankCyl = makeHubPart(
+		"FuelTruckTank",
+		Vector3.new(4.2, 9.5, 4.2),
+		CFrame.new(-6.8, 3.2, 22) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(240, 242, 248),
+		Enum.Material.Metal,
+		propsFolder,
+		true
+	)
 	tankCyl.Shape = Enum.PartType.Cylinder
 
 	-- Caution cones, stacked tires, and floodlight towers
-	for idx, conePos in { Vector3.new(-18, 1.3, 14), Vector3.new(-15, 1.3, 14), Vector3.new(18, 1.3, 14), Vector3.new(21, 1.3, 14) } do
-		makeHubPart("CautionCone_" .. tostring(idx), Vector3.new(1.2, 1.8, 1.2), CFrame.new(conePos), Color3.fromRGB(246, 118, 24), Enum.Material.SmoothPlastic, propsFolder, false)
+	for idx, conePos in
+		{
+			Vector3.new(-18, 1.3, 14),
+			Vector3.new(-15, 1.3, 14),
+			Vector3.new(18, 1.3, 14),
+			Vector3.new(21, 1.3, 14),
+		}
+	do
+		makeHubPart(
+			"CautionCone_" .. tostring(idx),
+			Vector3.new(1.2, 1.8, 1.2),
+			CFrame.new(conePos),
+			Color3.fromRGB(246, 118, 24),
+			Enum.Material.SmoothPlastic,
+			propsFolder,
+			false
+		)
 	end
 	for t = 0, 2 do
-		local tire = makeHubPart("StackedTire_" .. tostring(t), Vector3.new(1.0, 2.6, 2.6), CFrame.new(-20, 1.1 + t * 0.95, 17) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(36, 38, 44), Enum.Material.Rubber, propsFolder, true)
+		local tire = makeHubPart(
+			"StackedTire_" .. tostring(t),
+			Vector3.new(1.0, 2.6, 2.6),
+			CFrame.new(-20, 1.1 + t * 0.95, 17) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(36, 38, 44),
+			Enum.Material.Rubber,
+			propsFolder,
+			true
+		)
 		tire.Shape = Enum.PartType.Cylinder
 	end
-	for _, flPos in { Vector3.new(-38, 11, -38), Vector3.new(38, 11, -38), Vector3.new(-38, 11, 26), Vector3.new(38, 11, 26) } do
-		makeHubPart("FloodlightPole", Vector3.new(1.0, 22, 1.0), CFrame.new(flPos), Color3.fromRGB(82, 90, 104), Enum.Material.Metal, propsFolder, true)
-		makeHubPart("FloodlightHead", Vector3.new(3.6, 1.6, 1.4), CFrame.new(flPos + Vector3.new(0, 11.2, 0)), Color3.fromRGB(255, 248, 224), Enum.Material.Neon, propsFolder, false)
+	for _, flPos in
+		{
+			Vector3.new(-38, 11, -38),
+			Vector3.new(38, 11, -38),
+			Vector3.new(-38, 11, 26),
+			Vector3.new(38, 11, 26),
+		}
+	do
+		makeHubPart(
+			"FloodlightPole",
+			Vector3.new(1.0, 22, 1.0),
+			CFrame.new(flPos),
+			Color3.fromRGB(82, 90, 104),
+			Enum.Material.Metal,
+			propsFolder,
+			true
+		)
+		makeHubPart(
+			"FloodlightHead",
+			Vector3.new(3.6, 1.6, 1.4),
+			CFrame.new(flPos + Vector3.new(0, 11.2, 0)),
+			Color3.fromRGB(255, 248, 224),
+			Enum.Material.Neon,
+			propsFolder,
+			false
+		)
 	end
 end
 
@@ -1073,11 +1225,16 @@ function HubBuilder.updateJumbotron(
 			end
 			if jumbotronCycleIdx == 1 then
 				local kingStr = if serverKingName ~= nil and serverKingName ~= ""
-					then string.format("%s — %dm", serverKingName, math.floor(serverBestDist or 0))
+					then string.format(
+						"%s — %dm",
+						serverKingName,
+						math.floor(serverBestDist or 0)
+					)
 					else "Unclaimed — Fly now!"
 				body.Text = "SERVER RECORD\n" .. kingStr
 			elseif jumbotronCycleIdx == 2 then
-				body.Text = "TODAY'S COURSE OF THE DAY\nMaxed Loaner Rocket • Shared Seed\nWalk through the East Archway!"
+				body.Text =
+					"TODAY'S COURSE OF THE DAY\nMaxed Loaner Rocket • Shared Seed\nWalk through the East Archway!"
 			else
 				local tip = JUMBO_TIPS[(math.floor(now / 6) % #JUMBO_TIPS) + 1]
 				body.Text = "TIP OF THE DAY\n" .. tip

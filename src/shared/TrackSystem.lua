@@ -318,14 +318,19 @@ end
 function TrackSystem.computeBuyMaxPreview(
 	profile: { [string]: any },
 	lineId: string
-): { levelsToBuy: number, totalCost: number, targetLevel: number }
+): {
+	levelsToBuy: number,
+	totalCost: number,
+	targetLevel: number,
+}
 	local line = balance.UPGRADE_LINES_BY_ID[lineId]
 	if line == nil then
 		return { levelsToBuy = 0, totalCost = 0, targetLevel = 0 }
 	end
 	local currentLvl = 0
 	if type(profile.TrackLevels) == "table" then
-		currentLvl = math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
+		currentLvl =
+			math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
 	end
 	local rubble = if type(profile.Rubble) == "number" and profile.Rubble == profile.Rubble
 		then math.max(0, math.floor(profile.Rubble))
@@ -361,7 +366,8 @@ function TrackSystem.tryUpgradeLineMax(
 	if type(profile.TrackLevels) ~= "table" then
 		profile.TrackLevels = TrackSystem.defaultLevels()
 	end
-	local currentLvl = math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
+	local currentLvl =
+		math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
 	if currentLvl >= line.maxLevel then
 		return false, "max_level", 0, 0
 	end

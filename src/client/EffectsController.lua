@@ -250,11 +250,13 @@ function EffectsController.spawnRefillBurst(
 			orb.CFrame = CFrame.new(fromWorldPos + spread)
 			orb.Parent = Workspace
 			Debris:AddItem(orb, 0.34)
-			TweenService:Create(
-				orb,
-				TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-				{ CFrame = CFrame.new(toWorldPos), Size = Vector3.new(0.35, 0.35, 0.35), Transparency = 0.65 }
-			):Play()
+			TweenService
+				:Create(orb, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+					CFrame = CFrame.new(toWorldPos),
+					Size = Vector3.new(0.35, 0.35, 0.35),
+					Transparency = 0.65,
+				})
+				:Play()
 		end)
 	end
 end
@@ -287,7 +289,12 @@ local function spawnRoadScorch(worldPos: Vector3)
 end
 
 -- Singleton comic starburst callout (v2.3 Row 10/152: max 1 active, zero clipping/stacking, 0.4s pop-and-fade)
-local function spawnComicStarburst(worldPos: Vector3, labelText: string, bgColor: Color3, textColor: Color3)
+local function spawnComicStarburst(
+	worldPos: Vector3,
+	labelText: string,
+	bgColor: Color3,
+	textColor: Color3
+)
 	local now = os.clock()
 	if (now - lastStarburstAt) < 0.16 then
 		return
@@ -367,7 +374,10 @@ local function spawnComicStarburst(worldPos: Vector3, labelText: string, bgColor
 end
 
 -- Celebratory starburst confetti when crossing major distance milestones (v2.3 Row 174)
-function EffectsController.checkDistanceMilestoneCelebration(distance: number, rocketWorldPos: Vector3)
+function EffectsController.checkDistanceMilestoneCelebration(
+	distance: number,
+	rocketWorldPos: Vector3
+)
 	for _, m in MILESTONE_DISTANCES do
 		if distance >= m and not celebratedMilestones[m] then
 			celebratedMilestones[m] = true
@@ -378,7 +388,10 @@ function EffectsController.checkDistanceMilestoneCelebration(distance: number, r
 				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(56, 212, 255)),
 				ColorSequenceKeypoint.new(1, Color3.fromRGB(34, 214, 112)),
 			})
-			pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.1), NumberSequenceKeypoint.new(1, 0.2) })
+			pe.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.1),
+				NumberSequenceKeypoint.new(1, 0.2),
+			})
 			pe.Lifetime = NumberRange.new(0.8, 1.4)
 			pe.Speed = NumberRange.new(20, 42)
 			pe.SpreadAngle = Vector2.new(180, 180)
@@ -547,7 +560,11 @@ function EffectsController.spawnImpactVfx(
 						else string.format("+%d R", sum)
 					local col = if mId == "glass"
 						then Color3.fromRGB(235, 248, 255)
-						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(255, 198, 108)
+						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(
+							255,
+							198,
+							108
+						)
 						else Color3.fromRGB(255, 232, 118)
 					local sz = if mId == "glass" then 0.85 else 1.08
 					EffectsController.spawnPopup(pPos, label, col, sz)
@@ -687,7 +704,10 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 				local ext = seg:FindFirstChild("ExteriorScenery")
 				if ext ~= nil then
 					for _, ePart in ext:GetChildren() do
-						if ePart:IsA("BasePart") and ePart:GetAttribute("BlinkingBeacon") == true then
+						if
+							ePart:IsA("BasePart")
+							and ePart:GetAttribute("BlinkingBeacon") == true
+						then
 							ePart.Transparency = if beaconOn then 0.05 else 0.85
 						end
 					end
@@ -703,7 +723,10 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							-- Smooth visual magnet pull when within magnet radius (v2.3 Row 214)
 							if rocketWorldPosRef ~= nil then
 								local distToRocket = (targetPos - rocketWorldPosRef).Magnitude
-								if distToRocket <= rocketMagnetRadiusRef * 1.35 and distToRocket > 0.5 then
+								if
+									distToRocket <= rocketMagnetRadiusRef * 1.35
+									and distToRocket > 0.5
+								then
 									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
 								end
 							end
@@ -716,7 +739,11 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 						else
 							-- Hide CoreBullseye within 25 studs so 3D Core is unobstructed (v2.3 Row 201)
 							local bullseye = child:FindFirstChild("CoreBullseye")
-							if bullseye ~= nil and bullseye:IsA("BillboardGui") and focusPos ~= nil then
+							if
+								bullseye ~= nil
+								and bullseye:IsA("BillboardGui")
+								and focusPos ~= nil
+							then
 								local distCore = (child.Position - focusPos).Magnitude
 								bullseye.Enabled = distCore > 25
 							end
@@ -724,7 +751,8 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							if focusPos ~= nil then
 								local distHoriz = (child.Position - focusPos).Magnitude
 								if distHoriz > 380 then
-									child.LocalTransparencyModifier = math.clamp((distHoriz - 380) / 140, 0, 0.95)
+									child.LocalTransparencyModifier =
+										math.clamp((distHoriz - 380) / 140, 0, 0.95)
 								elseif child.LocalTransparencyModifier > 0 then
 									child.LocalTransparencyModifier = 0
 								end

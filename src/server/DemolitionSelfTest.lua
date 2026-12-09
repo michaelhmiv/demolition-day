@@ -702,9 +702,33 @@ local function checkV23Regressions(): SelfTest.CheckResult
 	-- (a) Contracts increment on tanker, core, and propane kills
 	local prof = ProfileCore.defaultData()
 	prof.ActiveContracts = {
-		{ id = "st_t", kind = "tankers", title = "Tankers", target = 3, progress = 0, rewardRubble = 100, completed = false },
-		{ id = "st_c", kind = "cores", title = "Cores", target = 3, progress = 0, rewardRubble = 100, completed = false },
-		{ id = "st_e", kind = "explosives", title = "Propane", target = 3, progress = 0, rewardRubble = 100, completed = false },
+		{
+			id = "st_t",
+			kind = "tankers",
+			title = "Tankers",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+			completed = false,
+		},
+		{
+			id = "st_c",
+			kind = "cores",
+			title = "Cores",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+			completed = false,
+		},
+		{
+			id = "st_e",
+			kind = "explosives",
+			title = "Propane",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+			completed = false,
+		},
 	}
 	MetaSystem.applyRunToContracts(prof, {
 		distance = 1000,
@@ -779,13 +803,14 @@ local function checkV23Regressions(): SelfTest.CheckResult
 	local buyProf = ProfileCore.defaultData()
 	buyProf.Rubble = 100000
 	GameCore.addPlayer(core, 7778, "BuyMaxSelfTest", buyProf)
-	local okBuy, buyReason, buyInfo = GameCore.handleUpgradeLine(
-		core,
-		7778,
-		{ lineId = "tank_capacity", buyMax = true },
-		10.0
-	)
-	if not okBuy or buyReason == "rate_limited" or buyInfo == nil or (buyInfo.levelsBought or 0) < 3 then
+	local okBuy, buyReason, buyInfo =
+		GameCore.handleUpgradeLine(core, 7778, { lineId = "tank_capacity", buyMax = true }, 10.0)
+	if
+		not okBuy
+		or buyReason == "rate_limited"
+		or buyInfo == nil
+		or (buyInfo.levelsBought or 0) < 3
+	then
 		return {
 			name = "v2.3 Regressions (Row 247)",
 			passed = false,
@@ -810,7 +835,8 @@ local function checkV23LayoutAndHubCleanliness(): SelfTest.CheckResult
 				return {
 					name = "v2.3 Layout & Hub Cleanliness (Row 248)",
 					passed = false,
-					detail = "AlwaysOnTop BillboardGui found in Workspace.Hub: " .. desc:GetFullName(),
+					detail = "AlwaysOnTop BillboardGui found in Workspace.Hub: "
+						.. desc:GetFullName(),
 				}
 			end
 		end

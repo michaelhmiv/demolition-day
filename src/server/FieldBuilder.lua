@@ -634,9 +634,12 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 						local lit = ((row * 3 + col + plan.segmentIndex) % 3) == 0
 						local pane = Instance.new("Frame")
 						pane.Size = UDim2.fromScale(0.16, 0.09)
-						pane.Position = UDim2.fromScale(0.08 + (col - 1) * 0.22, 0.08 + (row - 1) * 0.14)
+						pane.Position =
+							UDim2.fromScale(0.08 + (col - 1) * 0.22, 0.08 + (row - 1) * 0.14)
 						pane.BackgroundColor3 = if lit
-							then (if (row + col) % 2 == 0 then Color3.fromRGB(232, 196, 128) else Color3.fromRGB(122, 196, 224))
+							then (if (row + col) % 2 == 0
+								then Color3.fromRGB(232, 196, 128)
+								else Color3.fromRGB(122, 196, 224))
 							else Color3.fromRGB(26, 32, 46)
 						pane.BackgroundTransparency = if lit then 0.35 else 0.15
 						pane.BorderSizePixel = 0
@@ -728,8 +731,11 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			makeDecorPart(
 				spec.id .. "_BlastDangerRing",
 				Vector3.new(0.22, 18, 18),
-				CFrame.new(worldPos[1], math.max(0.4, worldPos[2] - spec.size[2] * 0.5), worldPos[3])
-					* CFrame.Angles(0, 0, math.rad(90)),
+				CFrame.new(
+					worldPos[1],
+					math.max(0.4, worldPos[2] - spec.size[2] * 0.5),
+					worldPos[3]
+				) * CFrame.Angles(0, 0, math.rad(90)),
 				Color3.fromRGB(239, 44, 44),
 				Enum.Material.Neon,
 				segFolder,
@@ -1129,7 +1135,10 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 
 	-- 4. High-altitude golden Sky Bonus Ring every 4th segment to reward riding Updrafts (v2.3 Row 223)
 	if (plan.segmentIndex % 4) == 0 then
-		local ringWorld = LaneLayout.toWorld(built.courseIndex, { 0, 46, -(plan.distanceStart + balance.SEGMENT_LENGTH_STUDS * 0.5) })
+		local ringWorld = LaneLayout.toWorld(
+			built.courseIndex,
+			{ 0, 46, -(plan.distanceStart + balance.SEGMENT_LENGTH_STUDS * 0.5) }
+		)
 		local ringModel = Instance.new("Model")
 		ringModel.Name = "SkyBonusRing_" .. tostring(plan.segmentIndex)
 		ringModel:SetAttribute("IsSkyBonusRing", true)
@@ -1139,8 +1148,11 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			makeDecorPart(
 				"RingSeg_" .. tostring(i),
 				Vector3.new(3.2, 1.2, 1.2),
-				CFrame.new(ringWorld[1] + math.cos(ang) * 7.5, ringWorld[2] + math.sin(ang) * 7.5, ringWorld[3])
-					* CFrame.Angles(0, 0, ang + math.pi * 0.5),
+				CFrame.new(
+					ringWorld[1] + math.cos(ang) * 7.5,
+					ringWorld[2] + math.sin(ang) * 7.5,
+					ringWorld[3]
+				) * CFrame.Angles(0, 0, ang + math.pi * 0.5),
 				Color3.fromRGB(252, 212, 44),
 				Enum.Material.Neon,
 				ringModel,
@@ -1290,7 +1302,15 @@ local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
 		end
 		gui:ClearAllChildren()
 
-		local function addSeg(cx: number, cy: number, lenScale: number, thickPx: number, rotDeg: number, col: Color3, alpha: number?)
+		local function addSeg(
+			cx: number,
+			cy: number,
+			lenScale: number,
+			thickPx: number,
+			rotDeg: number,
+			col: Color3,
+			alpha: number?
+		)
 			local f = Instance.new("Frame")
 			f.AnchorPoint = Vector2.new(0.5, 0.5)
 			f.Size = UDim2.new(lenScale, 0, 0, thickPx)
@@ -1307,7 +1327,15 @@ local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
 			local spokes = if crackState >= 2 then 8 else 5
 			for i = 1, spokes do
 				local ang = (i - 1) * (360 / spokes) + 12
-				addSeg(0.5, 0.5, if crackState >= 2 then 0.85 else 0.55, 2, ang, Color3.fromRGB(224, 248, 255), 0.18)
+				addSeg(
+					0.5,
+					0.5,
+					if crackState >= 2 then 0.85 else 0.55,
+					2,
+					ang,
+					Color3.fromRGB(224, 248, 255),
+					0.18
+				)
 			end
 			if crackState >= 2 then
 				local ring = Instance.new("Frame")
@@ -1330,13 +1358,33 @@ local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
 			local splinters = if crackState >= 2 then 5 else 3
 			for i = 1, splinters do
 				local yPos = 0.18 + (i - 1) * 0.16
-				addSeg(0.45, yPos, 0.62, 2, if i % 2 == 0 then 6 else -5, Color3.fromRGB(62, 36, 18), 0.12)
-				addSeg(0.48, yPos + 0.03, 0.48, 1, if i % 2 == 0 then 9 else -8, Color3.fromRGB(212, 168, 112), 0.35)
+				addSeg(
+					0.45,
+					yPos,
+					0.62,
+					2,
+					if i % 2 == 0 then 6 else -5,
+					Color3.fromRGB(62, 36, 18),
+					0.12
+				)
+				addSeg(
+					0.48,
+					yPos + 0.03,
+					0.48,
+					1,
+					if i % 2 == 0 then 9 else -8,
+					Color3.fromRGB(212, 168, 112),
+					0.35
+				)
 			end
 		else
 			-- Branched masonry/steel fissures with jagged forks
-			local colDark = if matId == "steel" then Color3.fromRGB(24, 30, 40) else Color3.fromRGB(48, 46, 52)
-			local colEdge = if matId == "steel" then Color3.fromRGB(255, 164, 62) else Color3.fromRGB(178, 180, 188)
+			local colDark = if matId == "steel"
+				then Color3.fromRGB(24, 30, 40)
+				else Color3.fromRGB(48, 46, 52)
+			local colEdge = if matId == "steel"
+				then Color3.fromRGB(255, 164, 62)
+				else Color3.fromRGB(178, 180, 188)
 			local t = if crackState >= 2 then 3 else 2
 			addSeg(0.38, 0.35, 0.36, t, 32, colDark, 0.10)
 			addSeg(0.54, 0.52, 0.32, t, -22, colDark, 0.10)
