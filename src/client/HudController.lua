@@ -40,9 +40,31 @@ local isFlying = false
 local isSpectating = false
 local isRunEndVisible = false
 local lowGraphicsMode = false
+local minimalHudMode = false
+local upgradeInFlight = false
+local settingsGearRef: TextButton? = nil
+local settingsPopoverRef: Frame? = nil
+local abortRunBtnRef: TextButton? = nil
 local onMusicMuteToggle: (() -> boolean)? = nil
 local onOdometerTickCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
+local onAbortRunCb: (() -> ())? = nil
+
+function HudController.setAbortRunHook(onAbort: () -> ())
+	onAbortRunCb = onAbort
+end
+
+local function updateSettingsVisibility(visible: boolean)
+	if settingsGearRef ~= nil then
+		settingsGearRef.Visible = visible
+	end
+	if not visible and settingsPopoverRef ~= nil then
+		settingsPopoverRef.Visible = false
+	end
+	if abortRunBtnRef ~= nil then
+		abortRunBtnRef.Visible = isFlying
+	end
+end
 
 function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
 	onMusicMuteToggle = toggleMute
@@ -101,6 +123,9 @@ function HudController.init()
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
 
+	-- v2.3 Row 3: Hide default Roblox mobile JumpButton everywhere it overlaps UI
+	UiTheme.hideJumpButtonAlways()
+
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local startRunEv = remotes:WaitForChild("StartRun") :: RemoteEvent
 	local upgradeLineFn = remotes:WaitForChild("UpgradeLine") :: RemoteFunction
@@ -140,28 +165,30 @@ function HudController.init()
 	UiTheme.addTextStroke(bannerText, 2)
 	calloutLabel = bannerText
 
-	-- Compact Settings Gear Icon + Popover (MUSIC ON/OFF, INV-Y, Graphics Quality — Row 15)
+	-- Compact Circular Settings Gear Icon cleanly to the right of ScoreCard (v2.3 Row 4/23/49/101)
 	local settingsGearBtn = Instance.new("TextButton")
 	settingsGearBtn.Name = "SettingsGearButton"
-	settingsGearBtn.Size = UDim2.fromOffset(38, 38)
-	settingsGearBtn.Position = UDim2.new(1, -50, 0, topInset + 4)
+	settingsGearBtn.Size = UDim2.fromOffset(36, 36)
+	settingsGearBtn.Position = UDim2.new(1, -44, 0, topInset + 7)
 	settingsGearBtn.Font = UiTheme.FONT_DISPLAY
 	settingsGearBtn.Text = "⚙"
 	settingsGearBtn.TextColor3 = C.TEXT_WHITE
-	settingsGearBtn.TextSize = 20
+	settingsGearBtn.TextSize = 18
 	settingsGearBtn.ZIndex = 26
 	settingsGearBtn.Parent = screen
-	UiTheme.styleButton(settingsGearBtn, C.PANEL_NAVY, C.BORDER_SUBTLE, 10)
+	UiTheme.styleButton(settingsGearBtn, C.PANEL_NAVY, C.BORDER_SUBTLE, 18)
+	settingsGearRef = settingsGearBtn
 
 	local settingsPopover = Instance.new("Frame")
 	settingsPopover.Name = "SettingsPopover"
-	settingsPopover.Size = UDim2.fromOffset(196, 152)
-	settingsPopover.Position = UDim2.new(1, -208, 0, topInset + 48)
+	settingsPopover.Size = UDim2.fromOffset(204, 240)
+	settingsPopover.Position = UDim2.new(1, -214, 0, topInset + 48)
 	settingsPopover.BackgroundColor3 = C.PANEL_NAVY
 	settingsPopover.Visible = false
 	settingsPopover.ZIndex = 28
 	settingsPopover.Parent = screen
 	UiTheme.styleCard(settingsPopover, C.CYAN, 12, 2)
+	settingsPopoverRef = settingsPopover
 
 	local popLayout = Instance.new("UIListLayout")
 	popLayout.Padding = UDim.new(0, 8)
@@ -217,7 +244,31 @@ function HudController.init()
 		end
 	end)
 
+	-- v2.3 Row 122: Minimal HUD opacity toggle
+	makeSettingToggle("MinimalHudToggle", 4, "MINIMAL HUD: OFF", function(btn)
+		minimalHudMode = not minimalHudMode
+		btn.Text = if minimalHudMode then "MINIMAL HUD: ON" else "MINIMAL HUD: OFF"
+		btn.BackgroundColor3 = if minimalHudMode then C.CYAN_DARK else C.CARD_ROW
+		if runHud ~= nil then
+			runHud.setMinimalMode(minimalHudMode)
+		end
+	end)
+
+	-- v2.3 Row 124: Abort Run button (visible only during active flight)
+	local abortBtn = makeSettingToggle("AbortRunButton", 5, "ABORT RUN → HUB", function()
+		settingsPopover.Visible = false
+		if onAbortRunCb ~= nil then
+			onAbortRunCb()
+		end
+	end)
+	abortBtn.BackgroundColor3 = C.RED_DARK
+	abortBtn.Visible = false
+	abortRunBtnRef = abortBtn
+
 	settingsGearBtn.Activated:Connect(function()
+		if abortRunBtnRef ~= nil then
+			abortRunBtnRef.Visible = isFlying
+		end
 		settingsPopover.Visible = not settingsPopover.Visible
 	end)
 
@@ -255,6 +306,7 @@ function HudController.init()
 			isRunEndVisible = false
 			FlightController.onReturnToHub()
 			if latestState ~= nil and latestState.hasAffordableUpgrade == true then
+				updateSettingsVisibility(false)
 				if hub ~= nil then
 					hub.setVisible(false)
 				end
@@ -263,6 +315,7 @@ function HudController.init()
 					shop.refresh(latestState)
 				end
 			else
+				updateSettingsVisibility(true)
 				if shop ~= nil then
 					shop.setVisible(false)
 				end
@@ -284,32 +337,38 @@ function HudController.init()
 		end,
 	})
 
-	-- Surface 3: 4-Track Upgrade Shop (with BUY 1x/MAX & LAUNCH FROM GARAGE — Row 46)
+	-- Surface 3: 4-Track Upgrade Shop (v2.3 Row 7/25: single-call BuyMax + silent debounce, zero rate_limited banner)
 	shop = ShopSurface.create(screen, {
 		onUpgradeLine = function(lineId: string, buyMax: boolean?)
+			if upgradeInFlight then
+				return
+			end
+			upgradeInFlight = true
 			task.spawn(function()
-				local maxPurchases = if buyMax == true then 10 else 1
-				for i = 1, maxPurchases do
-					local ok, res = pcall(function()
-						return upgradeLineFn:InvokeServer({ lineId = lineId })
-					end)
-					if not ok or type(res) ~= "table" or not res.ok then
-						if i == 1 then
-							local reason = if type(res) == "table"
-								then tostring(res.reason)
-								else "failed"
-							HudController.showServerCallout("Upgrade failed: " .. reason)
-						end
-						break
+				local ok, res = pcall(function()
+					return upgradeLineFn:InvokeServer({
+						lineId = lineId,
+						buyMax = buyMax == true,
+					})
+				end)
+				upgradeInFlight = false
+				if not ok or type(res) ~= "table" or not res.ok then
+					local reason = if type(res) == "table" then tostring(res.reason) else ""
+					if reason == "insufficient_rubble" then
+						HudController.showServerCallout("Not enough Rubble for that upgrade.")
+					elseif reason == "max_level" then
+						HudController.showServerCallout("Upgrade already MAXED!")
 					end
-					if onOdometerTickCb ~= nil then
-						onOdometerTickCb()
-					end
+					return
+				end
+				if onOdometerTickCb ~= nil then
+					onOdometerTickCb()
 				end
 			end)
 		end,
 		onLaunchFromGarage = function()
 			UiTheme.setModalBlur(false)
+			updateSettingsVisibility(true)
 			startRunEv:FireServer({ isCotD = false })
 		end,
 		onSelectLoadout = function(slotIndex: number)
@@ -328,6 +387,7 @@ function HudController.init()
 		end,
 		onClose = function()
 			UiTheme.setModalBlur(false)
+			updateSettingsVisibility(true)
 			if hub ~= nil and not isFlying then
 				hub.setVisible(true)
 				if latestState ~= nil then
@@ -352,6 +412,7 @@ function HudController.init()
 		end,
 		onOpenShop = function()
 			settingsPopover.Visible = false
+			updateSettingsVisibility(false)
 			if hub ~= nil then
 				hub.setVisible(false)
 			end
@@ -404,6 +465,53 @@ function HudController.init()
 				end
 			end)
 		end,
+		onClaimDailyLogin = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "claim_daily_login" })
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					HudController.showServerCallout(
+						string.format(
+							"DAY %d REWARD CLAIMED! +%s RUBBLE!",
+							math.floor((res.data.day :: number?) or 1),
+							UiTheme.formatNumber((res.data.rubble :: number?) or 0)
+						)
+					)
+				else
+					HudController.showServerCallout("Daily reward already claimed today!")
+				end
+			end)
+		end,
+		onRerollContract = function(slotIndex: number)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "reroll_contract",
+						slotIndex = slotIndex,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Contract rerolled!")
+				else
+					HudController.showServerCallout("Daily reroll limit reached!")
+				end
+			end)
+		end,
+		onEquipCosmetic = function(slot: string, cosmeticId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "equip_cosmetic",
+						slot = slot,
+						cosmeticId = cosmeticId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Cosmetic equipped!")
+				end
+			end)
+		end,
 		onQueueRace = function(mode: string, openBuilds: boolean)
 			settingsPopover.Visible = false
 			startRunEv:FireServer({
@@ -435,15 +543,17 @@ function HudController.onStateSync(state: { [string]: any })
 	end
 end
 
-function HudController.setInFlight(inFlight: boolean)
+function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
 	isFlying = inFlight
 	if inFlight then
 		isSpectating = false
 		isRunEndVisible = false
 		UiTheme.setModalBlur(false)
+		updateSettingsVisibility(true)
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
+			runHud.showIgnitionBeat(isFirstRun)
 		end
 		if hub ~= nil then
 			hub.setVisible(false)
@@ -467,9 +577,9 @@ function HudController.triggerDamageFlash()
 	end
 end
 
-function HudController.triggerPickupFlash(kind: string)
+function HudController.triggerPickupFlash(kind: string, amount: number?)
 	if runHud ~= nil then
-		runHud.triggerPickupFlash(kind)
+		runHud.triggerPickupFlash(kind, amount)
 	end
 end
 
@@ -485,9 +595,29 @@ function HudController.showContractToast(label: string, reward: number)
 	end
 end
 
-function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> ())
+function HudController.showGateToast(gateText: string)
+	if runHud ~= nil then
+		runHud.showGateToast(gateText)
+	end
+end
+
+function HudController.showEmergencyRefuel(
+	isCotD: boolean,
+	onDone: () -> (),
+	curDist: number?
+)
+	-- v2.3 Row 23/24: Hide flight HUD and Settings gear behind Emergency Refuel modal
+	if runHud ~= nil then
+		runHud.setVisible(false)
+	end
+	updateSettingsVisibility(false)
 	if runEnd ~= nil then
-		runEnd.showEmergencyRefuel(isCotD, onDone)
+		local bestDist = if latestState ~= nil
+				and type(latestState.profile) == "table"
+				and type(latestState.profile.BestDistance) == "number"
+			then latestState.profile.BestDistance
+			else 0
+		runEnd.showEmergencyRefuel(isCotD, onDone, curDist, bestDist)
 	else
 		onDone()
 	end
@@ -516,6 +646,8 @@ end
 function HudController.onRunSettled(res: { [string]: any })
 	HudController.setInFlight(false)
 	isRunEndVisible = true
+	-- v2.3 Row 23: Hide Settings gear while full-screen RUN COMPLETE modal is open
+	updateSettingsVisibility(false)
 	if calloutBanner ~= nil then
 		calloutBanner.Visible = false
 	end

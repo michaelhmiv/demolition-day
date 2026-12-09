@@ -37,7 +37,7 @@ export type DistanceGate = {
 	ownerUserId: number?,
 }
 
--- Computes dynamic progression + CONDEMN tier scale so Contracts & Rubble Packs never go stale (Row 51)
+-- Computes dynamic progression + CONDEMN + recent run tier scale so Contracts & Rubble Packs never go stale (v2.3 Row 230)
 function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): number
 	local condemnMult = math.max(1.0, (profile.CondemnMultiplier :: number?) or 1.0)
 	local totalLvls = 0
@@ -48,8 +48,20 @@ function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): num
 			end
 		end
 	end
-	local progMult = 1.0 + math.min(2.5, totalLvls * 0.04)
-	return condemnMult * progMult
+	local progMult = 1.0 + math.min(6.0, totalLvls * 0.08)
+	local recentBoost = 1.0
+	local recent = profile.RecentRunPayouts
+	if type(recent) == "table" and #recent > 0 then
+		local sum = 0
+		for _, v in recent do
+			sum += v
+		end
+		local avg = sum / #recent
+		if avg > 200 then
+			recentBoost = math.min(5.0, 1.0 + (avg - 200) / 800)
+		end
+	end
+	return condemnMult * math.max(progMult, recentBoost)
 end
 
 -- Ensures a profile always has exactly balance.CONTRACTS.ACTIVE_COUNT (3) active Contracts.
@@ -139,6 +151,17 @@ function MetaSystem.applyRunToContracts(
 			profile.Rubble = math.floor((profile.Rubble or 0) + payout)
 			profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
 			profile.ContractsCompleted = math.floor((profile.ContractsCompleted or 0) + 1)
+			local streakProg = math.floor((profile.ContractStreakProgress or 0) + 1)
+			if streakProg >= balance.CONTRACT_STREAK.TARGET_COUNT then
+				streakProg -= balance.CONTRACT_STREAK.TARGET_COUNT
+				local streakBonus = math.floor(
+					balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE * math.max(1.0, tierScale * 0.6) + 0.5
+				)
+				profile.Rubble = math.floor((profile.Rubble or 0) + streakBonus)
+				profile.LifetimeRubbleEarned =
+					math.floor((profile.LifetimeRubbleEarned or 0) + streakBonus)
+			end
+			profile.ContractStreakProgress = streakProg
 			table.insert(completions, {
 				contractId = c.id,
 				title = c.title,
@@ -152,6 +175,147 @@ function MetaSystem.applyRunToContracts(
 	profile.ActiveContracts = remaining
 	MetaSystem.ensureActiveContracts(profile, summary.seed + 13)
 	return completions
+end
+
+-- Free 1x Daily Reroll per contract slot (v2.3 Row 87).
+function MetaSystem.rerollContract(
+	profile: { [string]: any },
+	slotIndex: number,
+	utcDate: string
+): (boolean, string, ContractState?)
+	MetaSystem.ensureActiveContracts(profile, 41)
+	local active = profile.ActiveContracts :: { ContractState }
+	if slotIndex < 1 or slotIndex > #active then
+		return false, "invalid_slot", nil
+	end
+	if profile.ContractRerollDate ~= utcDate then
+		profile.ContractRerollDate = utcDate
+		profile.ContractRerollsUsed = 0
+	end
+	local used = (profile.ContractRerollsUsed :: number?) or 0
+	if used >= balance.CONTRACTS.ACTIVE_COUNT then
+		return false, "daily_reroll_limit", nil
+	end
+
+	local usedIds: { [string]: boolean } = {}
+	for _, c in active do
+		usedIds[c.id] = true
+	end
+	local candidates: { any } = {}
+	for _, tmpl in balance.CONTRACTS.TEMPLATES do
+		if not usedIds[tmpl.id] then
+			table.insert(candidates, tmpl)
+		end
+	end
+	if #candidates == 0 then
+		return false, "no_candidates", nil
+	end
+	local rng = CanyonGenerator.createRng(
+		CanyonGenerator.dailySeedForDate(utcDate) + used * 131 + slotIndex * 17
+	)
+	local picked = candidates[CanyonGenerator.nextInt(rng, 1, #candidates)]
+	local tierScale = MetaSystem.computeProgressionTierScale(profile)
+	local newContract: ContractState = {
+		id = picked.id,
+		metric = picked.metric,
+		target = picked.target,
+		progress = 0,
+		rewardRubble = math.floor(picked.rewardRubble * tierScale + 0.5),
+		title = picked.title,
+	}
+	active[slotIndex] = newContract
+	profile.ContractRerollsUsed = used + 1
+	return true, "ok", newContract
+end
+
+-- 7-Day Daily Login Reward Streak (v2.3 Row 236).
+function MetaSystem.claimDailyLogin(
+	profile: { [string]: any },
+	utcDate: string
+): (boolean, string, { day: number, rubble: number, cosmeticId: string? }?)
+	if profile.LastDailyLoginDate == utcDate then
+		return false, "already_claimed_today", nil
+	end
+	local nextDay = ((math.floor((profile.DailyLoginStreak :: number?) or 0)) % 7) + 1
+	local rewardDef = balance.DAILY_LOGIN_REWARDS[nextDay]
+	if rewardDef == nil then
+		return false, "invalid_day", nil
+	end
+	profile.DailyLoginStreak = nextDay
+	profile.LastDailyLoginDate = utcDate
+	local tierScale = math.max(1.0, MetaSystem.computeProgressionTierScale(profile) * 0.5 + 0.5)
+	local rubbleGrant = math.floor(rewardDef.rubble * tierScale + 0.5)
+	profile.Rubble = math.floor((profile.Rubble or 0) + rubbleGrant)
+	profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + rubbleGrant)
+	if rewardDef.cosmeticSlot == "skin" and type(rewardDef.cosmeticId) == "string" then
+		if type(profile.OwnedSkins) ~= "table" then
+			profile.OwnedSkins = {}
+		end
+		profile.OwnedSkins[rewardDef.cosmeticId] = true
+	end
+	return true,
+		"ok",
+		{
+			day = nextDay,
+			rubble = rubbleGrant,
+			cosmeticId = rewardDef.cosmeticId,
+		}
+end
+
+-- Milestone Achievements / Badges evaluator (v2.3 Row 237).
+function MetaSystem.evaluateMilestones(
+	profile: { [string]: any }
+): { { id: string, name: string, rewardRubble: number, badgeId: number } }
+	if type(profile.UnlockedMilestones) ~= "table" then
+		profile.UnlockedMilestones = {}
+	end
+	local unlocked = profile.UnlockedMilestones :: { [string]: boolean }
+	local newlyUnlocked: { { id: string, name: string, rewardRubble: number, badgeId: number } } = {}
+	for _, m in balance.MILESTONES do
+		if not unlocked[m.id] then
+			local curVal = 0
+			if m.metric == "best_distance" then
+				curVal = (profile.BestDistance :: number?) or 0
+			elseif m.metric == "lifetime_cores" then
+				curVal = (profile.LifetimeCoresDestroyed :: number?) or 0
+			elseif m.metric == "condemn_level" then
+				curVal = (profile.CondemnLevel :: number?) or 0
+			elseif m.metric == "races_won" then
+				curVal = (profile.RacesWon :: number?) or 0
+			end
+			if curVal >= m.target then
+				unlocked[m.id] = true
+				if m.rewardRubble > 0 then
+					profile.Rubble = math.floor((profile.Rubble or 0) + m.rewardRubble)
+					profile.LifetimeRubbleEarned =
+						math.floor((profile.LifetimeRubbleEarned or 0) + m.rewardRubble)
+				end
+				if m.cosmeticSlot == "skin" and type(m.cosmeticId) == "string" then
+					if type(profile.OwnedSkins) ~= "table" then
+						profile.OwnedSkins = {}
+					end
+					profile.OwnedSkins[m.cosmeticId] = true
+				elseif m.cosmeticSlot == "trail" and type(m.cosmeticId) == "string" then
+					if type(profile.OwnedTrails) ~= "table" then
+						profile.OwnedTrails = {}
+					end
+					profile.OwnedTrails[m.cosmeticId] = true
+				elseif m.cosmeticSlot == "shatter_fx" and type(m.cosmeticId) == "string" then
+					if type(profile.OwnedShatterFX) ~= "table" then
+						profile.OwnedShatterFX = {}
+					end
+					profile.OwnedShatterFX[m.cosmeticId] = true
+				end
+				table.insert(newlyUnlocked, {
+					id = m.id,
+					name = m.name,
+					rewardRubble = m.rewardRubble,
+					badgeId = m.badgeId,
+				})
+			end
+		end
+	end
+	return newlyUnlocked
 end
 
 -- CONDEMN prestige (BRIEF §4B.17, §6.10):
@@ -252,6 +416,8 @@ function MetaSystem.applyRunSummary(
 		math.floor((profile.LifetimeDamageDealt or 0) + summary.damageDealt)
 	profile.LifetimePartsBroken =
 		math.floor((profile.LifetimePartsBroken or 0) + summary.partsBroken)
+	profile.LifetimeCoresDestroyed =
+		math.floor((profile.LifetimeCoresDestroyed or 0) + (summary.coresDestroyed or 0))
 	profile.LifetimeRuns = math.floor((profile.LifetimeRuns or 0) + 1)
 	profile.HasCompletedFirstRun = true
 
@@ -265,9 +431,12 @@ function MetaSystem.applyRunSummary(
 	end
 
 	-- Personal bests strictly gated by nonQualifying (Emergency Refuel guardrail §6.6 / §9B.6)
+	local prevBestDistance = (profile.BestDistance :: number?) or 0
 	local isNewPB = false
+	local pbDistanceDelta = 0
 	if not summary.nonQualifying and not summary.isCotD then
-		if summary.distance > (profile.BestDistance or 0) then
+		if summary.distance > prevBestDistance then
+			pbDistanceDelta = math.floor(summary.distance - prevBestDistance)
 			profile.BestDistance = summary.distance
 			isNewPB = true
 		end
@@ -288,12 +457,14 @@ function MetaSystem.applyRunSummary(
 	end
 
 	local completions = MetaSystem.applyRunToContracts(profile, summary)
+	local newMilestones = MetaSystem.evaluateMilestones(profile)
 
-	-- Conditional "2x This Run" impulse offer (BRIEF §8): new PB OR > 1.5x recent avg
+	-- Conditional "2x This Run" impulse offer (v2.3 Row 229): genuinely standout runs only
+	-- (new PB after Run 1 with meaningful payout, OR >= 1.5x recent average with >= 100 R)
 	local offer2x = false
-	if summary.finalRubble > 0 then
+	if summary.finalRubble >= 100 then
 		if
-			isNewPB
+			(isNewPB and (profile.LifetimeRuns or 0) >= 2 and pbDistanceDelta >= 50)
 			or (
 				recentAvg > 0
 				and summary.finalRubble
@@ -306,9 +477,11 @@ function MetaSystem.applyRunSummary(
 
 	return {
 		isNewPB = isNewPB,
+		pbDistanceDelta = pbDistanceDelta,
 		offer2xThisRun = offer2x,
 		contractCompletions = completions,
 		cotdThresholdReward = cotdReward,
+		newMilestones = newMilestones,
 	}
 end
 

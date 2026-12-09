@@ -71,12 +71,12 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	FlightIntent = 0.015,
 	ReportImpact = 0.015,
 	CollectPickup = 0.02,
-	UpgradeLine = 0.08,
+	UpgradeLine = 0.03,
 	SelectLoadout = 0.1,
 	SaveLoadout = 0.15,
 	Condemn = 0.5,
-	RedeemCode = 0.4,
-	EquipCosmetic = 0.1,
+	RedeemCode = 0.25,
+	EquipCosmetic = 0.08,
 	SpectateTarget = 0.2,
 	SettleRun = 0.15,
 }
@@ -315,7 +315,7 @@ function GameCore.handleFlightIntent(
 	-- Note (v2.2 Row 1): Per-core shatter banners removed to prevent HUD spam.
 	-- ServerCallouts are reserved for rare milestones (Server Record, Server King, Frenzy, CONDEMN, Race Winner).
 
-	-- Live mid-run Demolition Contract completion toasts (#96)
+	-- Live mid-run Demolition Contract completion toasts (v2.3 Row 1/113: match exact ContractState.metric)
 	local contractToasts: { { label: string, reward: number } } = {}
 	if type(session.profile.ActiveContracts) == "table" then
 		for _, c in session.profile.ActiveContracts do
@@ -326,22 +326,30 @@ function GameCore.handleFlightIntent(
 			then
 				local target = if type(c.target) == "number" then c.target else 0
 				local baseProg = if type(c.progress) == "number" then c.progress else 0
+				local metric = if type(c.metric) == "string"
+					then c.metric
+					elseif type(c.kind) == "string" then c.kind
+					else ""
 				local delta = 0
-				if c.kind == "shatter_glass" then
+				if metric == "glass_broken" or metric == "shatter_glass" then
 					delta = run.glassBroken
-				elseif c.kind == "smash_wood" then
+				elseif metric == "wood_broken" or metric == "smash_wood" then
 					delta = run.woodBroken
-				elseif c.kind == "crack_stone" then
+				elseif metric == "stone_broken" or metric == "crack_stone" then
 					delta = run.stoneBroken
-				elseif c.kind == "destroy_cores" then
+				elseif metric == "cores_destroyed" or metric == "destroy_cores" then
 					delta = run.coresDestroyed
-				elseif c.kind == "detonate_explosives" then
+				elseif metric == "explosives_detonated" or metric == "detonate_explosives" then
 					delta = run.explosivesDetonated
-				elseif c.kind == "reach_distance" then
+				elseif metric == "tankers_destroyed" then
+					delta = run.tankersDestroyed
+				elseif metric == "updrafts_used" then
+					delta = run.updraftsUsed
+				elseif metric == "single_run_distance" or metric == "reach_distance" then
 					delta = if run.distance >= target then target else 0
-				elseif c.kind == "reach_chain" then
+				elseif metric == "max_chain_mult" or metric == "reach_chain" then
 					delta = if run.maxChainMultiplier >= target then target else 0
-				elseif c.kind == "collect_pickups" then
+				elseif metric == "collect_pickups" then
 					delta = run.pickupsCollected
 				end
 				if target > 0 and (baseProg + delta) >= target then
@@ -368,10 +376,10 @@ function GameCore.handleFlightIntent(
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
 	local themeId = CanyonGenerator.getThemeForSegment(segIndex)
 	local fuelRatio = run.fuel / math.max(1, run.maxFuel)
-	local nearestFuelAhead = if fuelRatio < 0.30 then RunCore.findNearestFuelAhead(run) else nil
+	local nearestFuelAhead = if fuelRatio <= 0.35 then RunCore.findNearestFuelAhead(run) else nil
 
 	local chainWindowRemaining = 0
-	if run.chainMultiplier > 1 then
+	if run.chainHits > 0 then
 		chainWindowRemaining =
 			math.max(0, balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime))
 	end
@@ -463,10 +471,14 @@ function GameCore.handleFlightIntent(
 			chainMultiplier = run.chainMultiplier,
 			chainHits = run.chainHits,
 			chainWindowRemaining = chainWindowRemaining,
+			chainWindowDuration = balance.DESTRUCTION_CHAIN.WINDOW_SECONDS,
 			damageDealt = run.damageDealt,
 			estimatedRubble = estimatedRubble,
 			themeId = themeId,
 			nearestFuelAhead = nearestFuelAhead,
+			coreLockTargetPos = run.coreLockTargetPos,
+			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
+			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
 			nextRivalName = nextRivalName,
 			nextRivalAhead = nextRivalAhead,
 			serverKingUserId = core.serverKingUserId,
@@ -595,7 +607,8 @@ function GameCore.handleSettleRun(
 	local condemnMult = (session.profile.CondemnMultiplier :: number?) or 1.0
 	local has2x = Monetization.hasActive2xRubble(session.profile, now)
 	local hasFrenzy = Monetization.isFrenzyActive(core.frenzy, now)
-	local summary = RunCore.settleRun(run, condemnMult, has2x, hasFrenzy)
+	local hasFriendBonus = payload.hasFriendBonus == true
+	local summary = RunCore.settleRun(run, condemnMult, has2x, hasFrenzy, hasFriendBonus)
 	if summary == nil then
 		return false, "already_settled", nil
 	end
@@ -648,11 +661,15 @@ function GameCore.handleSettleRun(
 		{
 			summary = summary,
 			isNewPB = metaResult.isNewPB,
+			pbDistanceDelta = metaResult.pbDistanceDelta,
 			offer2xThisRun = metaResult.offer2xThisRun,
 			contractCompletions = metaResult.contractCompletions,
 			cotdThresholdReward = metaResult.cotdThresholdReward,
+			newMilestones = metaResult.newMilestones,
+			activeContracts = session.profile.ActiveContracts,
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
 			rubbleBalance = session.profile.Rubble,
+			friendBonusActive = hasFriendBonus,
 		}
 end
 
@@ -677,7 +694,16 @@ function GameCore.handleUpgradeLine(
 	end
 
 	session.inFlightOp = true
-	local ok, reason, cost = TrackSystem.tryUpgradeLine(session.profile, payload.lineId)
+	local ok: boolean
+	local reason: string
+	local cost: number
+	local levelsBought = 1
+	if payload.buyMax == true then
+		ok, reason, cost, levelsBought =
+			TrackSystem.tryUpgradeLineMax(session.profile, payload.lineId)
+	else
+		ok, reason, cost = TrackSystem.tryUpgradeLine(session.profile, payload.lineId)
+	end
 	session.inFlightOp = false
 	if not ok then
 		return false, reason, { cost = cost }
@@ -687,9 +713,11 @@ function GameCore.handleUpgradeLine(
 		{
 			lineId = payload.lineId,
 			newLevel = session.profile.TrackLevels[payload.lineId],
+			levelsBought = levelsBought,
 			cost = cost,
 			rubble = session.profile.Rubble,
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
+			stats = TrackSystem.computeStats(session.profile.TrackLevels),
 		}
 end
 
@@ -740,6 +768,18 @@ function GameCore.handleCondemn(
 		return false, "rate_limited", nil
 	end
 	local ok, reason, newLevel = MetaSystem.tryCondemn(session.profile)
+	if ok then
+		table.insert(core.pendingCallouts, {
+			kind = "server_record",
+			message = string.format(
+				"★ %s PRESTIGED TO CONDEMN LV %d (+%d%% RUBBLE)!",
+				session.name,
+				newLevel,
+				math.floor(newLevel * balance.CONDEMN.MULTIPLIER_PER_LEVEL * 100)
+			),
+			actorUserId = userId,
+		})
+	end
 	return ok,
 		reason,
 		{
@@ -766,6 +806,92 @@ function GameCore.handleRedeemCode(
 	end
 	local ok, reason, rubble = MetaSystem.tryRedeemCode(session.profile, payload.code)
 	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
+end
+
+-- Free 1x Daily Contract Reroll (v2.3 Row 87)
+function GameCore.handleRerollContract(
+	core: CoreState,
+	userId: number,
+	slotIndex: number,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, newContract = MetaSystem.rerollContract(session.profile, slotIndex, utcDate)
+	return ok, reason, { contract = newContract, activeContracts = session.profile.ActiveContracts }
+end
+
+-- 7-Day Daily Login Reward Streak claim (v2.3 Row 236)
+function GameCore.handleClaimDailyLogin(
+	core: CoreState,
+	userId: number,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, grant = MetaSystem.claimDailyLogin(session.profile, utcDate)
+	return ok, reason, grant
+end
+
+-- Equip owned cosmetic (v2.3 Row 80)
+function GameCore.handleEquipCosmetic(
+	core: CoreState,
+	userId: number,
+	slot: string,
+	cosmeticId: string,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "EquipCosmetic", now) then
+		return false, "rate_limited", nil
+	end
+	local ownedKey = if slot == "skin"
+		then "OwnedSkins"
+		elseif slot == "trail" then "OwnedTrails"
+		elseif slot == "shatter_fx" then "OwnedShatterFX"
+		elseif slot == "audio_fx" then "OwnedAudioFX"
+		else nil
+	local equipKey = if slot == "skin"
+		then "EquippedSkin"
+		elseif slot == "trail" then "EquippedTrail"
+		elseif slot == "shatter_fx" then "EquippedShatterFX"
+		elseif slot == "audio_fx" then "EquippedAudioFX"
+		else nil
+	if ownedKey == nil or equipKey == nil then
+		return false, "invalid_slot", nil
+	end
+	local owned = session.profile[ownedKey]
+	if cosmeticId ~= "" and (type(owned) ~= "table" or owned[cosmeticId] ~= true) then
+		return false, "not_owned", nil
+	end
+	session.profile[equipKey] = cosmeticId
+	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
+end
+
+-- Cleanly abort an active run from flight Settings menu (v2.3 Row 124)
+function GameCore.handleAbortRun(core: CoreState, userId: number): boolean
+	local session = core.sessions[userId]
+	if session == nil or session.activeRun == nil or session.activeRun.ended then
+		return false
+	end
+	RunCore.endRun(session.activeRun, "fuel")
+	session.activeRun.awaitingContinue = false
+	return true
 end
 
 function GameCore.handleSpectateTarget(

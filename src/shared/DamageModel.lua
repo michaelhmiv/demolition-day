@@ -88,6 +88,10 @@ export type ImpactOutcome = {
 	destroyedDepot: boolean,
 	detonatedExplosive: boolean,
 	destroyedCore: boolean,
+	tankersBrokenCount: number,
+	depotsBrokenCount: number,
+	explosivesBrokenCount: number,
+	coresBrokenCount: number,
 	usedAblative: boolean,
 }
 
@@ -165,7 +169,8 @@ function DamageModel.computeHullCost(
 	impulse: number,
 	stats: RocketStats,
 	isExplosive: boolean,
-	ablativeAvailable: boolean
+	ablativeAvailable: boolean,
+	distanceMeters: number?
 ): (number, boolean)
 	if type(impulse) ~= "number" or impulse ~= impulse or impulse == math.huge or impulse <= 0 then
 		return 0, false
@@ -184,13 +189,24 @@ function DamageModel.computeHullCost(
 	end
 
 	local rawCost = impulse * mat.hullCostPerImpulse
+	-- v2.3 Row 2/226: scale Stone/Steel impact hull cost up in deep distance bands (2,000m+)
+	local dist = distanceMeters or 0
+	if (materialId == "stone" or materialId == "steel") and dist > 1500 then
+		local deepScale = 1.0 + math.min(1.15, (dist - 1500) / 3500)
+		rawCost *= deepScale
+	end
 	if isExplosive then
 		rawCost *= balance.PAYOUT.EXPLOSIVE_HULL_COST_MULT
 	end
 	if materialId == "stone" or materialId == "steel" then
 		rawCost *= (1 - stats.heavyPlatingReduction)
 	end
-	local afterArmor = math.max(0.4, rawCost - stats.flatArmor)
+	local minFloor = if materialId == "steel"
+		then 5.5
+		elseif materialId == "stone" then 3.5
+		elseif materialId == "wood" then 1.2
+		else 0.35
+	local afterArmor = math.max(minFloor, rawCost - stats.flatArmor)
 	if materialId == "glass" then
 		afterArmor = math.min(afterArmor, 1.2)
 	end
@@ -204,7 +220,8 @@ function DamageModel.evaluateReaction(
 	impulse: number,
 	stats: RocketStats,
 	isExplosive: boolean?,
-	ablativeAvailable: boolean?
+	ablativeAvailable: boolean?,
+	distanceMeters: number?
 ): ReactionEvaluation
 	local mat = balance.MATERIALS[materialId]
 	local dmg = DamageModel.computeDirectDamage(materialId, impulse, stats.massClass)
@@ -218,7 +235,8 @@ function DamageModel.evaluateReaction(
 				impulse * 0.55,
 				stats,
 				isExplosive == true,
-				ablativeAvailable == true
+				ablativeAvailable == true,
+				distanceMeters
 			)
 		end
 		return {
@@ -236,7 +254,8 @@ function DamageModel.evaluateReaction(
 		impulse,
 		stats,
 		isExplosive == true,
-		ablativeAvailable == true
+		ablativeAvailable == true,
+		distanceMeters
 	)
 
 	if mat.brittleShatter then
@@ -253,13 +272,14 @@ function DamageModel.evaluateReaction(
 	local remaining = math.max(0, currentHealth - dmg)
 	local crack = DamageModel.computeCrackState(remaining, maxHealth)
 	local reaction: ReactionKind = if remaining <= 0 then "break" else "crack"
-	-- Reactive Shell refunds 15% of hull cost when breaking stone or steel
+	-- v2.3 Row 2/226: Reactive Shell capped refund (8%, max 3.0 HP) on stone/steel break
 	if
 		reaction == "break"
 		and stats.behaviors.hull_reactive_shell
 		and (materialId == "stone" or materialId == "steel")
 	then
-		hullCost *= 0.85
+		local refund = math.min(3.0, hullCost * 0.08)
+		hullCost = math.max(2.5, hullCost - refund)
 	end
 
 	return {
@@ -305,7 +325,8 @@ function DamageModel.applyImpact(
 	maxAllowedImpulse: number,
 	chainMultiplier: number,
 	ablativeAvailable: boolean,
-	isRicochetHit: boolean?
+	isRicochetHit: boolean?,
+	distanceMeters: number?
 ): ImpactOutcome
 	local newlyBrokenIds: { string } = {}
 	local crackedChanges: { { partId: string, crackState: number } } = {}
@@ -325,6 +346,10 @@ function DamageModel.applyImpact(
 			destroyedDepot = false,
 			detonatedExplosive = false,
 			destroyedCore = false,
+			tankersBrokenCount = 0,
+			depotsBrokenCount = 0,
+			explosivesBrokenCount = 0,
+			coresBrokenCount = 0,
 			usedAblative = false,
 		}
 	end
@@ -344,7 +369,8 @@ function DamageModel.applyImpact(
 		safeImpulse,
 		stats,
 		isExplosive,
-		ablativeAvailable
+		ablativeAvailable,
+		distanceMeters
 	)
 
 	if eval.damage <= 0 then
@@ -361,6 +387,10 @@ function DamageModel.applyImpact(
 			destroyedDepot = false,
 			detonatedExplosive = false,
 			destroyedCore = false,
+			tankersBrokenCount = 0,
+			depotsBrokenCount = 0,
+			explosivesBrokenCount = 0,
+			coresBrokenCount = 0,
 			usedAblative = eval.usedAblative,
 		}
 	end
@@ -402,6 +432,10 @@ function DamageModel.applyImpact(
 	local destroyedDepot = false
 	local detonatedExplosive = false
 	local destroyedCore = false
+	local tankersBrokenCount = 0
+	local depotsBrokenCount = 0
+	local explosivesBrokenCount = 0
+	local coresBrokenCount = 0
 
 	local function breakPart(pState: PartRuntimeState, pId: string, bonusMult: number)
 		if pState.broken then
@@ -417,12 +451,16 @@ function DamageModel.applyImpact(
 		scoreDamage += pState.spec.baseDamageValue * pMat.rubblePerDamage * bonusMult
 		if pState.spec.kind == "tanker" then
 			destroyedTanker = true
+			tankersBrokenCount += 1
 		elseif pState.spec.kind == "depot" then
 			destroyedDepot = true
+			depotsBrokenCount += 1
 		elseif pState.spec.kind == "explosive" then
 			detonatedExplosive = true
-		elseif pState.spec.isCore then
+			explosivesBrokenCount += 1
+		elseif pState.spec.isCore or pState.spec.kind == "core" then
 			destroyedCore = true
+			coresBrokenCount += 1
 		end
 	end
 
@@ -489,6 +527,10 @@ function DamageModel.applyImpact(
 		destroyedDepot = destroyedDepot,
 		detonatedExplosive = detonatedExplosive,
 		destroyedCore = destroyedCore,
+		tankersBrokenCount = tankersBrokenCount,
+		depotsBrokenCount = depotsBrokenCount,
+		explosivesBrokenCount = explosivesBrokenCount,
+		coresBrokenCount = coresBrokenCount,
 		usedAblative = eval.usedAblative,
 	}
 end

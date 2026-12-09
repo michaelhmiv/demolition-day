@@ -8,6 +8,7 @@
 	Server Callouts, and Heartbeat progressive unanchoring.
 ]]
 
+local BadgeService = game:GetService("BadgeService")
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -85,12 +86,14 @@ local function refreshHubRocketPad(userId: number)
 end
 
 local function updateOrderedLeaderboard(storeName: string, userId: number, score: number)
-	if score <= 0 then
+	-- v2.3 Row 246: strict segregation so SelfTest / Studio dev-test data can never leak into live leaderboards
+	if userId <= 0 or score <= 0 then
 		return
 	end
+	local effectiveStore = if RunService:IsStudio() then ("DevTest_" .. storeName) else storeName
 	task.spawn(function()
 		pcall(function()
-			local ods = DataStoreService:GetOrderedDataStore(storeName)
+			local ods = DataStoreService:GetOrderedDataStore(effectiveStore)
 			ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal): number?
 				local prev = if type(oldVal) == "number" then oldVal else 0
 				local nextVal = math.floor(score)
@@ -101,6 +104,21 @@ local function updateOrderedLeaderboard(storeName: string, userId: number, score
 			end)
 		end)
 	end)
+end
+
+local function countFriendsInServer(player: Player): number
+	local count = 0
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			local ok, isFriend = pcall(function()
+				return player:IsFriendsWith(other.UserId)
+			end)
+			if ok and isFriend then
+				count += 1
+			end
+		end
+	end
+	return count
 end
 
 local function makeStateSnapshot(userId: number): { [string]: any }?
@@ -143,6 +161,11 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		activeFlyers = activeFlyers,
 		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
+		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
+		stats = TrackSystem.computeStats(sess.profile.TrackLevels),
+		friendsInServer = if playersById[userId] ~= nil
+			then countFriendsInServer(playersById[userId] :: Player)
+			else 0,
 	}
 end
 
@@ -201,7 +224,7 @@ function GameServer.start()
 			core.coopDemolitionGoal,
 			core.frenzy.activeUntil > os.time()
 		)
-		HubBuilder.updateJumbotron(flyers)
+		HubBuilder.updateJumbotron(flyers, core.serverKingName, core.serverBestDistance)
 		HubBuilder.updatePedestalCountdown()
 	end
 
@@ -219,7 +242,7 @@ function GameServer.start()
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 	local serverEvent = remotes:WaitForChild("ServerEvent") :: RemoteEvent
 
-	-- Build physical 3D Social Hub (Leaderboard Plaza, Top-3 Podium, CotD Archway, Co-op Meter, Jumbotron, Pedestals, Race Pad)
+	-- Build physical 3D Social Hub (v2.3 daylight complex, Launch Pads, Podium, Archways, Race Pad, Pedestals)
 	HubBuilder.ensureSocialHub(function(plr: Player)
 		-- CotD 3D Archway ProximityPrompt launches daily course directly
 		local ok, _reason, info =
@@ -246,6 +269,25 @@ function GameServer.start()
 			drawer = "shop",
 			pedestalIndex = pedestalIndex,
 		})
+	end, function(plr: Player)
+		-- v2.3 Row 46: Launch Pad ProximityPrompt launches normal run directly
+		local ok, _reason, info =
+			GameCore.handleStartRun(core, plr.UserId, { isCotD = false }, os.clock(), getUtcDate())
+		if ok and info ~= nil then
+			local s = core.sessions[plr.UserId]
+			if s ~= nil and s.activeRun ~= nil then
+				local built =
+					FieldBuilder.createCourseContainer(s.courseIndex, plr.UserId, s.activeRun.seed)
+				if built ~= nil then
+					builtCourses[plr.UserId] = built
+					for _, plan in s.activeRun.segments do
+						FieldBuilder.buildSegment(built, plan)
+					end
+					FieldBuilder.buildDistanceGates(built, info.gates)
+				end
+			end
+			serverEvent:FireClient(plr, "RunStarted", info)
+		end
 	end)
 
 	-- Periodic 1s update for Hub Jumbotron, Co-op Meter, Pedestal countdown & Server King crown
@@ -263,7 +305,7 @@ function GameServer.start()
 					})
 				end
 			end
-			HubBuilder.updateJumbotron(flyers)
+			HubBuilder.updateJumbotron(flyers, core.serverKingName, core.serverBestDistance)
 			HubBuilder.updateCoopMeter(
 				core.coopDemolitionProgress,
 				core.coopDemolitionGoal,
@@ -545,8 +587,15 @@ function GameServer.start()
 	end)
 
 	settleRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		if type(payload) == "table" and payload.abort == true then
+			GameCore.handleAbortRun(core, player.UserId)
+		end
+		local effPayload = if type(payload) == "table" then table.clone(payload) else payload
+		if type(effPayload) == "table" then
+			effPayload.hasFriendBonus = countFriendsInServer(player) > 0
+		end
 		local ok, reason, res =
-			GameCore.handleSettleRun(core, player.UserId, payload, os.clock(), getUtcDate())
+			GameCore.handleSettleRun(core, player.UserId, effPayload, os.clock(), getUtcDate())
 		if not ok or res == nil then
 			serverEvent:FireClient(
 				player,
@@ -592,6 +641,18 @@ function GameServer.start()
 					player.UserId,
 					summary.distance
 				)
+			end
+		end
+		-- Award Roblox Badges for newly unlocked milestones (v2.3 Row 237; badgeId > 0)
+		if type(res.newMilestones) == "table" then
+			for _, ms in res.newMilestones do
+				if type(ms.badgeId) == "number" and ms.badgeId > 0 then
+					task.spawn(function()
+						pcall(function()
+							BadgeService:AwardBadge(player.UserId, ms.badgeId)
+						end)
+					end)
+				end
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
@@ -642,6 +703,49 @@ function GameServer.start()
 	end
 
 	redeemCodeFn.OnServerInvoke = function(player: Player, payload: any)
+		-- Also serves meta actions (daily login, contract reroll, equip cosmetic) without adding extra RemoteFunctions
+		if type(payload) == "table" and payload.action == "claim_daily_login" then
+			local ok, reason, grant =
+				GameCore.handleClaimDailyLogin(core, player.UserId, os.clock(), getUtcDate())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = grant }
+		elseif type(payload) == "table" and payload.action == "reroll_contract" then
+			local slotIdx = if type(payload.slotIndex) == "number"
+				then math.floor(payload.slotIndex)
+				else 1
+			local ok, reason, res = GameCore.handleRerollContract(
+				core,
+				player.UserId,
+				slotIdx,
+				os.clock(),
+				getUtcDate()
+			)
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "equip_cosmetic" then
+			local slot = if type(payload.slot) == "string" then payload.slot else ""
+			local cid = if type(payload.cosmeticId) == "string" then payload.cosmeticId else ""
+			local ok, reason, res =
+				GameCore.handleEquipCosmetic(core, player.UserId, slot, cid, os.clock())
+			if ok then
+				refreshHubRocketPad(player.UserId)
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		end
 		local ok, reason, res = GameCore.handleRedeemCode(core, player.UserId, payload, os.clock())
 		if ok then
 			Telemetry.logEconomyEvent(
@@ -650,6 +754,10 @@ function GameServer.start()
 				tostring(payload.code),
 				res.rubbleGranted
 			)
+			local snap = makeStateSnapshot(player.UserId)
+			if snap ~= nil then
+				serverEvent:FireClient(player, "StateSync", snap)
+			end
 		end
 		return { ok = ok, reason = reason, data = res }
 	end
@@ -692,6 +800,9 @@ function GameServer.start()
 			GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
 		local buyer = playersById[userId]
 		if outcome.granted or outcome.reason == "already_processed" then
+			if outcome.triggeredFrenzy then
+				HubBuilder.triggerFrenzyCelebration()
+			end
 			if buyer ~= nil and outcome.granted then
 				Telemetry.logEconomyEvent(
 					buyer,

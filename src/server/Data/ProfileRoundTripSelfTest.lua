@@ -16,8 +16,9 @@ local ProfileStore = require(script.Parent.ProfileStore)
 local ProfileRoundTripSelfTest = {}
 
 function ProfileRoundTripSelfTest.check()
-	local key = "SelfTest_v21_" .. HttpService:GenerateGUID(false)
+	local key = "SelfTest_v23_" .. HttpService:GenerateGUID(false)
 	local store = DataStoreService:GetDataStore("PlayerData")
+	-- Key prefix "SelfTest_v23_" is strictly segregated from live "Player_<UserId>" keys and removed immediately after check.
 
 	local status, data = ProfileStore.claimRecord(key)
 	if status ~= "claimed" or data == nil then

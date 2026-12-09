@@ -73,6 +73,34 @@ function AudioController.init()
 			bgmSound:Play()
 		end)
 	end
+
+	-- v2.3 Row 50: Subtle ambient hub audio (light wind + occasional distant rocket launch)
+	task.spawn(function()
+		while true do
+			task.wait(11)
+			if not inFlight and not musicMuted then
+				if windSound ~= nil then
+					windSound.Volume = 0.04
+					windSound.PlaybackSpeed = 0.65
+					if not windSound.IsPlaying then
+						pcall(function()
+							windSound:Play()
+						end)
+					end
+				end
+				local distant = makeSound("HubDistantLaunch", AudioController.SOUND_IDS.thrusterLoop, false, 0.08)
+				distant.PlaybackSpeed = 0.55
+				pcall(function()
+					distant:Play()
+				end)
+				task.delay(2.5, function()
+					if distant.Parent ~= nil then
+						distant:Destroy()
+					end
+				end)
+			end
+		end
+	end)
 end
 
 function AudioController.toggleMusicMute(): boolean
