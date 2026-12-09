@@ -74,6 +74,7 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	CollectPickup = 0.02,
 	UpgradeLine = 0.03,
 	SelectLoadout = 0.1,
+	SelectSpecialization = 0.1,
 	SaveLoadout = 0.15,
 	Condemn = 0.5,
 	RedeemCode = 0.25,
@@ -234,8 +235,18 @@ function GameCore.handleStartRun(
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
 
-	local run =
-		RunCore.createRun(session.runNonce, seed, session.profile.TrackLevels, isFirstRun, isCotD)
+	-- FP4 rows 39/40: the profile's active Specialization Core applies to
+	-- normal runs (ignored inside createRun for the CotD loaner).
+	local activeSpec =
+		TrackSystem.normalizeSpecializationId(session.profile.ActiveSpecialization :: string?)
+	local run = RunCore.createRun(
+		session.runNonce,
+		seed,
+		session.profile.TrackLevels,
+		isFirstRun,
+		isCotD,
+		activeSpec
+	)
 	session.activeRun = run
 	session.notifiedContracts = {}
 	session.inFlightOp = false
@@ -262,6 +273,7 @@ function GameCore.handleStartRun(
 			isCotD = run.isCotD,
 			isLoaner = run.isLoaner,
 			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner),
+			specializationId = run.specializationId,
 			maxFuel = run.maxFuel,
 			maxIntegrity = run.maxIntegrity,
 			gates = gates,
@@ -413,7 +425,7 @@ function GameCore.handleFlightIntent(
 			math.max(0, balance.DESTRUCTION_CHAIN.WINDOW_SECONDS - (run.elapsed - run.lastHitTime))
 	end
 	local estimatedRubble = math.floor(
-		run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE
+		RunCore.computeDamageRubble(run) -- FP4 row 27: band-attributed, matches settlement
 			+ run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER
 			+ run.bankedScorePickups
 			+ 0.5
@@ -710,6 +722,7 @@ function GameCore.handleSettleRun(
 			isLoaner = summary.isCotD,
 			modePill = CurrencyFormat.modePillLabel(summary.isCotD, summary.isCotD),
 			contractCompletions = metaResult.contractCompletions,
+			contractStreakBonus = metaResult.contractStreakBonus,
 			cotdThresholdReward = metaResult.cotdThresholdReward,
 			newMilestones = metaResult.newMilestones,
 			activeContracts = session.profile.ActiveContracts,
@@ -763,7 +776,13 @@ function GameCore.handleUpgradeLine(
 			cost = cost,
 			rubble = session.profile.Rubble,
 			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
-			stats = TrackSystem.computeStats(session.profile.TrackLevels),
+			stats = TrackSystem.computeStats(
+				session.profile.TrackLevels,
+				session.profile.ActiveSpecialization :: string?
+			),
+			specializationId = TrackSystem.normalizeSpecializationId(
+				session.profile.ActiveSpecialization :: string?
+			),
 		}
 end
 
@@ -795,10 +814,69 @@ function GameCore.handleSelectLoadout(
 		table.insert(session.profile.BuildLoadouts, {
 			name = "Loadout " .. tostring(#session.profile.BuildLoadouts + 1),
 			levels = TrackSystem.defaultLevels(),
+			specializationId = "", -- FP4 rows 39/40: one core per loadout
 		})
 	end
 	session.profile.ActiveLoadoutIndex = slot
-	return true, "ok", { activeSlot = slot }
+	-- FP4 rows 39/40: selecting a loadout also activates ITS specialization.
+	local chosen = session.profile.BuildLoadouts[slot]
+	local chosenSpec = ""
+	if type(chosen) == "table" then
+		chosenSpec = TrackSystem.normalizeSpecializationId(chosen.specializationId :: string?)
+	end
+	session.profile.ActiveSpecialization = chosenSpec
+	return true, "ok", { activeSlot = slot, specializationId = chosenSpec }
+end
+
+-- FP4 rows 39/40: select the ONE active Rocket Specialization Core for the
+-- active loadout ("" clears it). Validated against balance.SPECIALIZATIONS;
+-- the choice is stored per-loadout and mirrored to ActiveSpecialization.
+function GameCore.handleSelectSpecialization(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.specializationId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SelectSpecialization", now) then
+		return false, "rate_limited", nil
+	end
+	local wanted = payload.specializationId :: string
+	if wanted ~= "" and balance.SPECIALIZATIONS_BY_ID[wanted] == nil then
+		return false, "invalid_specialization", nil
+	end
+	session.profile.ActiveSpecialization = wanted
+	if type(session.profile.BuildLoadouts) ~= "table" then
+		session.profile.BuildLoadouts = {}
+	end
+	local slot = math.floor((session.profile.ActiveLoadoutIndex :: number?) or 1)
+	if 1 > slot then
+		slot = 1
+	end
+	while slot > #session.profile.BuildLoadouts do
+		table.insert(session.profile.BuildLoadouts, {
+			name = "Loadout " .. tostring(#session.profile.BuildLoadouts + 1),
+			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
+		})
+	end
+	local activeLo = session.profile.BuildLoadouts[slot]
+	if type(activeLo) == "table" then
+		activeLo.specializationId = wanted
+	end
+	return true,
+		"ok",
+		{
+			specializationId = wanted,
+			activeSlot = slot,
+			stats = TrackSystem.computeStats(session.profile.TrackLevels, wanted),
+		}
 end
 
 function GameCore.handleCondemn(

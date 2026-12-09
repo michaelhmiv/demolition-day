@@ -647,12 +647,14 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 
 		rubblePill.Text = UiTheme.formatRubble(rubble)
 		morphSub.Text = string.format("%s (Tier %d)", morph.chassisName, morph.chassisTier)
-		local nextTierGoal = if totalLvl < 4
-			then 4
-			elseif totalLvl < 16 then 16
-			elseif totalLvl < 38 then 38
-			else 65
-		tierEvoFill.Size = UDim2.fromScale(math.clamp(totalLvl / nextTierGoal, 0, 1), 1)
+
+		-- FP4 row 31: tier-evolution fill is real total progress / exact total max.
+		local trackMaxTotals = TrackSystem.getTrackMaxSums()
+		local totalMaxLvl = trackMaxTotals.engine
+			+ trackMaxTotals.hull
+			+ trackMaxTotals.warhead
+			+ trackMaxTotals.guidance
+		tierEvoFill.Size = UDim2.fromScale(math.clamp(totalLvl / math.max(1, totalMaxLvl), 0, 1), 1)
 
 		local function resetStatPills()
 			statFuelPill.Text = string.format("FUEL: %d", math.floor(stats.fuelCapacity + 0.5))
@@ -739,7 +741,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		end
 
 		-- Update Track Tabs with track-level completion badges (v2.3 Row 71)
-		local trackMaxSums = { engine = 40, hull = 48, warhead = 50, guidance = 40 }
+		local trackMaxSums = TrackSystem.getTrackMaxSums() -- FP4 row 29: exact denominators from line definitions
 		for trackId, btn in tabButtons do
 			local meta = TRACK_META[trackId]
 			local sVal = if trackId == "engine"
@@ -760,12 +762,17 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			elseif selectedTrack == "hull" then sums.hull
 			elseif selectedTrack == "warhead" then sums.warhead
 			else sums.guidance
+		local trackMax = if selectedTrack == "engine"
+			then trackMaxSums.engine
+			elseif selectedTrack == "hull" then trackMaxSums.hull
+			elseif selectedTrack == "warhead" then trackMaxSums.warhead
+			else trackMaxSums.guidance
 		local activeMeta = TRACK_META[selectedTrack]
 		tierStroke.Color = activeMeta.color
 
 		local nextBehavior: balance.TierBehaviorDef? = nil
 		local unlockedBehavior: balance.TierBehaviorDef? = nil
-		local highestReq = 12
+		local highestReq = 0 -- FP4 row 31: derived from behavior defs below, never hard-coded
 		for _, def in balance.TIER_BEHAVIORS do
 			if def.trackId == selectedTrack then
 				if def.requiredTrackLevelSum > highestReq then
@@ -793,11 +800,14 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			tierHead.Text = string.format(
 				"ALL TIERS UNLOCKED: %s (%d / %d ★)",
 				string.upper(unlockedBehavior.name),
-				math.min(trackSum, highestReq),
-				highestReq
+				trackSum,
+				trackMax
 			)
 			tierDesc.Text = unlockedBehavior.description
-			milestoneFill.Size = UDim2.fromScale(1, 1)
+			-- FP4 row 31: show real track progress (e.g. 17 / 80), never a
+			-- fake-full 12 / 12 while the track itself is far from maxed.
+			milestoneFill.Size =
+				UDim2.fromScale(math.clamp(trackSum / math.max(1, trackMax), 0, 1), 1)
 		end
 
 		-- Rebuild Upgrade Lines with category tint, MAXED gold border, +delta hover, BUY +N (Rows 57, 65, 66, 67, 72)

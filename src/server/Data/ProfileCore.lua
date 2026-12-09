@@ -59,6 +59,21 @@ local TRACK_LINE_IDS = {
 	"air_brake",
 }
 
+-- FP4 rows 39/40: valid Rocket Specialization Core ids (empty = none).
+local SPECIALIZATION_IDS = {
+	marathon = true,
+	juggernaut = true,
+	pinball = true,
+	afterburner = true,
+}
+
+local function normalizeSpecializationId(v: any): string
+	if type(v) == "string" and SPECIALIZATION_IDS[v] == true then
+		return v
+	end
+	return ""
+end
+
 local function defaultTrackLevels(): { [string]: number }
 	local t: { [string]: number } = {}
 	for _, id in TRACK_LINE_IDS do
@@ -101,10 +116,15 @@ function ProfileCore.defaultData(): ProfileData
 		Rubble = 0,
 		TrackLevels = defaultTrackLevels(),
 		BuildLoadouts = {
-			{ name = "Loadout 1", levels = defaultTrackLevels() },
-			{ name = "Loadout 2", levels = defaultTrackLevels() },
+			{ name = "Loadout 1", levels = defaultTrackLevels(), specializationId = "" },
+			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		},
 		ActiveLoadoutIndex = 1,
+		-- FP4 rows 39/40: active Rocket Specialization Core (mirrors the
+		-- active loadout's specializationId; empty = none selected).
+		ActiveSpecialization = "",
+		-- FP4 row 34: one-time rescale flag for pre-FP4 Contract rewards.
+		ContractsEconomyRescaled = false,
 		ActiveContracts = defaultContracts(),
 		ContractsCompleted = 0,
 		CondemnLevel = 0,
@@ -208,19 +228,40 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 		for _, id in TRACK_LINE_IDS do
 			local v = data.TrackLevels[id]
 			if isFinite(v) then
-				repairedTracks[id] = math.clamp(math.floor(v), 0, 10)
+				repairedTracks[id] = math.clamp(math.floor(v), 0, 20) -- FP4 row 30: lines run 0..20
 			end
 		end
 	end
 	data.TrackLevels = repairedTracks
 
 	-- Repair BuildLoadouts (at least 2 free slots)
-	if type(data.BuildLoadouts) ~= "table" or #data.BuildLoadouts < 2 then
+	if type(data.BuildLoadouts) ~= "table" or 2 > #data.BuildLoadouts then
 		data.BuildLoadouts = {
-			{ name = "Loadout 1", levels = deepCopyTable(repairedTracks) },
-			{ name = "Loadout 2", levels = defaultTrackLevels() },
+			{ name = "Loadout 1", levels = deepCopyTable(repairedTracks), specializationId = "" },
+			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		}
 	end
+	-- FP4 rows 30/40: clamp every loadout's levels to 0..20 and normalize
+	-- its specialization core (exactly one active core per loadout).
+	for idx, lo in data.BuildLoadouts do
+		if type(lo) == "table" then
+			if type(lo.name) ~= "string" or lo.name == "" then
+				lo.name = "Loadout " .. tostring(idx)
+			end
+			local loLevels = defaultTrackLevels()
+			if type(lo.levels) == "table" then
+				for _, id in TRACK_LINE_IDS do
+					local v = lo.levels[id]
+					if isFinite(v) then
+						loLevels[id] = math.clamp(math.floor(v), 0, 20)
+					end
+				end
+			end
+			lo.levels = loLevels
+			lo.specializationId = normalizeSpecializationId(lo.specializationId)
+		end
+	end
+	data.ActiveSpecialization = normalizeSpecializationId(data.ActiveSpecialization)
 	local maxSlots = if data.OwnsExtraLoadouts then 6 else 2
 	data.ActiveLoadoutIndex = math.clamp(math.floor(data.ActiveLoadoutIndex), 1, maxSlots)
 

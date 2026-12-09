@@ -966,6 +966,175 @@ local function checkV24CurrencyAndMonetization(): SelfTest.CheckResult
 	}
 end
 
+-- Fix Pass 4 Section 2 (rows 26-40): economy rebalance - anchor costs,
+-- 20-level depth, tier spacing, exact-once contract payout, tanker hook,
+-- frenzy-once, hull caps, teaching payout band, and specialization cores.
+local function checkV24EconomyRebalance(): SelfTest.CheckResult
+	local name = "FP4 Economy Rebalance (rows 26-40)"
+	if TrackSystem.getUpgradeCost("tank_capacity", 0) ~= 35 then
+		return { name = name, passed = false, detail = "Lv1 anchor cost must be 35 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 4) ~= 450 then
+		return { name = name, passed = false, detail = "Lv5 anchor cost must be 450 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 9) ~= 4500 then
+		return { name = name, passed = false, detail = "Lv10 anchor cost must be 4,500 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 14) ~= 25000 then
+		return { name = name, passed = false, detail = "Lv15 anchor cost must be 25,000 RBL" }
+	end
+	if TrackSystem.getUpgradeCost("tank_capacity", 19) ~= 120000 then
+		return { name = name, passed = false, detail = "Lv20 anchor cost must be 120,000 RBL" }
+	end
+	local maxes = TrackSystem.getTrackMaxSums()
+	if maxes.engine ~= 80 or maxes.hull ~= 100 or maxes.warhead ~= 100 or maxes.guidance ~= 80 then
+		return { name = name, passed = false, detail = "track denominators must be 80/100/100/80" }
+	end
+	local behaviorCounts: { [string]: number } = {}
+	for _, def in balance.TIER_BEHAVIORS do
+		behaviorCounts[def.trackId] = (behaviorCounts[def.trackId] or 0) + 1
+		if
+			def.requiredTrackLevelSum ~= 8
+			and def.requiredTrackLevelSum ~= 18
+			and def.requiredTrackLevelSum ~= 30
+			and def.requiredTrackLevelSum ~= 40
+		then
+			return { name = name, passed = false, detail = "tier unlocks must space at 8/18/30/40" }
+		end
+	end
+	for _, trackId in balance.TRACK_ORDER do
+		if behaviorCounts[trackId] ~= 4 then
+			return {
+				name = name,
+				passed = false,
+				detail = "track " .. trackId .. " must have 4 tier behaviors",
+			}
+		end
+	end
+	local prof = ProfileCore.defaultData()
+	prof.ActiveContracts = {
+		{
+			id = "exact_glass",
+			metric = "glass_broken",
+			target = 10,
+			progress = 0,
+			rewardRubble = 420,
+			title = "Exact Glass",
+		},
+	}
+	local exactSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 4242,
+		endReason = "fuel",
+		distance = 1500,
+		elapsed = 40,
+		damageDealt = 5000,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 20,
+		glassBroken = 10,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 0,
+		explosivesDetonated = 0,
+		tankersDestroyed = 0,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 10,
+		baseRubble = 100,
+		finalRubble = 100,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
+		isCotD = false,
+		isFirstRun = false,
+	}
+	local completions = MetaSystem.applyRunToContracts(prof, exactSummary)
+	if #completions ~= 1 or completions[1].rewardRubble ~= 420 or prof.Rubble ~= 420 then
+		return {
+			name = name,
+			passed = false,
+			detail = "contract payout must equal stored reward exactly",
+		}
+	end
+	local probe = RunCore.createRun(9, 55, TrackSystem.defaultLevels(), false, false)
+	probe.damageDealt = 10000
+	probe.damageDealtByBand = { band_1_opener = 10000 }
+	local baseOnly, frenzyOnly = RunCore.computePayout(probe, 1.0, false, true)
+	if math.abs(frenzyOnly - 2 * baseOnly) > 1 then
+		return { name = name, passed = false, detail = "frenzy must multiply base exactly once" }
+	end
+	local tankerSeg: number? = nil
+	local tankerId: string? = nil
+	for segIdx = 1, 60 do
+		local plan = CanyonGenerator.generateSegment(424242, segIdx, false)
+		for _, part in plan.parts do
+			if part.kind == "tanker" and tankerSeg == nil then
+				tankerSeg = segIdx
+				tankerId = part.id
+			end
+		end
+	end
+	if tankerSeg == nil or tankerId == nil then
+		return { name = name, passed = false, detail = "no fuel tanker generated in 60 segments" }
+	end
+	local tRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(tRun, tankerSeg :: number, 2)
+	local tOutcome = RunCore.reportImpact(tRun, tankerSeg :: number, tankerId :: string, nil, nil)
+	if tOutcome == nil or tOutcome.tankersBrokenCount == 0 or tRun.tankersDestroyed == 0 then
+		return {
+			name = name,
+			passed = false,
+			detail = "tanker impact did not fire the contract counter hook",
+		}
+	end
+	local DamageModel = require(Shared:WaitForChild("DamageModel"))
+	local starterStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	local stoneCost = DamageModel.computeHullCost("stone", 48, starterStats, false, false, 0)
+	if stoneCost > 34 then
+		return {
+			name = name,
+			passed = false,
+			detail = "starter stone hit exceeded the 34% hull cap",
+		}
+	end
+	local teachRun = RunCore.createRun(1, 424242, TrackSystem.defaultLevels(), true, false)
+	for _i = 1, 6000 do
+		if teachRun.ended then
+			break
+		end
+		RunCore.step(teachRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	local _, teachFinal = RunCore.computePayout(teachRun, 1.0, false, false)
+	if 40 > teachFinal or teachFinal > 120 then
+		return {
+			name = name,
+			passed = false,
+			detail = "teaching payout must land in 40-120 RBL, got " .. tostring(teachFinal),
+		}
+	end
+	local specCore = GameCore.create()
+	local specProfile = ProfileCore.defaultData()
+	GameCore.addPlayer(specCore, 9102, "SpecSelfTest", specProfile)
+	local okSpec =
+		GameCore.handleSelectSpecialization(specCore, 9102, { specializationId = "marathon" }, 10)
+	if not okSpec or specProfile.ActiveSpecialization ~= "marathon" then
+		return { name = name, passed = false, detail = "specialization selection failed" }
+	end
+	local okBad, badReason =
+		GameCore.handleSelectSpecialization(specCore, 9102, { specializationId = "warp_drive" }, 11)
+	if okBad or badReason ~= "invalid_specialization" then
+		return { name = name, passed = false, detail = "bogus specialization was not rejected" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "anchor costs, 20-level denominators, 8/18/30/40 tiers, exact contract payout, frenzy-once, tanker hook, hull cap, teaching band, specialization cores verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -978,6 +1147,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV23Regressions)
 	SelfTest.RegisterCheck(checkV23LayoutAndHubCleanliness)
 	SelfTest.RegisterCheck(checkV24CurrencyAndMonetization)
+	SelfTest.RegisterCheck(checkV24EconomyRebalance)
 end
 
 return DemolitionSelfTest

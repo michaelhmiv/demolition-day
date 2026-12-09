@@ -34,8 +34,8 @@ return {
 		name = "glass shatters cleanly and Ablative Plating negates first stone hull cost",
 		run = function()
 			local levels = TrackSystem.defaultLevels()
-			levels.max_integrity = 4 -- unlocks hull_ablative (sum >= 4)
-			levels.mass_class = 4 -- massClass = 2.4 >= stone minMassClass (2)
+			levels.max_integrity = 8 -- FP4 row 32: unlocks hull_ablative at hull sum 8
+			levels.mass_class = 5 -- massClass = 2.1 >= stone minMassClass (2) at 20-level depth
 			local stats = TrackSystem.computeStats(levels)
 			local gEval = DamageModel.evaluateReaction("glass", 22, 22, 20, stats, false, true)
 			assert(gEval.reaction == "shatter" and gEval.remainingHealth == 0, "glass must shatter")

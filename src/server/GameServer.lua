@@ -175,7 +175,10 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
-		stats = TrackSystem.computeStats(sess.profile.TrackLevels),
+		stats = TrackSystem.computeStats(
+			sess.profile.TrackLevels,
+			sess.profile.ActiveSpecialization :: string?
+		),
 		friendsInServer = if playersById[userId] ~= nil
 			then countFriendsInServer(playersById[userId] :: Player)
 			else 0,
@@ -757,6 +760,17 @@ function GameServer.start()
 				os.clock(),
 				getUtcDate()
 			)
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "select_specialization" then
+			-- FP4 rows 39/40: one active Rocket Specialization Core per loadout.
+			local ok, reason, res =
+				GameCore.handleSelectSpecialization(core, player.UserId, payload, os.clock())
 			if ok then
 				local snap = makeStateSnapshot(player.UserId)
 				if snap ~= nil then

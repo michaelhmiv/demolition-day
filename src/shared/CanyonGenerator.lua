@@ -197,6 +197,12 @@ local function makePart(
 	local mat = balance.MATERIALS[materialId] or balance.MATERIALS.wood
 	local volScale = math.clamp((size[1] * size[2] * size[3]) / 160, 0.65, 2.2)
 	local maxHp = math.floor(mat.baseHealth * volScale + 0.5)
+	-- FP4 row 35: hazard props are thin-walled (see DamageModel brittle rule)
+	if kind == "explosive" then
+		maxHp = 25
+	elseif kind == "tanker" or kind == "depot" then
+		maxHp = 35
+	end
 	local coreScale = if isCore then math.max(0.35, coreValueMult or 0.35) else 1.0
 	local baseVal = math.floor(mat.baseHealth * (if isCore then 1.25 * coreScale else 0.9) + 0.5)
 	return {

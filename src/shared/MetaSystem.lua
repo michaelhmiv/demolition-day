@@ -44,31 +44,34 @@ export type MilestoneUnlock = {
 	badgeId: number,
 }
 
--- Computes dynamic progression + CONDEMN + recent run tier scale so Contracts & Rubble Packs never go stale (v2.3 Row 230)
+-- FP4 rows 33/34/38: ONE bounded progression scale for Contract rewards.
+-- Applied exactly once when a Contract is issued (locked into its stored
+-- rewardRubble) and NEVER re-applied at payout. The old scale fed on
+-- RecentRunPayouts and was multiplied in again at completion, which is
+-- exactly how a +420 toast became a +1,680 ledger line (4x) and how a
+-- server Frenzy inflated Contract totals a second time. Recent payouts no
+-- longer feed this scale at all.
+--   fresh profile          -> 1.0   (template rewards 55-150 RBL)
+--   median build (~72 lv)  -> ~5.2  (286-780 RBL)
+--   high CONDEMN, capped   -> 27    (1,485-4,050 RBL)
 function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): number
-	local condemnMult = math.max(1.0, (profile.CondemnMultiplier :: number?) or 1.0)
+	local c = balance.CONTRACTS
 	local totalLvls = 0
 	if type(profile.TrackLevels) == "table" then
 		for _, lv in profile.TrackLevels do
-			if type(lv) == "number" and lv > 0 then
+			if type(lv) == "number" and lv == lv and lv > 0 then
 				totalLvls += lv
 			end
 		end
 	end
-	local progMult = 1.0 + math.min(6.0, totalLvls * 0.08)
-	local recentBoost = 1.0
-	local recent = profile.RecentRunPayouts
-	if type(recent) == "table" and #recent > 0 then
-		local sum = 0
-		for _, v in recent do
-			sum += v
-		end
-		local avg = sum / #recent
-		if avg > 200 then
-			recentBoost = math.min(5.0, 1.0 + (avg - 200) / 800)
-		end
-	end
-	return condemnMult * math.max(progMult, recentBoost)
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local scale = (1.0 + math.min(c.PROG_CAP, totalLvls * c.PROG_PER_LEVEL))
+		* (1.0 + condemnLevel * c.CONDEMN_PER_LEVEL)
+	return math.clamp(scale, 1.0, c.MAX_TIER_SCALE)
+end
+
+local function contractRewardForTemplate(templateReward: number, profile: { [string]: any }): number
+	return math.floor(templateReward * MetaSystem.computeProgressionTierScale(profile) + 0.5)
 end
 
 -- Ensures a profile always has exactly balance.CONTRACTS.ACTIVE_COUNT (3) active Contracts.
@@ -77,6 +80,23 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 		profile.ActiveContracts = {}
 	end
 	local active = profile.ActiveContracts :: { ContractState }
+	-- FP4 row 34: one-time rescale of pre-FP4 active Contracts (issued under
+	-- the old unbounded scale) onto the bounded scale above. Progress and
+	-- titles are preserved; only the stored reward changes, and it changes
+	-- before any toast can quote it.
+	if profile.ContractsEconomyRescaled ~= true then
+		profile.ContractsEconomyRescaled = true
+		for _, c in active do
+			if type(c) == "table" and type(c.id) == "string" then
+				for _, tmpl in balance.CONTRACTS.TEMPLATES do
+					if tmpl.id == c.id then
+						c.rewardRubble = contractRewardForTemplate(tmpl.rewardRubble, profile)
+					end
+				end
+			end
+		end
+	end
+
 	local usedIds: { [string]: boolean } = {}
 	for _, c in active do
 		if type(c) == "table" and type(c.id) == "string" then
@@ -104,13 +124,12 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 		local idx = CanyonGenerator.nextInt(rng, 1, #candidates)
 		local picked = candidates[idx]
 		usedIds[picked.id] = true
-		local tierScale = MetaSystem.computeProgressionTierScale(profile)
 		table.insert(active, {
 			id = picked.id,
 			metric = picked.metric,
 			target = picked.target,
 			progress = 0,
-			rewardRubble = math.floor(picked.rewardRubble * tierScale + 0.5),
+			rewardRubble = contractRewardForTemplate(picked.rewardRubble, profile),
 			title = picked.title,
 		})
 	end
@@ -121,11 +140,12 @@ end
 function MetaSystem.applyRunToContracts(
 	profile: { [string]: any },
 	summary: RunSummary
-): { ContractCompletion }
+): ({ ContractCompletion }, number)
 	MetaSystem.ensureActiveContracts(profile, summary.seed)
 	local active = profile.ActiveContracts :: { ContractState }
 	local completions: { ContractCompletion } = {}
 	local remaining: { ContractState } = {}
+	local streakBonusTotal = 0
 
 	local tierScale = MetaSystem.computeProgressionTierScale(profile)
 
@@ -154,16 +174,19 @@ function MetaSystem.applyRunToContracts(
 		end
 
 		if c.progress >= c.target then
-			local payout = math.floor(c.rewardRubble * math.max(1.0, tierScale * 0.5 + 0.5) + 0.5)
+			-- FP4 row 33: payout is EXACTLY the stored rewardRubble (already
+			-- tier-scaled once at issue). The mid-run toast quotes this same
+			-- number, so toast and ledger always match 100%.
+			local payout = math.floor(c.rewardRubble + 0.5)
 			profile.Rubble = math.floor((profile.Rubble or 0) + payout)
 			profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
 			profile.ContractsCompleted = math.floor((profile.ContractsCompleted or 0) + 1)
 			local streakProg = math.floor((profile.ContractStreakProgress or 0) + 1)
 			if streakProg >= balance.CONTRACT_STREAK.TARGET_COUNT then
 				streakProg -= balance.CONTRACT_STREAK.TARGET_COUNT
-				local streakBonus = math.floor(
-					balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE * math.max(1.0, tierScale * 0.6) + 0.5
-				)
+				local streakBonus =
+					math.floor(balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE * tierScale + 0.5)
+				streakBonusTotal += streakBonus
 				profile.Rubble = math.floor((profile.Rubble or 0) + streakBonus)
 				profile.LifetimeRubbleEarned =
 					math.floor((profile.LifetimeRubbleEarned or 0) + streakBonus)
@@ -181,7 +204,7 @@ function MetaSystem.applyRunToContracts(
 
 	profile.ActiveContracts = remaining
 	MetaSystem.ensureActiveContracts(profile, summary.seed + 13)
-	return completions
+	return completions, streakBonusTotal
 end
 
 -- Free 1x Daily Reroll per contract slot (v2.3 Row 87).
@@ -221,13 +244,12 @@ function MetaSystem.rerollContract(
 		CanyonGenerator.dailySeedForDate(utcDate) + used * 131 + slotIndex * 17
 	)
 	local picked = candidates[CanyonGenerator.nextInt(rng, 1, #candidates)]
-	local tierScale = MetaSystem.computeProgressionTierScale(profile)
 	local newContract: ContractState = {
 		id = picked.id,
 		metric = picked.metric,
 		target = picked.target,
 		progress = 0,
-		rewardRubble = math.floor(picked.rewardRubble * tierScale + 0.5),
+		rewardRubble = contractRewardForTemplate(picked.rewardRubble, profile),
 		title = picked.title,
 	}
 	active[slotIndex] = newContract
@@ -254,8 +276,11 @@ function MetaSystem.claimDailyLogin(
 	end
 	profile.DailyLoginStreak = nextDay
 	profile.LastDailyLoginDate = utcDate
-	local tierScale = math.max(1.0, MetaSystem.computeProgressionTierScale(profile) * 0.5 + 0.5)
-	local rubbleGrant = math.floor(rewardDef.rubble * tierScale + 0.5)
+	-- FP4 row 34 (anti-inflation): daily-login grants use only a mild,
+	-- capped slice of the contract tier scale (max 3x), never the full 27x.
+	local tierScale = MetaSystem.computeProgressionTierScale(profile)
+	local dailyScale = math.min(3.0, math.max(1.0, 1.0 + (tierScale - 1.0) * 0.08))
+	local rubbleGrant = math.floor(rewardDef.rubble * dailyScale + 0.5)
 	profile.Rubble = math.floor((profile.Rubble or 0) + rubbleGrant)
 	profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + rubbleGrant)
 	if rewardDef.cosmeticSlot == "skin" and type(rewardDef.cosmeticId) == "string" then
@@ -407,6 +432,7 @@ function MetaSystem.applyRunSummary(
 	contractCompletions: { ContractCompletion },
 	cotdThresholdReward: number,
 	newMilestones: { MilestoneUnlock },
+	contractStreakBonus: number,
 }
 	-- Compute recent average BEFORE pushing this run's payout
 	local recent = profile.RecentRunPayouts
@@ -467,7 +493,7 @@ function MetaSystem.applyRunSummary(
 		cotdReward = reward
 	end
 
-	local completions = MetaSystem.applyRunToContracts(profile, summary)
+	local completions, streakBonus = MetaSystem.applyRunToContracts(profile, summary)
 	local newMilestones = MetaSystem.evaluateMilestones(profile)
 
 	-- Conditional "2x This Run" impulse offer (v2.3 Row 229; Fix Pass 4 row 9:
@@ -493,6 +519,7 @@ function MetaSystem.applyRunSummary(
 		contractCompletions = completions,
 		cotdThresholdReward = cotdReward,
 		newMilestones = newMilestones,
+		contractStreakBonus = streakBonus,
 	}
 end
 

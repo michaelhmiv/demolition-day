@@ -58,6 +58,8 @@ export type RunSummary = {
 	nonQualifying: boolean,
 	isCotD: boolean,
 	isFirstRun: boolean,
+	-- FP4 rows 39/40: active specialization core for this run ("" = none).
+	specializationId: string?,
 }
 
 export type StepImpactEvent = {
@@ -98,6 +100,8 @@ export type RunState = {
 	isFirstRun: boolean,
 	isCotD: boolean,
 	isLoaner: boolean,
+	-- FP4 rows 39/40: specialization core applied to this run's stats.
+	specializationId: string,
 	stats: RocketStats,
 	active: boolean,
 	ended: boolean,
@@ -135,6 +139,8 @@ export type RunState = {
 	coreLockTargetPos: { number }?,
 	-- Scoring & telemetry accumulators
 	damageDealt: number,
+	-- FP4 row 27: damage attributed per distance band for band-scaled payout.
+	damageDealtByBand: { [string]: number },
 	bankedScorePickups: number,
 	partsBroken: number,
 	glassBroken: number,
@@ -202,12 +208,16 @@ function RunCore.createRun(
 	seed: number,
 	levels: TrackSystem.TrackLevels,
 	isFirstRun: boolean,
-	isCotD: boolean
+	isCotD: boolean,
+	-- FP4 rows 39/40: optional active specialization core (ignored on the
+	-- equalized CotD loaner so every daily-course pilot flies the same rocket).
+	specializationId: string?
 ): RunState
 	local effectiveLevels = if isCotD
 		then TrackSystem.getPresetBuild("cotd_loaner")
 		else TrackSystem.cloneLevels(levels)
-	local stats = TrackSystem.computeStats(effectiveLevels)
+	local stats =
+		TrackSystem.computeStats(effectiveLevels, if isCotD then nil else specializationId)
 
 	local run: RunState = {
 		runId = runId,
@@ -215,6 +225,7 @@ function RunCore.createRun(
 		isFirstRun = isFirstRun and not isCotD,
 		isCotD = isCotD,
 		isLoaner = isCotD,
+		specializationId = stats.specializationId,
 		stats = stats,
 		active = true,
 		ended = false,
@@ -254,6 +265,7 @@ function RunCore.createRun(
 		airBrakeActive = false,
 		coreLockTargetPos = nil,
 		damageDealt = 0,
+		damageDealtByBand = {},
 		bankedScorePickups = 0,
 		partsBroken = 0,
 		glassBroken = 0,
@@ -301,6 +313,10 @@ function RunCore.computeFuelBurnPerSec(
 		* stats.fuelBurnMult
 		* speedScale
 		* (clampedThrottle ^ throttleExp)
+	-- FP4 row 32: Efficient Coast tier behavior rewards gentle throttle.
+	if stats.behaviors.engine_efficient_coast and clampedThrottle <= 0.65 then
+		burn *= 0.85
+	end
 	if airBrake then
 		burn += f.AIR_BRAKE_FUEL_PER_SEC * stats.airBrakeFuelCostMult
 	end
@@ -670,7 +686,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			end
 
 			local rubbleGain = math.floor(
-				outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5
+				outcome.effectiveScoreDamage
+						* RunCore.getBandDamageRate(balance.getDistanceBand(run.distance).id)
+					+ 0.5
 			)
 			table.insert(run.stepEvents.impacts, {
 				segmentIndex = h.segmentIndex,
@@ -880,6 +898,9 @@ function RunCore.reportImpact(
 	end
 
 	run.damageDealt += outcome.effectiveScoreDamage
+	local impactBandId = balance.getDistanceBand(run.distance).id
+	run.damageDealtByBand[impactBandId] = (run.damageDealtByBand[impactBandId] or 0)
+		+ outcome.effectiveScoreDamage
 	run.integrity = math.max(0, run.integrity - outcome.hullCost)
 	run.rooftopGraceUntil = run.elapsed + balance.FLIGHT.ROOFTOP_GRACE_SECONDS
 
@@ -934,7 +955,7 @@ function RunCore.reportImpact(
 	end
 
 	local structPayout =
-		math.floor(outcome.effectiveScoreDamage * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
+		math.floor(outcome.effectiveScoreDamage * RunCore.getBandDamageRate(impactBandId) + 0.5)
 	if structPayout > run.bestSingleStructurePayout then
 		run.bestSingleStructurePayout = structPayout
 	end
@@ -1012,6 +1033,30 @@ function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 	return true, "ok"
 end
 
+-- FP4 row 27: damage-to-Rubble conversion rate for a distance band
+-- (base rate x band multiplier; deep bands pay more per damage point).
+function RunCore.getBandDamageRate(bandId: string): number
+	local mult = balance.PAYOUT.BAND_DAMAGE_RATE_MULT[bandId] or 1.0
+	return balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE * mult
+end
+
+-- FP4 row 27: Rubble value of a run's damage, attributed per band.
+-- Unattributed damage (manually constructed run states in tests/tools)
+-- converts at the band-1 rate so the locked formula stays exact there.
+function RunCore.computeDamageRubble(run: RunState): number
+	local attributed = 0
+	local total = 0.0
+	for bandId, dmg in run.damageDealtByBand do
+		attributed += dmg
+		total += dmg * RunCore.getBandDamageRate(bandId)
+	end
+	local unattributed = math.max(0, run.damageDealt - attributed)
+	if unattributed > 0 then
+		total += unattributed * RunCore.getBandDamageRate("band_1_opener")
+	end
+	return total
+end
+
 -- Locked §6.11 payout formula:
 -- Rubble = (damage dealt * config conversion rate) + banked score pickups + (distance * minor config stream)
 -- Multiplied by CONDEMN, 2x Rubble Pass/Boost, and Server Frenzy.
@@ -1022,7 +1067,10 @@ function RunCore.computePayout(
 	hasServerFrenzy: boolean,
 	hasFriendBonus: boolean?
 ): (number, number)
-	local baseRubble = (run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE)
+	-- FP4 row 38: every multiplier below applies EXACTLY once to this base
+	-- (CONDEMN, owned 2x, server Frenzy, friend bonus). Contract rewards are
+	-- paid separately at their stored amount and are never frenzy-scaled.
+	local baseRubble = RunCore.computeDamageRubble(run)
 		+ run.bankedScorePickups
 		+ (run.distance * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER)
 	local mult = math.max(1.0, condemnMultiplier)
@@ -1083,6 +1131,7 @@ function RunCore.settleRun(
 		nonQualifying = run.nonQualifying,
 		isCotD = run.isCotD,
 		isFirstRun = run.isFirstRun,
+		specializationId = run.specializationId,
 	}
 end
 

@@ -19,6 +19,7 @@ local specs = {
 	require("./v22_acceptance.spec"),
 	require("./v23_regression.spec"),
 	require("./v24_currency_monetization.spec"),
+	require("./v24_economy.spec"),
 }
 
 local passed = 0

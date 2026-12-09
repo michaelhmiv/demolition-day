@@ -28,13 +28,21 @@ assert(
 	)
 )
 
--- 2. First tier behavior in Session 1 (4 levels in one track = 25 + 40 + 63 + 99 = 227 Rubble, <= 4 runs)
+-- 2. First tier behavior in Session 1. FP4 row 32 spaces behaviors at
+-- track sums 8/18/30/40; the cheapest path to sum 8 in one track spreads
+-- 2 levels across each of the track's 4 lines (exponential per-line costs
+-- punish single-line focus). Session 1 = ~6 runs x 40-120 RBL starter
+-- payouts + early Contract bursts, budgeted at 560 RBL here.
 local tier1Cost = 0
-for lvl = 0, 3 do
-	tier1Cost += TrackSystem.getUpgradeCost("tank_capacity", lvl) or 0
+for _, line in balance.UPGRADE_LINES do
+	if line.trackId == "engine" then
+		for lvl = 0, 1 do
+			tier1Cost += TrackSystem.getUpgradeCost(line.id, lvl) or 0
+		end
+	end
 end
 assert(
-	tier1Cost <= 320,
+	tier1Cost <= 560,
 	string.format("First tier behavior cost (%d) exceeds Session 1 budget", tier1Cost)
 )
 

@@ -22,6 +22,9 @@ export type TrackLevels = { [string]: number }
 export type Loadout = {
 	name: string,
 	levels: TrackLevels,
+	-- FP4 rows 39/40: exactly one active Specialization Core per loadout
+	-- ("" = none selected yet).
+	specializationId: string?,
 }
 
 export type RocketStats = {
@@ -52,6 +55,8 @@ export type RocketStats = {
 	airBrakeFuelCostMult: number,
 	-- Tier behaviors
 	behaviors: { [string]: boolean },
+	-- FP4 rows 39/40: normalized active specialization id ("" = none)
+	specializationId: string,
 	-- Track level sums
 	trackSums: { engine: number, hull: number, warhead: number, guidance: number },
 	totalLevel: number,
@@ -92,6 +97,27 @@ function TrackSystem.cloneLevels(levels: TrackLevels?): TrackLevels
 	return out
 end
 
+-- FP4 row 28: exponential anchor curve. Price of the next level for a
+-- scale-1.0 line hits the row-28 anchors exactly (35 / 450 / 4,500 /
+-- 25,000 / 120,000 at levels 1/5/10/15/20) and interpolates geometrically
+-- between anchors. Other lines scale by (baseCost / 35).
+function TrackSystem.anchorCostForLevel(nextLevel: number): number
+	local lvl = math.clamp(math.floor(nextLevel), 1, 20)
+	local anchors = balance.UPGRADE_COST_ANCHORS
+	for i = 1, #anchors - 1 do
+		local a = anchors[i]
+		local b = anchors[i + 1]
+		if lvl >= a.level and lvl <= b.level then
+			if lvl == a.level then
+				return a.cost
+			end
+			local frac = (lvl - a.level) / (b.level - a.level)
+			return math.floor(a.cost * ((b.cost / a.cost) ^ frac) + 0.5)
+		end
+	end
+	return anchors[#anchors].cost
+end
+
 function TrackSystem.getUpgradeCost(lineId: string, currentLevel: number): number?
 	local line = balance.UPGRADE_LINES_BY_ID[lineId]
 	if line == nil then
@@ -101,7 +127,39 @@ function TrackSystem.getUpgradeCost(lineId: string, currentLevel: number): numbe
 	if lvl >= line.maxLevel then
 		return nil
 	end
-	return math.floor(line.baseCost * (line.costGrowth ^ lvl) + 0.5)
+	local scale = line.baseCost / 35
+	return math.floor(TrackSystem.anchorCostForLevel(lvl + 1) * scale + 0.5)
+end
+
+-- FP4 row 29: exact per-track denominators for the Garage tab counters,
+-- derived from the line definitions (never hard-coded in the UI).
+function TrackSystem.getTrackMaxSums(): {
+	engine: number,
+	hull: number,
+	warhead: number,
+	guidance: number,
+}
+	local maxes = { engine = 0, hull = 0, warhead = 0, guidance = 0 }
+	for _, line in balance.UPGRADE_LINES do
+		if line.trackId == "engine" then
+			maxes.engine += line.maxLevel
+		elseif line.trackId == "hull" then
+			maxes.hull += line.maxLevel
+		elseif line.trackId == "warhead" then
+			maxes.warhead += line.maxLevel
+		elseif line.trackId == "guidance" then
+			maxes.guidance += line.maxLevel
+		end
+	end
+	return maxes
+end
+
+-- FP4 rows 39/40: normalize a specialization id ("" when unset/invalid).
+function TrackSystem.normalizeSpecializationId(id: string?): string
+	if type(id) == "string" and balance.SPECIALIZATIONS_BY_ID[id] ~= nil then
+		return id
+	end
+	return ""
 end
 
 -- Asymptotic curve: approaches cap smoothly and never crosses it.
@@ -153,7 +211,7 @@ function TrackSystem.getUnlockedBehaviors(levels: TrackLevels): { [string]: bool
 	return unlocked
 end
 
-function TrackSystem.computeStats(levels: TrackLevels): RocketStats
+function TrackSystem.computeStats(levels: TrackLevels, specializationId: string?): RocketStats
 	local clean = TrackSystem.cloneLevels(levels)
 	local sums = TrackSystem.getTrackSums(clean)
 	local behaviors = TrackSystem.getUnlockedBehaviors(clean)
@@ -203,9 +261,9 @@ function TrackSystem.computeStats(levels: TrackLevels): RocketStats
 	local splashRadius = clean.splash_radius * splLine.perLevelDelta
 	local weakPointBonus = clean.weak_point_mult * wpLine.perLevelDelta
 	local ricLvl = clean.ricochet_mastery
-	local ricochetMaxBounces = 1 + math.floor(ricLvl / 2)
-	local ricochetEnergyRetention = math.min(0.92, 0.58 + ricLvl * 0.032)
-	local ricochetDamageMult = 1.0 + ricLvl * 0.14
+	local ricochetMaxBounces = 1 + math.floor(ricLvl / 3)
+	local ricochetEnergyRetention = math.min(0.92, 0.58 + ricLvl * 0.018)
+	local ricochetDamageMult = 1.0 + ricLvl * 0.09
 	local penetrationDampBonus =
 		asymptoticValue(clean.penetration, penLine.perLevelDelta, penLine.asymptoteCap or 0.35)
 
@@ -222,6 +280,54 @@ function TrackSystem.computeStats(levels: TrackLevels): RocketStats
 		asymptoticValue(clean.air_brake, brkLine.perLevelDelta, brkLine.asymptoteCap or 0.50)
 	local airBrakeStrength = math.max(0.28, f.AIR_BRAKE_SPEED_MULT - brakeBonus * 0.35)
 	local airBrakeFuelCostMult = math.max(0.45, 1 - brakeBonus)
+
+	-- FP4 row 32: mid/late qualitative tier behaviors (stat effects).
+	if behaviors.engine_surge_tanks then
+		fuelCapacity *= 1.25
+	end
+	if behaviors.hull_second_skin then
+		shieldPotencyMult *= 1.35
+	end
+	if behaviors.hull_regen_boost then
+		hullRegenPerSec += 0.15
+	end
+	if behaviors.warhead_heavy_payload then
+		massClass += 0.5
+	end
+	if behaviors.warhead_splash_amplify then
+		splashRadius += 3
+	end
+	if behaviors.guidance_wide_magnet then
+		magnetRadius += 4
+	end
+	if behaviors.guidance_snap_turn then
+		turnRate += 12
+	end
+
+	-- FP4 rows 39/40: exactly one active Specialization Core per loadout.
+	-- Each core boosts its build axis and taxes another stat (build
+	-- trade-off); bonuses never stack across cores because only one applies.
+	local specId = TrackSystem.normalizeSpecializationId(specializationId)
+	if specId == "marathon" then
+		fuelCapacity *= 1.20
+		cruiseSpeed *= 0.94
+		fuelBurnMult = math.min(1.0, fuelBurnMult * 1.08)
+	elseif specId == "juggernaut" then
+		massClass += 0.7
+		flatArmor += 2.5
+		cruiseSpeed *= 0.92
+		turnRate *= 0.90
+	elseif specId == "pinball" then
+		ricochetDamageMult *= 1.35
+		ricochetMaxBounces += 2
+		massClass = math.max(0.8, massClass - 0.5)
+		splashRadius *= 0.5
+	elseif specId == "afterburner" then
+		cruiseSpeed *= 1.12
+		throttleResponse *= 1.20
+		fuelBurnMult = math.min(1.0, fuelBurnMult * 1.15)
+		turnRate *= 0.92
+	end
 
 	return {
 		fuelCapacity = fuelCapacity,
@@ -246,6 +352,7 @@ function TrackSystem.computeStats(levels: TrackLevels): RocketStats
 		airBrakeStrength = airBrakeStrength,
 		airBrakeFuelCostMult = airBrakeFuelCostMult,
 		behaviors = behaviors,
+		specializationId = specId,
 		trackSums = sums,
 		totalLevel = totalLevel,
 	}
@@ -259,16 +366,17 @@ function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
 
 	local chassisTier = 0
 	local chassisName = "Cardboard Bottle Rocket"
-	if total >= 65 then
+	-- FP4 row 30: thresholds rescaled for 20-level depth (360 max total).
+	if total >= 190 then
 		chassisTier = 4
 		chassisName = "Apex Demolition ICBM"
-	elseif total >= 38 then
+	elseif total >= 110 then
 		chassisTier = 3
 		chassisName = "Heavy Aero-Breaker"
-	elseif total >= 16 then
+	elseif total >= 48 then
 		chassisTier = 2
 		chassisName = "Alloy Thruster Mk.II"
-	elseif total >= 4 then
+	elseif total >= 12 then
 		chassisTier = 1
 		chassisName = "Riveted Tin Rocket"
 	end
@@ -276,15 +384,15 @@ function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
 	return {
 		chassisTier = chassisTier,
 		chassisName = chassisName,
-		engineNozzleCount = 1 + math.min(3, math.floor(sums.engine / 8)),
-		engineTankScale = 1.0 + math.min(0.65, sums.engine * 0.02),
-		hullArmorPlates = math.min(3, math.floor(sums.hull / 7)),
-		hullNoseReinforced = sums.hull >= 4,
-		warheadTipScale = 1.0 + math.min(0.55, sums.warhead * 0.018),
-		warheadPayloadFins = if sums.warhead >= 12 then 4 elseif sums.warhead >= 4 then 2 else 0,
-		warheadGlowIntensity = math.min(1.0, sums.warhead / 25),
-		guidanceStabilizers = if sums.guidance >= 10 then 4 elseif sums.guidance >= 3 then 2 else 0,
-		guidanceVectorVanes = sums.guidance >= 4,
+		engineNozzleCount = 1 + math.min(3, math.floor(sums.engine / 20)),
+		engineTankScale = 1.0 + math.min(0.65, sums.engine * 0.008),
+		hullArmorPlates = math.min(3, math.floor(sums.hull / 18)),
+		hullNoseReinforced = sums.hull >= 10,
+		warheadTipScale = 1.0 + math.min(0.55, sums.warhead * 0.006),
+		warheadPayloadFins = if sums.warhead >= 30 then 4 elseif sums.warhead >= 10 then 2 else 0,
+		warheadGlowIntensity = math.min(1.0, sums.warhead / 70),
+		guidanceStabilizers = if sums.guidance >= 25 then 4 elseif sums.guidance >= 8 then 2 else 0,
+		guidanceVectorVanes = sums.guidance >= 10,
 	}
 end
 
@@ -396,23 +504,23 @@ function TrackSystem.getPresetBuild(presetName: string): TrackLevels
 		return levels
 	elseif presetName == "median" then
 		for _, line in balance.UPGRADE_LINES do
-			levels[line.id] = math.min(4, line.maxLevel)
+			levels[line.id] = math.min(8, line.maxLevel)
 		end
 		return levels
 	elseif presetName == "max_engine" then
-		levels.tank_capacity = 10
-		levels.fuel_efficiency = 10
-		levels.throttle_power = 10
-		levels.cell_potency = 10
-		levels.max_integrity = 8
-		levels.flat_armor = 8
-		levels.heavy_plating = 8
-		levels.shield_potency = 8
-		levels.hull_regen = 8
-		levels.mass_class = 8
-		levels.turn_rate = 8
-		levels.magnet_radius = 10
-		levels.air_brake = 8
+		levels.tank_capacity = 20
+		levels.fuel_efficiency = 20
+		levels.throttle_power = 20
+		levels.cell_potency = 20
+		levels.max_integrity = 16
+		levels.flat_armor = 16
+		levels.heavy_plating = 16
+		levels.shield_potency = 16
+		levels.hull_regen = 16
+		levels.mass_class = 16
+		levels.turn_rate = 16
+		levels.magnet_radius = 20
+		levels.air_brake = 16
 		return levels
 	elseif presetName == "cotd_loaner" then
 		for _, line in balance.UPGRADE_LINES do
@@ -420,44 +528,46 @@ function TrackSystem.getPresetBuild(presetName: string): TrackLevels
 		end
 		return levels
 	elseif presetName == "endurance" then
-		levels.tank_capacity = 8
-		levels.fuel_efficiency = 8
-		levels.cell_potency = 7
-		levels.max_integrity = 7
-		levels.shield_potency = 6
-		levels.hull_regen = 5
-		levels.mass_class = 3
-		levels.magnet_radius = 6
+		levels.tank_capacity = 20
+		levels.fuel_efficiency = 16
+		levels.cell_potency = 14
+		levels.throttle_power = 6
+		levels.max_integrity = 14
+		levels.shield_potency = 12
+		levels.hull_regen = 20
+		levels.mass_class = 10
+		levels.turn_rate = 8
+		levels.magnet_radius = 12
 		return levels
 	elseif presetName == "ram" then
-		levels.max_integrity = 8
-		levels.flat_armor = 8
-		levels.heavy_plating = 8
-		levels.mass_class = 8
-		levels.splash_radius = 7
-		levels.penetration = 7
-		levels.tank_capacity = 4
-		levels.throttle_power = 4
+		levels.max_integrity = 16
+		levels.flat_armor = 16
+		levels.heavy_plating = 20
+		levels.mass_class = 20
+		levels.splash_radius = 20
+		levels.penetration = 14
+		levels.tank_capacity = 8
+		levels.throttle_power = 8
 		return levels
 	elseif presetName == "ricochet" then
-		levels.ricochet_mastery = 9
-		levels.weak_point_mult = 8
-		levels.turn_rate = 8
-		levels.air_brake = 7
-		levels.magnet_radius = 5
-		levels.mass_class = 5
-		levels.tank_capacity = 4
-		levels.max_integrity = 4
+		levels.ricochet_mastery = 18
+		levels.weak_point_mult = 16
+		levels.turn_rate = 16
+		levels.air_brake = 14
+		levels.magnet_radius = 10
+		levels.mass_class = 10
+		levels.tank_capacity = 8
+		levels.max_integrity = 8
 		return levels
 	elseif presetName == "speed" then
-		levels.throttle_power = 9
-		levels.throttle_response = 8
-		levels.penetration = 8
-		levels.turn_rate = 6
-		levels.mass_class = 5
-		levels.fuel_efficiency = 5
-		levels.tank_capacity = 5
-		levels.weak_point_mult = 4
+		levels.throttle_power = 20
+		levels.throttle_response = 16
+		levels.penetration = 20
+		levels.turn_rate = 16
+		levels.mass_class = 10
+		levels.fuel_efficiency = 10
+		levels.tank_capacity = 10
+		levels.weak_point_mult = 12
 		return levels
 	end
 	return levels

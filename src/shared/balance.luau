@@ -101,7 +101,7 @@ balance.MATERIALS = {
 		impulseThreshold = 4,
 		baseHealth = 22,
 		rubblePerDamage = 1.0,
-		hullCostPerImpulse = 0.018, -- v2.2 Row 50: lower early glass hull penalty
+		hullCostPerImpulse = 0.012, -- FP4 row 36: smoother early hull curve (glass near-free)
 		minMassClass = 1,
 		brittleShatter = true,
 		breakDamping = 0.96,
@@ -115,7 +115,7 @@ balance.MATERIALS = {
 		impulseThreshold = 14,
 		baseHealth = 68,
 		rubblePerDamage = 1.35,
-		hullCostPerImpulse = 0.10, -- v2.2 Row 50: lower early wood hull penalty for 45-90s starter runs
+		hullCostPerImpulse = 0.085, -- FP4 row 36: wood hull cost softened (no early hull cliffs)
 		minMassClass = 1,
 		brittleShatter = false,
 		breakDamping = 0.86,
@@ -129,7 +129,7 @@ balance.MATERIALS = {
 		impulseThreshold = 42,
 		baseHealth = 165,
 		rubblePerDamage = 2.1,
-		hullCostPerImpulse = 0.48,
+		hullCostPerImpulse = 0.40, -- FP4 row 36: stone raw cost softened; deep-band scaling keeps late hits threatening
 		minMassClass = 2,
 		brittleShatter = false,
 		breakDamping = 0.72,
@@ -143,7 +143,7 @@ balance.MATERIALS = {
 		impulseThreshold = 95,
 		baseHealth = 320,
 		rubblePerDamage = 3.2,
-		hullCostPerImpulse = 0.74,
+		hullCostPerImpulse = 0.62, -- FP4 row 36: steel raw cost softened (see stone note)
 		minMassClass = 3,
 		brittleShatter = false,
 		breakDamping = 0.60,
@@ -162,9 +162,9 @@ balance.FLIGHT = {
 	MAX_THROTTLE = 1.65, -- noticeable throttle speed burst (#44)
 	CRUISE_THROTTLE = 1.0,
 	BASE_FUEL_CAPACITY = 100,
-	BASE_FUEL_BURN_PER_SEC = 3.55, -- v2.3 Row 227: tuned run pacing & anti-infinite Monte Carlo (§9C.10)
+	BASE_FUEL_BURN_PER_SEC = 4.20, -- FP4 row 37: +18% cruise burn; runs terminate ~60-120s, economy stays anti-infinite
 	THROTTLE_BURN_EXPONENT = 1.35, -- faster throttle burns more fuel
-	SPEED_BURN_SCALE = 1.08, -- faster engines burn more fuel per meter (§4A.4)
+	SPEED_BURN_SCALE = 1.30, -- FP4 row 37: fast/maxed engines burn more per meter (loaner tightening)
 	AIR_BRAKE_SPEED_MULT = 0.32, -- v2.3 Row 232: sharper deceleration for precision Core Lock aim
 	AIR_BRAKE_FUEL_PER_SEC = 1.8,
 	SPUTTER_FUEL_RATIO = 0.15, -- BRIEF §6.6 unmistakable 15% sputter
@@ -180,7 +180,7 @@ balance.FLIGHT = {
 	GROUND_LETHAL_Y = 2.5,
 	ROOFTOP_GRACE_SECONDS = 0.45,
 	UPDRAFT_LIFT_PER_SEC = 38, -- strong readable thermal lift (#48)
-	UPDRAFT_FUEL_SAVE_FACTOR = 0.72, -- updraft reduces burn while inside
+	UPDRAFT_FUEL_SAVE_FACTOR = 0.80, -- FP4 row 37: updrafts still save fuel but 28%->20% (tighter deep economy)
 	UPDRAFT_DURATION_PER_VENT = 0.75,
 	GRAVITY_DRAG_Y = -2.2, -- gentle natural sink requiring active flight/updrafts
 	AUTO_LEVEL_RATE = 4.2, -- gentle auto-level when stick released (#46)
@@ -198,15 +198,24 @@ balance.DESTRUCTION_CHAIN = {
 }
 
 balance.PAYOUT = {
-	DAMAGE_TO_RUBBLE_RATE = 0.105, -- v2.3 Row 227: smooth multi-session Rubble payout curve
-	DISTANCE_RUBBLE_PER_METER = 0.012, -- minor distance stream
+	DAMAGE_TO_RUBBLE_RATE = 0.014, -- FP4 rows 26/27: -85% base conversion (was 0.105); deep bands scale up via BAND_DAMAGE_RATE_MULT
+	DISTANCE_RUBBLE_PER_METER = 0.008, -- FP4 row 27: distance stream cut with base payouts
 	WEAK_POINT_MULTIPLIER = 1.5,
 	CORE_PRECISION_MULTIPLIER = 1.55, -- v2.2 Row 49: scaled smoothly by band & chain (no early 21k exploit)
-	SCORE_PICKUP_BASE_RUBBLE = 28,
+	SCORE_PICKUP_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
 	EXPLOSIVE_BLAST_RADIUS = 18,
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
 	EXPLOSIVE_BONUS_DAMAGE = 140,
-	FRIEND_BONUS_MULT = 1.10, -- v2.3 Row 235: +10% Rubble when playing with friends in server
+	FRIEND_BONUS_MULT = 1.10, -- +10% Rubble when playing with friends in server
+	-- FP4 rows 27/48: deep-band damage converts at a higher rate so a deep
+	-- Tier-4 run (2,000-5,000 RBL) out-pays early-stretch farming even after
+	-- the -85% base cut. Band 1 stays at the base rate.
+	BAND_DAMAGE_RATE_MULT = {
+		band_1_opener = 1.0,
+		band_2_mid = 1.4,
+		band_3_deep = 2.3,
+		band_4_abyss = 3.6,
+	},
 }
 
 balance.PICKUPS = {
@@ -214,7 +223,7 @@ balance.PICKUPS = {
 	SHIELD_CELL_BASE_RESTORE = 7.0,
 	TANKER_FUEL_BASE_RESTORE = 8.0,
 	DEPOT_SHIELD_BASE_RESTORE = 9.0,
-	SCORE_CELL_BASE_RUBBLE = 28,
+	SCORE_CELL_BASE_RUBBLE = 20, -- FP4 row 27: score cells cut with base payouts
 }
 
 balance.EMERGENCY_REFUEL = {
@@ -297,12 +306,12 @@ balance.DISTANCE_BANDS = {
 		densityTarget = 4.4,
 		coreValueMult = 1.45,
 		slotChance = 0.56,
-		slotWeights = { fuel = 0.11, shield = 0.11, score = 0.28, empty = 0.50 },
+		slotWeights = { fuel = 0.10, shield = 0.11, score = 0.28, empty = 0.50 }, -- FP4 row 37: deep fuel scarcity
 		tankerChance = 0.045,
 		depotChance = 0.035,
 		explosiveChance = 0.28,
 		updraftChance = 0.18,
-		scarcityMult = 0.60,
+		scarcityMult = 0.52, -- FP4 row 37: deep-band scarcity tightened (was 0.60)
 	},
 	{
 		id = "band_4_abyss",
@@ -312,12 +321,12 @@ balance.DISTANCE_BANDS = {
 		densityTarget = 5.0,
 		coreValueMult = 2.5,
 		slotChance = 0.48,
-		slotWeights = { fuel = 0.08, shield = 0.09, score = 0.30, empty = 0.53 },
+		slotWeights = { fuel = 0.06, shield = 0.08, score = 0.30, empty = 0.53 }, -- FP4 row 37: abyss fuel/shield scarcity
 		tankerChance = 0.035,
 		depotChance = 0.025,
 		explosiveChance = 0.30,
 		updraftChance = 0.15,
-		scarcityMult = 0.44,
+		scarcityMult = 0.36, -- FP4 row 37: abyss scarcity tightened (was 0.44)
 	},
 } :: { DistanceBand }
 
@@ -356,43 +365,49 @@ export type TierBehaviorDef = {
 balance.TRACK_ORDER = { "engine", "hull", "warhead", "guidance" }
 
 balance.UPGRADE_LINES = {
+	-- FP4 rows 28/30: depth is 20 levels on every line. baseCost is the
+	-- Level-1 price on the anchor curve (35 x line scale, see
+	-- UPGRADE_COST_ANCHORS below); perLevelDelta is rescaled (~55% of the old
+	-- 10-level deltas) so a maxed line lands near the old maxed stats while
+	-- progression feels deep. costGrowth is legacy metadata (anchor curve
+	-- drives actual prices in TrackSystem.getUpgradeCost).
 	-- ENGINE (4 lines)
 	{
 		id = "tank_capacity",
 		trackId = "engine",
 		name = "Fuel Tank Capacity",
-		maxLevel = 10,
-		baseCost = 25, -- affordable after Run 1
+		maxLevel = 20,
+		baseCost = 35, -- Lv1 = 35 RBL (row 28 anchor, scale 1.0); affordable after Run 1
 		costGrowth = 1.58,
-		perLevelDelta = 22, -- +22 fuel per level (100 -> 320)
+		perLevelDelta = 12, -- +12 fuel per level (100 -> 340)
 	},
 	{
 		id = "fuel_efficiency",
 		trackId = "engine",
 		name = "Fuel Efficiency",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.62,
-		perLevelDelta = 0.036, -- asymptotic reduction, capped strictly below break-even
+		perLevelDelta = 0.022, -- asymptotic reduction, capped strictly below break-even
 		asymptoteCap = 0.24,
 	},
 	{
 		id = "throttle_power",
 		trackId = "engine",
 		name = "Throttle Power",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.60,
-		perLevelDelta = 5.0, -- +5.0 studs/s per level (56 -> 106)
+		perLevelDelta = 3.0, -- +3.0 studs/s per level (56 -> 116)
 	},
 	{
 		id = "cell_potency",
 		trackId = "engine",
 		name = "Fuel Cell Potency",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.62,
-		perLevelDelta = 0.05, -- +5% per level (capped <= +35%)
+		perLevelDelta = 0.03, -- capped at +35%
 		asymptoteCap = 0.35,
 	},
 
@@ -401,48 +416,48 @@ balance.UPGRADE_LINES = {
 		id = "max_integrity",
 		trackId = "hull",
 		name = "Max Hull Integrity",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.58,
-		perLevelDelta = 28, -- 100 -> 380
+		perLevelDelta = 16, -- 100 -> 420
 	},
 	{
 		id = "flat_armor",
 		trackId = "hull",
 		name = "Flat Armor",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.65, -- v2.3 Row 2/226: meaningful armor without zeroing heavy hits
+		perLevelDelta = 0.38, -- meaningful armor without zeroing heavy hits
 	},
 	{
 		id = "heavy_plating",
 		trackId = "hull",
 		name = "Stone & Steel Plating",
-		maxLevel = 10,
-		baseCost = 45,
+		maxLevel = 20,
+		baseCost = 63,
 		costGrowth = 1.64,
-		perLevelDelta = 0.042, -- % reduction on stone/steel hull cost
+		perLevelDelta = 0.026, -- % reduction on stone/steel hull cost
 		asymptoteCap = 0.38,
 	},
 	{
 		id = "shield_potency",
 		trackId = "hull",
 		name = "Shield Cell Potency",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.60,
-		perLevelDelta = 0.065,
+		perLevelDelta = 0.04,
 		asymptoteCap = 0.65,
 	},
 	{
 		id = "hull_regen",
 		trackId = "hull",
 		name = "Nano-Hull Patch",
-		maxLevel = 8,
-		baseCost = 80,
+		maxLevel = 20,
+		baseCost = 112,
 		costGrowth = 1.68,
-		perLevelDelta = 0.055, -- v2.3 Row 2/226: nerfed regen (max ~0.32/s) so Hull Zero is a real threat
+		perLevelDelta = 0.035, -- nerfed regen (max ~0.28/s + tier bonus) so Hull Zero is a real threat
 		asymptoteCap = 0.32,
 	},
 
@@ -451,46 +466,46 @@ balance.UPGRADE_LINES = {
 		id = "mass_class",
 		trackId = "warhead",
 		name = "Warhead Mass Class",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.62,
-		perLevelDelta = 0.35, -- 1.0 -> 4.5 (unlocks stone at lvl 3, steel at lvl 6)
+		perLevelDelta = 0.18, -- 1.0 -> 4.6 (unlocks stone early, steel mid-track)
 	},
 	{
 		id = "splash_radius",
 		trackId = "warhead",
 		name = "Splash Blast Radius",
-		maxLevel = 10,
-		baseCost = 40,
+		maxLevel = 20,
+		baseCost = 56,
 		costGrowth = 1.62,
-		perLevelDelta = 1.4, -- studs of AoE collapse
+		perLevelDelta = 0.55, -- studs of AoE collapse per level (0 -> 11)
 	},
 	{
 		id = "weak_point_mult",
 		trackId = "warhead",
 		name = "Core & Weak-Point Focus",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.12, -- +12% precision multiplier per level
+		perLevelDelta = 0.06, -- +6% precision multiplier per level
 	},
 	{
 		id = "ricochet_mastery",
 		trackId = "warhead",
 		name = "Ricochet Mastery",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 1.0, -- bounces, energy retention & ricochet damage %
+		perLevelDelta = 0.09, -- ricochet damage % per level (bounces/retention in TrackSystem.computeStats)
 	},
 	{
 		id = "penetration",
 		trackId = "warhead",
 		name = "Glass/Wood Penetration",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.58,
-		perLevelDelta = 0.04, -- reduces velocity loss through glass/wood
+		perLevelDelta = 0.025, -- reduces velocity loss through glass/wood
 		asymptoteCap = 0.35,
 	},
 
@@ -499,37 +514,37 @@ balance.UPGRADE_LINES = {
 		id = "turn_rate",
 		trackId = "guidance",
 		name = "Steering Fins",
-		maxLevel = 10,
-		baseCost = 25,
+		maxLevel = 20,
+		baseCost = 35,
 		costGrowth = 1.56,
-		perLevelDelta = 3.2,
+		perLevelDelta = 2.0,
 	},
 	{
 		id = "throttle_response",
 		trackId = "guidance",
 		name = "Throttle Response",
-		maxLevel = 10,
-		baseCost = 30,
+		maxLevel = 20,
+		baseCost = 42,
 		costGrowth = 1.58,
-		perLevelDelta = 0.12,
+		perLevelDelta = 0.08,
 	},
 	{
 		id = "magnet_radius",
 		trackId = "guidance",
 		name = "Pickup Magnet Radius",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 1.25, -- widens catch zone without moving slots
+		perLevelDelta = 0.8, -- widens catch zone without moving slots
 	},
 	{
 		id = "air_brake",
 		trackId = "guidance",
 		name = "Air-Brake Thrusters",
-		maxLevel = 10,
-		baseCost = 35,
+		maxLevel = 20,
+		baseCost = 49,
 		costGrowth = 1.60,
-		perLevelDelta = 0.06,
+		perLevelDelta = 0.04,
 		asymptoteCap = 0.50,
 	},
 } :: { UpgradeLineDef }
@@ -539,62 +554,137 @@ for _, line in balance.UPGRADE_LINES do
 	balance.UPGRADE_LINES_BY_ID[line.id] = line
 end
 
+-- FP4 row 28: exponential upgrade cost anchors for a scale-1.0 line
+-- (tank_capacity / max_integrity / mass_class / turn_rate, baseCost 35).
+-- Price of the NEXT level: Lv1=35, Lv5=450, Lv10=4,500, Lv15=25,000,
+-- Lv20=120,000 RBL. Other lines scale by (baseCost / 35).
+-- TrackSystem.getUpgradeCost interpolates geometrically between anchors.
+balance.UPGRADE_COST_ANCHORS = {
+	{ level = 1, cost = 35 },
+	{ level = 5, cost = 450 },
+	{ level = 10, cost = 4500 },
+	{ level = 15, cost = 25000 },
+	{ level = 20, cost = 120000 },
+}
+
 balance.TIER_BEHAVIORS = {
+	-- FP4 row 32: four qualitative behaviors per track, spaced across the
+	-- full track at track-level sums 8 / 18 / 30 / 40 (was: everything by 12).
+	-- ENGINE (max 80)
 	{
 		id = "engine_afterburner",
 		trackId = "engine",
 		name = "Afterburner",
 		description = "High-throttle flight gains +12% speed at reduced burn penalty.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "engine_efficient_coast",
+		trackId = "engine",
+		name = "Efficient Coast",
+		description = "Coasting at low throttle (under 65%) burns 15% less fuel.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "engine_surge_tanks",
+		trackId = "engine",
+		name = "Surge Tanks",
+		description = "Auxiliary surge tanks: +25% fuel capacity.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "engine_thermal_surge",
 		trackId = "engine",
 		name = "Thermal Surge",
 		description = "Thermal updrafts restore extra lift and burst speed.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
+	-- HULL (max 100)
 	{
 		id = "hull_ablative",
 		trackId = "hull",
 		name = "Ablative Plating",
 		description = "First stone impact each run costs zero hull integrity.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "hull_second_skin",
+		trackId = "hull",
+		name = "Second Skin",
+		description = "Shield cells restore 35% more integrity.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "hull_regen_boost",
+		trackId = "hull",
+		name = "Nano Surge",
+		description = "Nano-Hull Patch regenerates +0.15 integrity/sec faster.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "hull_reactive_shell",
 		trackId = "hull",
 		name = "Reactive Shell",
-		description = "Breaking stone or steel refunds 8% of hull impact cost (max 3 HP).",
-		requiredTrackLevelSum = 12,
+		description = "Breaking stone or steel refunds 8% of hull impact cost (capped).",
+		requiredTrackLevelSum = 40,
 	},
+	-- WARHEAD (max 100)
 	{
 		id = "warhead_shockwave",
 		trackId = "warhead",
 		name = "Shockwave",
 		description = "First impact each run emits a collapsing shockwave pulse.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "warhead_heavy_payload",
+		trackId = "warhead",
+		name = "Heavy Payload",
+		description = "Core warhead mass: +0.5 Mass Class.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "warhead_splash_amplify",
+		trackId = "warhead",
+		name = "Splash Amplifier",
+		description = "Amplified blast coils: +3 studs splash radius.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "warhead_ignition",
 		trackId = "warhead",
 		name = "Ignition",
 		description = "High-speed wood strikes ignite for bonus burn damage.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
+	-- GUIDANCE (max 80)
 	{
 		id = "guidance_vectored",
 		trackId = "guidance",
 		name = "Vectored Assist",
 		description = "Post-deflection heading assist makes ricochet lines flyable.",
-		requiredTrackLevelSum = 4,
+		requiredTrackLevelSum = 8,
+	},
+	{
+		id = "guidance_wide_magnet",
+		trackId = "guidance",
+		name = "Wide Magnet",
+		description = "Sweep coils widen the pickup magnet by +4 studs.",
+		requiredTrackLevelSum = 18,
+	},
+	{
+		id = "guidance_snap_turn",
+		trackId = "guidance",
+		name = "Snap Turn",
+		description = "Overdriven steering vanes: +12 turn rate.",
+		requiredTrackLevelSum = 30,
 	},
 	{
 		id = "guidance_core_lock",
 		trackId = "guidance",
 		name = "Core Lock",
 		description = "Air-braking nudges alignment toward nearby cores.",
-		requiredTrackLevelSum = 12,
+		requiredTrackLevelSum = 40,
 	},
 } :: { TierBehaviorDef }
 
@@ -613,6 +703,14 @@ balance.CONDEMN = {
 
 balance.CONTRACTS = {
 	ACTIVE_COUNT = 3, -- BRIEF §6.10 always 3 active Contracts
+	-- FP4 rows 33/34: ONE bounded progression scale, applied exactly once
+	-- when a Contract is issued and locked into its stored rewardRubble.
+	-- Fresh profile scale=1 (rewards 55-150 RBL), median build ~5.2
+	-- (286-780 RBL), high-CONDEMN capped at 27 (1,485-4,050 RBL).
+	PROG_PER_LEVEL = 0.06,
+	PROG_CAP = 4.2,
+	CONDEMN_PER_LEVEL = 0.9,
+	MAX_TIER_SCALE = 27,
 	TEMPLATES = {
 		{
 			id = "shatter_glass_25",
@@ -950,7 +1048,7 @@ balance.LIVE_OPS_UPDATES = {
 -- v2.3 Row 88: Contract Streak Bonus (every 3 completed contracts -> scaled Rubble Crate)
 balance.CONTRACT_STREAK = {
 	TARGET_COUNT = 3,
-	BASE_BONUS_RUBBLE = 500,
+	BASE_BONUS_RUBBLE = 150, -- FP4 row 34: streak bonus = 150 x tierScale (was flat 500 + tierScale)
 }
 
 -- v2.3 Row 236: 7-Day Daily Login Reward Streak culminating in Day-7 exclusive skin
@@ -1035,5 +1133,54 @@ local milestones: { MilestoneDef } = {
 	},
 }
 balance.MILESTONES = milestones
+
+-- FP4 rows 39/40: Rocket Specialization Cores. Exactly ONE core is active
+-- per Build Loadout (stored on the loadout + profile.ActiveSpecialization).
+-- Each core boosts its build axis and taxes another stat, so the four
+-- builds (Endurance / Ram / Ricochet / Speed) cannot collapse into one
+-- omni-rocket. Effects are applied in TrackSystem.computeStats.
+export type SpecializationDef = {
+	id: string,
+	name: string,
+	build: string, -- "Endurance" | "Ram" | "Ricochet" | "Speed"
+	trackId: string,
+	description: string,
+}
+
+balance.SPECIALIZATIONS = {
+	{
+		id = "marathon",
+		name = "Marathon Core",
+		build = "Endurance",
+		trackId = "engine",
+		description = "+20% fuel capacity, -6% cruise speed, +8% fuel burn. Fly far, hit soft.",
+	},
+	{
+		id = "juggernaut",
+		name = "Juggernaut Core",
+		build = "Ram",
+		trackId = "warhead",
+		description = "+0.7 Mass Class, +2.5 flat armor, -8% cruise speed, -10% turn rate. Hit like a truck, steer like one too.",
+	},
+	{
+		id = "pinball",
+		name = "Pinball Core",
+		build = "Ricochet",
+		trackId = "warhead",
+		description = "+35% ricochet damage, +2 ricochet bounces, -0.5 Mass Class, splash halved. Glance, don't smash.",
+	},
+	{
+		id = "afterburner",
+		name = "Afterburner Core",
+		build = "Speed",
+		trackId = "engine",
+		description = "+12% cruise speed, +20% throttle response, +15% fuel burn, -8% turn rate. Fast and thirsty.",
+	},
+} :: { SpecializationDef }
+
+balance.SPECIALIZATIONS_BY_ID = {} :: { [string]: SpecializationDef }
+for _, spec in balance.SPECIALIZATIONS do
+	balance.SPECIALIZATIONS_BY_ID[spec.id] = spec
+end
 
 return balance
