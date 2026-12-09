@@ -29,6 +29,7 @@ check(shared:FindFirstChild("balance") ~= nil, "balance.luau module missing")
 check(shared:FindFirstChild("HitDetection") ~= nil, "HitDetection module missing")
 check(shared:FindFirstChild("CanyonGenerator") ~= nil, "CanyonGenerator module missing")
 check(shared:FindFirstChild("RunCore") ~= nil, "RunCore module missing")
+check(shared:FindFirstChild("RaceCore") ~= nil, "RaceCore module missing")
 
 local remotes = rs:FindFirstChild("Remotes")
 check(remotes ~= nil, "ReplicatedStorage.Remotes missing")

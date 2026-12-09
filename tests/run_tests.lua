@@ -16,6 +16,7 @@ local specs = {
 	require("./run_core.spec"),
 	require("./abuse_matrix.spec"),
 	require("./monte_carlo.spec"),
+	require("./v22_acceptance.spec"),
 }
 
 local passed = 0

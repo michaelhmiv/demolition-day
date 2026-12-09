@@ -22,12 +22,14 @@ export type RocketRig = {
 	flamePart: Part,
 	flameEmitter: ParticleEmitter,
 	smokeEmitter: ParticleEmitter,
+	lightSmokeEmitter: ParticleEmitter,
 	sparkEmitter: ParticleEmitter,
 	damageSmokeEmitter: ParticleEmitter,
+	sputterEmitter: ParticleEmitter,
 	flaps: { { part: Part, side: number } },
 	reticlePart: Part,
-	reticleRing: SelectionBox,
 	shadowPart: Part,
+	boundaryShimmer: Part,
 	windPart: Part,
 	windEmitter: ParticleEmitter,
 	noseGlowTimer: number,
@@ -95,10 +97,59 @@ function RocketVisuals.create(
 		bodyMat = Enum.Material.SmoothPlastic
 	end
 
-	-- Main cylindrical fuselage aligned along -Z forward
+	-- Main cylindrical fuselage aligned along -Z forward + glass canopy & racing stripe (Row 47)
 	local root = makePart("Fuselage", Vector3.new(2.0, 2.0, 6.2), bodyColor, bodyMat, model)
 	root.CastShadow = true
 	model.PrimaryPart = root
+
+	local canopy = makePart(
+		"GlassCanopy",
+		Vector3.new(1.1, 0.9, 1.6),
+		Color3.fromRGB(96, 226, 255),
+		Enum.Material.Glass,
+		model
+	)
+	canopy.Shape = Enum.PartType.Ball
+	canopy.Transparency = 0.25
+	canopy:SetAttribute("LocalOffset", Vector3.new(0, 0.85, -1.6))
+
+	local stripeColor = if skin == "hazard_stripe"
+		then Color3.fromRGB(20, 20, 24)
+		elseif skin == "chrome" then Color3.fromRGB(36, 198, 255)
+		elseif skin == "gold" then Color3.fromRGB(255, 255, 255)
+		else Color3.fromRGB(232, 46, 62)
+	local stripe = makePart(
+		"RacingStripe",
+		Vector3.new(0.45, 0.14, 5.2),
+		stripeColor,
+		Enum.Material.Neon,
+		model
+	)
+	stripe:SetAttribute("LocalOffset", Vector3.new(0, 1.02, 0.1))
+
+	-- Layered translucent prismatic/plasma/fire ribbon Trail behind rocket (Row 47)
+	local trA0 = Instance.new("Attachment")
+	trA0.Position = Vector3.new(-0.9, 0, 3.0)
+	trA0.Parent = root
+	local trA1 = Instance.new("Attachment")
+	trA1.Position = Vector3.new(0.9, 0, 3.0)
+	trA1.Parent = root
+	local ribbonTrail = Instance.new("Trail")
+	ribbonTrail.Name = "CosmeticTrailRibbon"
+	ribbonTrail.Attachment0 = trA0
+	ribbonTrail.Attachment1 = trA1
+	ribbonTrail.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 220, 120)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 118, 24)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
+	})
+	ribbonTrail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	ribbonTrail.Lifetime = 0.45
+	ribbonTrail.LightEmission = 0.55
+	ribbonTrail.Parent = root
 
 	-- Duct-tape wrap bands on starter cardboard rocket (#4) / Hull armor collars (#98)
 	local bandCount = math.max(2, 1 + morph.hullArmorPlates)
@@ -196,63 +247,86 @@ function RocketVisuals.create(
 	)
 	nozzle:SetAttribute("LocalOffset", Vector3.new(0, 0, 3.3))
 
+	-- Slim, tapered, semi-transparent thruster plume angled away from camera lens (Row 37)
 	local flamePart = makePart(
 		"ThrusterFlame",
-		Vector3.new(1.1, 1.1, 3.2),
-		Color3.fromRGB(255, 160, 40),
+		Vector3.new(0.58, 0.58, 2.6),
+		Color3.fromRGB(255, 165, 52),
 		Enum.Material.Neon,
 		folder
 	)
-	flamePart.Transparency = 0.15
+	flamePart.Shape = Enum.PartType.Cylinder
+	flamePart.Transparency = 0.44
 
 	local flameEmitter = Instance.new("ParticleEmitter")
 	flameEmitter.Name = "FlameTrail"
 	flameEmitter.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 150)),
-		ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 125, 24)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 40, 20)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 224, 130)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 118, 24)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 42, 22)),
+	})
+	flameEmitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(1, 1.0),
 	})
 	flameEmitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1.2),
-		NumberSequenceKeypoint.new(1, 0.15),
+		NumberSequenceKeypoint.new(0, 0.65),
+		NumberSequenceKeypoint.new(1, 0.12),
 	})
-	flameEmitter.Lifetime = NumberRange.new(0.18, 0.34)
-	flameEmitter.Rate = 55
-	flameEmitter.Speed = NumberRange.new(14, 26)
+	flameEmitter.Lifetime = NumberRange.new(0.14, 0.26)
+	flameEmitter.Rate = 40
+	flameEmitter.Speed = NumberRange.new(12, 22)
 	flameEmitter.EmissionDirection = Enum.NormalId.Back
-	flameEmitter.LightEmission = 0.85
+	flameEmitter.LightEmission = 0.45
 	flameEmitter.Parent = flamePart
 
 	local smokeEmitter = Instance.new("ParticleEmitter")
 	smokeEmitter.Name = "SmokeTrail"
 	smokeEmitter.Color = ColorSequence.new(Color3.fromRGB(220, 225, 232))
 	smokeEmitter.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0, 0.58),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
 	smokeEmitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.9),
-		NumberSequenceKeypoint.new(1, 2.8),
+		NumberSequenceKeypoint.new(0, 0.65),
+		NumberSequenceKeypoint.new(1, 2.0),
 	})
-	smokeEmitter.Lifetime = NumberRange.new(0.45, 0.85)
-	smokeEmitter.Rate = 30
+	smokeEmitter.Lifetime = NumberRange.new(0.35, 0.65)
+	smokeEmitter.Rate = 22
 	smokeEmitter.Speed = NumberRange.new(6, 12)
 	smokeEmitter.EmissionDirection = Enum.NormalId.Back
 	smokeEmitter.Parent = flamePart
 
-	-- Visible hull damage emitters (#8): sparks <66%, dark smoke <33%
+	-- Live damage states (Row 40): white smoke <66% hull, sparks+dark smoke <33%, sputtering puffs <15% fuel
+	local lightSmokeEmitter = Instance.new("ParticleEmitter")
+	lightSmokeEmitter.Name = "WhiteDamageSmoke"
+	lightSmokeEmitter.Color = ColorSequence.new(Color3.fromRGB(232, 238, 245))
+	lightSmokeEmitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.35),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	lightSmokeEmitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.9),
+		NumberSequenceKeypoint.new(1, 2.6),
+	})
+	lightSmokeEmitter.Lifetime = NumberRange.new(0.45, 0.85)
+	lightSmokeEmitter.Rate = 20
+	lightSmokeEmitter.Speed = NumberRange.new(4, 9)
+	lightSmokeEmitter.Enabled = false
+	lightSmokeEmitter.Parent = root
+
 	local sparkEmitter = Instance.new("ParticleEmitter")
 	sparkEmitter.Name = "HullSparks"
 	sparkEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 220, 90))
 	sparkEmitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0, 0.42),
 		NumberSequenceKeypoint.new(1, 0.05),
 	})
-	sparkEmitter.Lifetime = NumberRange.new(0.2, 0.45)
-	sparkEmitter.Rate = 28
+	sparkEmitter.Lifetime = NumberRange.new(0.2, 0.42)
+	sparkEmitter.Rate = 26
 	sparkEmitter.Speed = NumberRange.new(12, 24)
 	sparkEmitter.SpreadAngle = Vector2.new(60, 60)
-	sparkEmitter.LightEmission = 1
+	sparkEmitter.LightEmission = 0.8
 	sparkEmitter.Enabled = false
 	sparkEmitter.Parent = root
 
@@ -264,16 +338,33 @@ function RocketVisuals.create(
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
 	damageSmokeEmitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1.4),
-		NumberSequenceKeypoint.new(1, 4.0),
+		NumberSequenceKeypoint.new(0, 1.3),
+		NumberSequenceKeypoint.new(1, 3.6),
 	})
-	damageSmokeEmitter.Lifetime = NumberRange.new(0.55, 1.0)
+	damageSmokeEmitter.Lifetime = NumberRange.new(0.55, 0.95)
 	damageSmokeEmitter.Rate = 24
 	damageSmokeEmitter.Speed = NumberRange.new(4, 10)
 	damageSmokeEmitter.Enabled = false
 	damageSmokeEmitter.Parent = root
 
-	-- CONDEMN prestige aura (#98)
+	local sputterEmitter = Instance.new("ParticleEmitter")
+	sputterEmitter.Name = "FuelSputterPuffs"
+	sputterEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 140, 48))
+	sputterEmitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.30),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	sputterEmitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.8),
+		NumberSequenceKeypoint.new(1, 2.2),
+	})
+	sputterEmitter.Lifetime = NumberRange.new(0.25, 0.45)
+	sputterEmitter.Rate = 16
+	sputterEmitter.Speed = NumberRange.new(8, 16)
+	sputterEmitter.Enabled = false
+	sputterEmitter.Parent = flamePart
+
+	-- CONDEMN prestige aura
 	if condemn > 0 then
 		local aura = Instance.new("PointLight")
 		aura.Color = Color3.fromRGB(250, 204, 21)
@@ -282,26 +373,28 @@ function RocketVisuals.create(
 		aura.Parent = root
 	end
 
-	-- 3D aiming reticle / flight-path dot ahead of nose (#6)
+	-- Subtle 3D aiming reticle / flight-path ring projected ~40 studs ahead (Row 40)
 	local reticlePart = makePart(
 		"AimReticle",
-		Vector3.new(1.1, 1.1, 0.2),
+		Vector3.new(0.18, 2.2, 2.2),
 		Color3.fromRGB(56, 189, 248),
 		Enum.Material.Neon,
 		folder
 	)
-	reticlePart.Shape = Enum.PartType.Ball
-	reticlePart.Transparency = 0.25
+	reticlePart.Shape = Enum.PartType.Cylinder
+	reticlePart.Transparency = 0.62
 
-	local reticleRing = Instance.new("SelectionBox")
-	reticleRing.Name = "ReticleRing"
-	reticleRing.Adornee = reticlePart
-	reticleRing.Color3 = Color3.fromRGB(125, 211, 252)
-	reticleRing.LineThickness = 0.08
-	reticleRing.SurfaceTransparency = 1
-	reticleRing.Parent = reticlePart
+	-- Localized reactive boundary shimmer patch fading in within ~15 studs of boundary (Row 32)
+	local boundaryShimmer = makePart(
+		"BoundaryShimmer",
+		Vector3.new(0.25, 18, 24),
+		Color3.fromRGB(56, 189, 248),
+		Enum.Material.ForceField,
+		folder
+	)
+	boundaryShimmer.Transparency = 1
 
-	-- Soft ground-shadow / altitude ring beneath rocket on canyon floor (#7)
+	-- Soft ground-shadow / altitude ring beneath rocket on road below (Row 40)
 	local shadowPart = makePart(
 		"AltitudeRing",
 		Vector3.new(0.25, 6.5, 6.5),
@@ -312,7 +405,7 @@ function RocketVisuals.create(
 	shadowPart.Shape = Enum.PartType.Cylinder
 	shadowPart.Transparency = 0.45
 
-	-- Camera wind-streak emitter (#81)
+	-- Camera wind-streak emitter
 	local windPart = makePart(
 		"WindStreaks",
 		Vector3.new(26, 14, 1),
@@ -326,12 +419,12 @@ function RocketVisuals.create(
 	windEmitter.Name = "SpeedWind"
 	windEmitter.Color = ColorSequence.new(Color3.fromRGB(226, 232, 240))
 	windEmitter.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.65),
+		NumberSequenceKeypoint.new(0, 0.68),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	windEmitter.Size = NumberSequence.new(0.18)
+	windEmitter.Size = NumberSequence.new(0.16)
 	windEmitter.Lifetime = NumberRange.new(0.25, 0.42)
-	windEmitter.Rate = 22
+	windEmitter.Rate = 20
 	windEmitter.Speed = NumberRange.new(65, 95)
 	windEmitter.EmissionDirection = Enum.NormalId.Back
 	windEmitter.Parent = windPart
@@ -345,12 +438,14 @@ function RocketVisuals.create(
 		flamePart = flamePart,
 		flameEmitter = flameEmitter,
 		smokeEmitter = smokeEmitter,
+		lightSmokeEmitter = lightSmokeEmitter,
 		sparkEmitter = sparkEmitter,
 		damageSmokeEmitter = damageSmokeEmitter,
+		sputterEmitter = sputterEmitter,
 		flaps = flaps,
 		reticlePart = reticlePart,
-		reticleRing = reticleRing,
 		shadowPart = shadowPart,
+		boundaryShimmer = boundaryShimmer,
 		windPart = windPart,
 		windEmitter = windEmitter,
 		noseGlowTimer = 0,
@@ -401,30 +496,32 @@ function RocketVisuals.update(
 			* CFrame.Angles(0, -side * flapAngle, 0)
 	end
 
-	-- Dynamic thruster flame & smoke trail (#5)
-	local flameLen = 2.6 + math.clamp(throttleNorm, 0, 1.5) * 3.2
+	-- Slim, tapered, semi-transparent thruster plume angled slightly away from camera (Row 37)
+	local flameLen = 2.0 + math.clamp(throttleNorm, 0, 1.5) * 2.4
+	local flameRad = if airBrake then 0.36 else 0.56 + math.clamp(throttleNorm, 0, 1.5) * 0.14
 	if airBrake then
-		flameLen = 1.1
+		flameLen = 0.9
 	end
 	if sputterActive and (math.floor(os.clock() * 14) % 2 == 0) then
 		flameLen *= 0.35
 	end
-	rig.flamePart.Size = Vector3.new(
-		if airBrake then 0.7 else 1.05 + throttleNorm * 0.25,
-		if airBrake then 0.7 else 1.05 + throttleNorm * 0.25,
-		flameLen
-	)
-	rig.flamePart.CFrame = rocketCF * CFrame.new(0, 0, 3.6 + flameLen * 0.5)
+	rig.flamePart.Size = Vector3.new(flameLen, flameRad, flameRad)
+	rig.flamePart.CFrame = rocketCF
+		* CFrame.new(0, -0.18, 3.6 + flameLen * 0.5)
+		* CFrame.Angles(math.rad(-7), math.rad(90), 0)
+	rig.flamePart.Transparency = if airBrake then 0.68 else 0.44
 	rig.flamePart.Color = if throttleNorm > 1.1
-		then Color3.fromRGB(120, 215, 255)
+		then Color3.fromRGB(96, 208, 255)
 		elseif airBrake then Color3.fromRGB(234, 88, 12)
-		else Color3.fromRGB(255, 165, 40)
-	rig.flameEmitter.Rate = if airBrake then 18 elseif throttleNorm > 1.1 then 95 else 55
-	rig.smokeEmitter.Rate = if airBrake then 12 elseif throttleNorm > 1.1 then 48 else 28
+		else Color3.fromRGB(255, 162, 48)
+	rig.flameEmitter.Rate = if airBrake then 12 elseif throttleNorm > 1.1 then 64 else 38
+	rig.smokeEmitter.Rate = if airBrake then 8 elseif throttleNorm > 1.1 then 34 else 20
 
-	-- Visible hull damage (#8): sparks <66%, dark smoke <33%, red nose glow after stone hit
-	rig.sparkEmitter.Enabled = hullRatio < 0.66
+	-- Live damage states (Row 40): white smoke <66%, sparks+dark smoke <33%, sputtering puffs <15% fuel
+	rig.lightSmokeEmitter.Enabled = hullRatio < 0.66 and hullRatio >= 0.33
+	rig.sparkEmitter.Enabled = hullRatio < 0.33
 	rig.damageSmokeEmitter.Enabled = hullRatio < 0.33
+	rig.sputterEmitter.Enabled = sputterActive
 	if rig.noseGlowTimer > 0 then
 		rig.noseGlowTimer = math.max(0, rig.noseGlowTimer - dt)
 		local alpha = math.clamp(rig.noseGlowTimer / 1.2, 0, 1)
@@ -433,9 +530,9 @@ function RocketVisuals.update(
 		rig.nose.Color = rig.baseNoseColor
 	end
 
-	-- 3D aiming reticle ahead of the nose (#6)
-	local aimPos = (rocketCF * CFrame.new(0, 0, -28)).Position
-	rig.reticlePart.CFrame = CFrame.new(aimPos)
+	-- Subtle 3D aiming reticle ring projected ~40 studs ahead (Row 40)
+	local aimCF = rocketCF * CFrame.new(0, 0, -40) * CFrame.Angles(0, math.rad(90), 0)
+	rig.reticlePart.CFrame = aimCF
 
 	-- Ground-shadow / altitude ring directly beneath rocket (#7)
 	local alt = math.max(0, rocketPos.Y)
@@ -460,7 +557,42 @@ function RocketVisuals.update(
 	rig.windEmitter.Speed = NumberRange.new(speed * 1.1, speed * 1.45)
 end
 
--- Leaves smoking wreck visible in the canyon behind the Run Complete card (#42)
+-- Localized reactive boundary shimmer when within ~15 studs of flight corridor walls/ceiling (Row 32)
+function RocketVisuals.updateBoundaryShimmer(
+	rig: RocketRig,
+	localX: number,
+	localY: number,
+	worldPos: Vector3,
+	halfWidth: number,
+	ceilingY: number
+)
+	if rig.destroyed then
+		return
+	end
+	local distWall = halfWidth - math.abs(localX)
+	local distCeil = ceilingY - localY
+	if distWall < 15 then
+		local t = math.clamp(1 - distWall / 15, 0, 1)
+		local wallSign = if localX >= 0 then 1 else -1
+		local wallWorldX = worldPos.X + (wallSign * halfWidth - localX)
+		rig.boundaryShimmer.Size = Vector3.new(0.25, 18, 26)
+		rig.boundaryShimmer.CFrame = CFrame.new(wallWorldX, worldPos.Y, worldPos.Z)
+		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
+			:Lerp(Color3.fromRGB(246, 118, 24), t)
+		rig.boundaryShimmer.Transparency = 1 - t * 0.58
+	elseif distCeil < 15 then
+		local t = math.clamp(1 - distCeil / 15, 0, 1)
+		rig.boundaryShimmer.Size = Vector3.new(26, 0.25, 26)
+		rig.boundaryShimmer.CFrame = CFrame.new(worldPos.X, ceilingY, worldPos.Z)
+		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
+			:Lerp(Color3.fromRGB(246, 118, 24), t)
+		rig.boundaryShimmer.Transparency = 1 - t * 0.52
+	else
+		rig.boundaryShimmer.Transparency = 1
+	end
+end
+
+-- Leaves smoking wreck visible in the canyon behind the Run Complete card
 function RocketVisuals.setWrecked(rig: RocketRig)
 	if rig.destroyed then
 		return
@@ -468,11 +600,13 @@ function RocketVisuals.setWrecked(rig: RocketRig)
 	rig.flamePart.Transparency = 1
 	rig.flameEmitter.Enabled = false
 	rig.smokeEmitter.Enabled = false
+	rig.lightSmokeEmitter.Enabled = false
+	rig.sputterEmitter.Enabled = false
 	rig.sparkEmitter.Enabled = true
 	rig.damageSmokeEmitter.Enabled = true
 	rig.damageSmokeEmitter.Rate = 40
 	rig.reticlePart.Transparency = 1
-	rig.reticleRing.Visible = false
+	rig.boundaryShimmer.Transparency = 1
 	rig.windEmitter.Enabled = false
 end
 

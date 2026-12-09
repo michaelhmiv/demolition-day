@@ -240,3 +240,44 @@ Fixed the §9B.8 teaching stretch glass-only invariant failure at the source (Se
 Teach-fix round closed: builder's glass-post fix (arch_post_L/R wood→glass in CanyonGenerator.generateTeachingSegment; segment-2 wood_frame untouched) spot-verified by supervisor (grep + pinned StyLua 2.6.0 check clean + Selene 0.33.0 0/0 on the changed file), committed as cb73b13, PR #8 CI run 48185488027 GREEN, merged to main as 40b4908; CI run 48185674493 GREEN on the exact merged commit. Supervisor published the Rojo 7.7.1 CI build of 40b4908 as **place version 9** via the connector helper (HTTP 200, Published, Private universe). Version-pinned SelfTest on v9 (task abe7fd6e): **7 passed / 0 failed** — result saved as selftest-fixpass1-v9-published-result.json.
 
 **FIX PASS 1 COMPLETE:** all 100 coverage rows closed — 94 (a) implemented + verified, 6 (b) implemented with deviation, 0 (c), 0 open. The 6 (b) rows are audio #85–#90: sound behavior is implemented (throttle/wind/impact/sputter/music loops with dynamic scaling in AudioController) but uses Roblox built-in rbxasset sounds pending custom Creator Hub uploads — collected for Michael's ruling at delivery. Phone link: https://www.roblox.com/games/93527447120514 (Private universe).
+
+
+---
+
+## Fix Pass 2 (v2.2) Slice-by-Slice Log (branch `demolition-day-v22`)
+
+### Slice 1 — Critical UI Fixes & Arcade Visual Overhaul (Rows 1–16) — COMPLETE
+- **Files updated:** `src/shared/GameCore.lua`, `src/client/ui/UiTheme.lua`, `src/client/HudController.lua`, `src/client/ui/RunHudSurface.lua`, `src/client/ui/RunEndSurface.lua`, `src/client/ui/ShopSurface.lua`, `src/client/ui/HubSurface.lua`.
+- **Coverage closed:** Rows 1–10, 12–16 as **(a)**; Row 11 as **(b)** (multi-part vector Roblox UI icons pending Creator Hub PNG uploads).
+- **Verification:** `stylua 2.6.0` formatted clean; `selene 0.33.0` 0 errors / 0 warnings across `src/`.
+
+### Slice 2 — Open-Air Landscape, Camera, Rocket Model & Pickups Clarity (Rows 31–44) — COMPLETE
+- **Files updated:** `src/server/FieldBuilder.lua`, `src/client/RocketVisuals.lua`, `src/client/FlightController.lua`, `src/client/EffectsController.lua`, `src/client/ClientBootstrap.client.lua`.
+- **Coverage closed:** Rows 31–44 all closed as **(a)**.
+- **Verification:** `stylua 2.6.0` formatted clean; `selene 0.33.0` 0 errors / 0 warnings across `src/`.
+
+### Slice 3 — 3D Social Hub, Leaderboards & Competition (Rows 17–25) — COMPLETE
+- **Files created/updated:** `src/server/HubBuilder.lua` (new), `src/shared/GameCore.lua`, `src/server/GameServer.lua`, `src/client/EffectsController.lua`, `src/client/HudController.lua`, `src/client/ClientBootstrap.client.lua`, `src/client/ui/HubSurface.lua`.
+- **Coverage closed:** Rows 17–25 all closed as **(a)**.
+- **Verification:** `stylua 2.6.0` formatted clean; `selene 0.33.0` 0 errors / 0 warnings across `src/`.
+
+### Slice 4 — Shared-Course Multiplayer Races (Rows 26–30) — COMPLETE
+- **Files created/updated:** `src/shared/RaceCore.lua` (new), `src/server/GameServer.lua`, `src/client/ClientBootstrap.client.lua`.
+- **Coverage closed:** Rows 26–30 all closed as **(a)**.
+- **Verification:** `stylua 2.6.0` & `selene 0.33.0` clean across `src/`; Shared Race SelfTest assertions wired in Slice 7.
+
+### Slice 5 — Rocket Garage, Upgrades & Cosmetics Overhaul (Rows 45–48) — COMPLETE
+- **Files updated:** `src/client/ui/ShopSurface.lua`, `src/client/ui/HubSurface.lua`, `src/client/HudController.lua`, `src/client/RocketVisuals.lua`, `src/client/EffectsController.lua`.
+- **Coverage closed:** Rows 45, 46, 48 as **(a)**; Row 47 as **(b)** (procedural comic starbursts & placeholder audio pending Creator Hub asset uploads).
+- **Verification:** `stylua 2.6.0` formatted clean; `selene 0.33.0` 0 errors / 0 warnings across `src/`.
+
+### Slice 6 — Economy Balance, Run Pacing & Monetization (Rows 49–52) — COMPLETE
+- **Files updated:** `src/shared/balance.luau`, `src/shared/CanyonGenerator.lua`, `src/shared/MetaSystem.lua`, `src/client/ui/RunEndSurface.lua`.
+- **Coverage closed:** Rows 49–52 all closed as **(a)** (monetization `productId = 0` placeholders preserved per Stage 5 contract).
+- **Verification:** `stylua 2.6.0` formatted clean; `selene 0.33.0` 0 errors / 0 warnings across `src/`.
+
+### Slice 7 — Controls, Juice & v2.2 CI/SelfTest Assertions (Rows 53–55) — COMPLETE
+- **Files created/updated:** `src/client/FlightController.lua`, `src/server/DemolitionSelfTest.lua`, `tests/v22_acceptance.spec.lua` (new), `tests/run_tests.lua`, `tests/build_structure.lua`.
+- **Coverage closed:** Rows 53–55 all closed as **(a)**.
+- **Fix Pass 2 (v2.2) Summary:** All 55 coverage rows closed — **53 (a)** implemented + verified, **2 (b)** implemented with stated deviation (Row 11 procedural multi-part vector UI icons pending Creator Hub PNG uploads; Row 47 procedural comic starbursts & placeholder audio pending Creator Hub asset uploads), **0 (c)**, **0 open**. Monetization `productId = 0` placeholders preserved for Stage 5 Creator Hub manual step.
+- **Verification:** `stylua 2.6.0 --check` clean across `src/` and `tests/`; `selene 0.33.0` 0 errors / 0 warnings across `src/` and `tests/`. Tree left uncommitted on branch `demolition-day-v22` for supervisor git/CI/publish/SelfTest.

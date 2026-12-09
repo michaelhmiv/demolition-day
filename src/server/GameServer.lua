@@ -20,17 +20,20 @@ local balance = require(Shared:WaitForChild("balance"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
+local RaceCore = require(Shared:WaitForChild("RaceCore"))
 local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 
 local ProfileStore = require(script.Parent.Data.ProfileStore)
 local FieldBuilder = require(script.Parent.FieldBuilder)
+local HubBuilder = require(script.Parent.HubBuilder)
 
 local GameServer = {}
 
 local core = GameCore.create()
 local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
 local playersById: { [number]: Player? } = {}
+local activeRaceByUser: { [number]: RaceCore.RaceMatch? } = {}
 local started = false
 
 local function getUtcDate(): string
@@ -133,6 +136,10 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		morph = TrackSystem.computeMorph(sess.profile.TrackLevels),
 		featuredPedestals = Monetization.getFeaturedPedestalItems(getUtcDate()),
 		frenzyActiveUntil = core.frenzy.activeUntil,
+		coopDemolitionProgress = core.coopDemolitionProgress,
+		coopDemolitionGoal = core.coopDemolitionGoal,
+		serverKingUserId = core.serverKingUserId,
+		serverKingName = core.serverKingName,
 		activeFlyers = activeFlyers,
 		hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(sess.profile),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
@@ -146,6 +153,57 @@ function GameServer.start()
 	started = true
 
 	FieldBuilder.ensureCollisionGroups()
+
+	local function refreshSocialHubVisuals()
+		local entries: { HubBuilder.PodiumEntry } = {}
+		local flyers: { { name: string, distance: number, chainMultiplier: number } } = {}
+		local topKingUid: number? = core.serverKingUserId
+		local topKingDist = core.serverBestDistance
+
+		for uid, s in core.sessions do
+			local bDist = if type(s.profile.BestDistance) == "number"
+				then s.profile.BestDistance
+				else 0
+			local bScore = if type(s.profile.BestScore) == "number" then s.profile.BestScore else 0
+			local cDist = if type(s.profile.CotDBestDistance) == "number"
+				then s.profile.CotDBestDistance
+				else 0
+			if bDist > topKingDist then
+				topKingDist = bDist
+				topKingUid = uid
+				core.serverBestDistance = bDist
+				core.serverKingUserId = uid
+				core.serverKingName = s.name
+			end
+			table.insert(entries, {
+				userId = uid,
+				name = s.name,
+				bestDistance = bDist,
+				bestScore = bScore,
+				cotdDistance = cDist,
+				trackLevels = s.profile.TrackLevels,
+				equippedSkin = (s.profile.EquippedSkin :: string?) or "",
+				condemnLevel = (s.profile.CondemnLevel :: number?) or 0,
+			})
+			if s.activeRun ~= nil and not s.activeRun.ended then
+				table.insert(flyers, {
+					name = s.name,
+					distance = s.activeRun.distance,
+					chainMultiplier = s.activeRun.chainMultiplier,
+				})
+			end
+		end
+
+		HubBuilder.updateLeaderboardPlaza(entries)
+		HubBuilder.updateServerKingCrown(topKingUid)
+		HubBuilder.updateCoopMeter(
+			core.coopDemolitionProgress,
+			core.coopDemolitionGoal,
+			core.frenzy.activeUntil > os.time()
+		)
+		HubBuilder.updateJumbotron(flyers)
+		HubBuilder.updatePedestalCountdown()
+	end
 
 	local remotes = getRemotes()
 	local requestStateFn = remotes:WaitForChild("RequestState") :: RemoteFunction
@@ -161,6 +219,59 @@ function GameServer.start()
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 	local serverEvent = remotes:WaitForChild("ServerEvent") :: RemoteEvent
 
+	-- Build physical 3D Social Hub (Leaderboard Plaza, Top-3 Podium, CotD Archway, Co-op Meter, Jumbotron, Pedestals, Race Pad)
+	HubBuilder.ensureSocialHub(function(plr: Player)
+		-- CotD 3D Archway ProximityPrompt launches daily course directly
+		local ok, _reason, info =
+			GameCore.handleStartRun(core, plr.UserId, { isCotD = true }, os.clock(), getUtcDate())
+		if ok and info ~= nil then
+			local s = core.sessions[plr.UserId]
+			if s ~= nil and s.activeRun ~= nil then
+				local built =
+					FieldBuilder.createCourseContainer(s.courseIndex, plr.UserId, s.activeRun.seed)
+				if built ~= nil then
+					builtCourses[plr.UserId] = built
+					for _, plan in s.activeRun.segments do
+						FieldBuilder.buildSegment(built, plan)
+					end
+					FieldBuilder.buildDistanceGates(built, info.gates)
+				end
+			end
+			serverEvent:FireClient(plr, "RunStarted", info)
+		end
+	end, function(plr: Player)
+		serverEvent:FireClient(plr, "OpenHubDrawer", { drawer = "races" })
+	end, function(plr: Player, pedestalIndex: number)
+		serverEvent:FireClient(plr, "OpenHubDrawer", {
+			drawer = "shop",
+			pedestalIndex = pedestalIndex,
+		})
+	end)
+
+	-- Periodic 1s update for Hub Jumbotron, Co-op Meter, Pedestal countdown & Server King crown
+	task.spawn(function()
+		while true do
+			task.wait(1.0)
+			HubBuilder.updatePedestalCountdown()
+			local flyers: { { name: string, distance: number, chainMultiplier: number } } = {}
+			for _, s in core.sessions do
+				if s.activeRun ~= nil and not s.activeRun.ended then
+					table.insert(flyers, {
+						name = s.name,
+						distance = s.activeRun.distance,
+						chainMultiplier = s.activeRun.chainMultiplier,
+					})
+				end
+			end
+			HubBuilder.updateJumbotron(flyers)
+			HubBuilder.updateCoopMeter(
+				core.coopDemolitionProgress,
+				core.coopDemolitionGoal,
+				core.frenzy.activeUntil > os.time()
+			)
+		end
+	end)
+
 	local function onPlayerReady(player: Player)
 		local data = ProfileStore.getSessionData(player)
 		if data == nil then
@@ -169,6 +280,7 @@ function GameServer.start()
 		playersById[player.UserId] = player
 		local sess = GameCore.addPlayer(core, player.UserId, player.Name, data)
 		refreshHubRocketPad(player.UserId)
+		refreshSocialHubVisuals()
 
 		Telemetry.logSessionStart(
 			player,
@@ -218,8 +330,16 @@ function GameServer.start()
 	end
 
 	startRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		local isRaceReq = type(payload) == "table"
+			and (payload.raceMode == "ffa" or payload.raceMode == "team_2v2")
+		local openBuilds = type(payload) == "table" and payload.openBuilds == true
+
+		-- Shared-Course Multiplayer Race start (Rows 26-30)
+		local effectivePayload = if isRaceReq
+			then { isCotD = false, isRace = true, openBuilds = openBuilds }
+			else payload
 		local ok, reason, info =
-			GameCore.handleStartRun(core, player.UserId, payload, os.clock(), getUtcDate())
+			GameCore.handleStartRun(core, player.UserId, effectivePayload, os.clock(), getUtcDate())
 		if not ok or info == nil then
 			serverEvent:FireClient(
 				player,
@@ -230,6 +350,32 @@ function GameServer.start()
 		end
 		local sess = core.sessions[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil then
+			if isRaceReq then
+				local mode: RaceCore.RaceMode = if payload.raceMode == "team_2v2"
+					then "team_2v2"
+					else "ffa"
+				local match = RaceCore.createMatch(
+					"race_" .. tostring(sess.activeRun.seed),
+					mode,
+					openBuilds,
+					sess.activeRun.seed,
+					sess.courseIndex,
+					{
+						{
+							userId = player.UserId,
+							name = player.Name,
+							levels = sess.profile.TrackLevels,
+						},
+					},
+					os.clock()
+				)
+				activeRaceByUser[player.UserId] = match
+				info.isRace = true
+				info.raceMode = mode
+				info.openBuilds = openBuilds
+			else
+				activeRaceByUser[player.UserId] = nil
+			end
 			local built = FieldBuilder.createCourseContainer(
 				sess.courseIndex,
 				player.UserId,
@@ -334,6 +480,18 @@ function GameServer.start()
 			end
 			flushCallouts(serverEvent)
 		end
+		-- Enforce Emergency Refuel disabled & stream Live Standings Pill during Races (Rows 29-30)
+		local raceMatch = activeRaceByUser[player.UserId]
+		if raceMatch ~= nil then
+			state.awaitingContinue = false
+			state.isRace = true
+			local racer = raceMatch.racers[player.UserId]
+			if racer ~= nil and type(state.damageDealt) == "number" then
+				racer.score = math.floor(state.damageDealt)
+			end
+			local standings = RaceCore.getStandings(raceMatch)
+			state.raceStandings = standings.individual
+		end
 		serverEvent:FireClient(player, "FlightTick", state)
 
 		-- Stream to any hub spectators watching this flyer (BRIEF §6.9)
@@ -398,6 +556,19 @@ function GameServer.start()
 			return
 		end
 		local summary = res.summary
+		local raceMatch = activeRaceByUser[player.UserId]
+		if raceMatch ~= nil then
+			local bonus = RaceCore.computePlacementBonus(raceMatch, player.UserId)
+			if bonus > 0 then
+				local sess = core.sessions[player.UserId]
+				if sess ~= nil then
+					sess.profile.Rubble = (sess.profile.Rubble or 0) + bonus
+					summary.finalRubble = (summary.finalRubble or 0) + bonus
+					res.racePlacementBonus = bonus
+				end
+			end
+			activeRaceByUser[player.UserId] = nil
+		end
 		Telemetry.logRunEnd(
 			player,
 			summary.endReason,
@@ -424,6 +595,7 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
+		refreshSocialHubVisuals()
 		local snap = makeStateSnapshot(player.UserId)
 		if snap ~= nil then
 			serverEvent:FireClient(player, "StateSync", snap)
