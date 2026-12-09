@@ -550,3 +550,9 @@ Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.lu
 **Progress:** ████████████████████ 100% coverage closed; ship gate separate.
 **Supervisor action:** Committing + pushing this diff to origin demolition-day-v23 (PR #10), then watching CI to green. No merge/publish/SelfTest until CI green on the exact commit.
 **Ship gate: NOT passed yet.** Place remains v10.
+
+## Watchdog Note — 2026-12-08 ~23:42 ET (Fix Pass 3 — CI on types-fix commit: 19 errors GONE, one pre-existing deprecation remains; supervisor one-line fix)
+
+**CI:** Run 48229951344 on head 8f963fb FAILED at luau-lsp in 16s, SelfTest skipped — but the full log shows the ONLY remaining diagnostic is `src/server/GameServer.lua(114,12): DeprecatedApi: Member 'IsFriendsWith' is deprecated, use 'Player:IsFriendsWithAsync' instead`. All 19 FP3 type errors are gone (format/lint/persistence/sourcemap pass). This deprecation was present in earlier runs too, buried under the 19 errors; luau-lsp exits 1 on any diagnostic, so it now blocks alone. Plain language: the types fix worked; one old call to a retired Roblox API is the last red item.
+**Supervisor fix (deterministic, one line):** `player:IsFriendsWith(other.UserId)` → `player:IsFriendsWithAsync(other.UserId)` in GameServer.lua:114 (inside the existing pcall in countFriendsInServer; behavior identical). Local gates re-verified: StyLua --check exit 0, Selene 0/0 exit 0.
+**Ship gate: NOT passed yet** — awaiting CI green on this commit, then merge → Rojo build → publish → published SelfTest failed=0. Place remains v10.

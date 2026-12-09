@@ -111,7 +111,7 @@ local function countFriendsInServer(player: Player): number
 	for _, other in Players:GetPlayers() do
 		if other ~= player then
 			local ok, isFriend = pcall(function()
-				return player:IsFriendsWith(other.UserId)
+				return player:IsFriendsWithAsync(other.UserId)
 			end)
 			if ok and isFriend then
 				count += 1
