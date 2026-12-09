@@ -18,6 +18,7 @@ local specs = {
 	require("./monte_carlo.spec"),
 	require("./v22_acceptance.spec"),
 	require("./v23_regression.spec"),
+	require("./v24_currency_monetization.spec"),
 }
 
 local passed = 0

@@ -741,10 +741,10 @@ function HubBuilder.ensureSocialHub(
 		85
 	)
 	local pedLabels = {
-		{ name = "HAZARD STRIPE", price = "49 R$" },
-		{ name = "SOLID GOLD SKIN", price = "249 R$" },
-		{ name = "FLAME TRAIL", price = "49 R$" },
-		{ name = "COMIC SHATTER FX", price = "99 R$" },
+		{ name = "HAZARD STRIPE", price = "◆ 49" },
+		{ name = "SOLID GOLD SKIN", price = "◆ 249" },
+		{ name = "FLAME TRAIL", price = "◆ 49" },
+		{ name = "COMIC SHATTER FX", price = "◆ 99" },
 	}
 	for i = 1, 4 do
 		local pedCF = CFrame.new(-30, 1.9, -7 + (i - 1) * 7.2)

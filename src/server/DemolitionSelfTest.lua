@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
+local CurrencyFormat = require(Shared:WaitForChild("CurrencyFormat"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
@@ -858,6 +859,113 @@ local function checkV23LayoutAndHubCleanliness(): SelfTest.CheckResult
 	}
 end
 
+-- Fix Pass 4 Section 1 (rows 1-25): currency identity, Emergency Refuel on
+-- both meters, locked 2x math, Starter visibility, and Frenzy stacking.
+local function checkV24CurrencyAndMonetization(): SelfTest.CheckResult
+	local name = "FP4 Currency & Monetization (rows 1-25)"
+	if CurrencyFormat.formatRubble(37809) ~= "37,809 RBL" then
+		return { name = name, passed = false, detail = "rubble format drifted from RBL" }
+	end
+	if CurrencyFormat.formatRobux(49) ~= "◆ 49" then
+		return { name = name, passed = false, detail = "robux format drifted from hex symbol" }
+	end
+	if not CurrencyFormat.hasBareRubbleAbbreviation("37,809 R") then
+		return { name = name, passed = false, detail = "bare-R detector missed banned form" }
+	end
+	if CurrencyFormat.hasBareRubbleAbbreviation(CurrencyFormat.formatRubble(37809)) then
+		return { name = name, passed = false, detail = "canonical RBL format trips bare-R detector" }
+	end
+	for id, item in balance.MONETIZATION do
+		if item.grantsPower then
+			return { name = name, passed = false, detail = "power item in catalog: " .. id }
+		end
+	end
+
+	-- Hull death between ticks delivers its terminal tick exactly once.
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9101, "Fp4Pilot", profile)
+	local okStart = GameCore.handleStartRun(core, 9101, { isCotD = false }, 10.0, "2026-12-09")
+	if not okStart then
+		return { name = name, passed = false, detail = "normal start failed" }
+	end
+	local sess = core.sessions[9101]
+	local run = sess.activeRun
+	if run == nil then
+		return { name = name, passed = false, detail = "no active run" }
+	end
+	RunCore.endRun(run, "integrity")
+	if not run.awaitingContinue then
+		return { name = name, passed = false, detail = "hull death did not await continue" }
+	end
+	local okTick, _, state = GameCore.handleFlightIntent(core, 9101, {
+		runId = run.runId,
+		steerX = 0,
+		steerY = 0,
+		throttle = 1,
+		airBrake = false,
+	}, 0.1, 10.5)
+	if not okTick or state == nil or state.ended ~= true or state.awaitingContinue ~= true then
+		return {
+			name = name,
+			passed = false,
+			detail = "terminal tick not delivered after hull death",
+		}
+	end
+	local okAgain = GameCore.handleFlightIntent(core, 9101, {
+		runId = run.runId,
+		steerX = 0,
+		steerY = 0,
+		throttle = 1,
+		airBrake = false,
+	}, 0.1, 10.6)
+	if okAgain then
+		return { name = name, passed = false, detail = "terminal tick delivered twice" }
+	end
+
+	-- Starter visibility + Frenzy stacking (rows 12/18).
+	if CurrencyFormat.shouldShowStarterPack(2, false, false) then
+		return { name = name, passed = false, detail = "starter showed before Run 3" }
+	end
+	if not CurrencyFormat.shouldShowStarterPack(3, false, false) then
+		return { name = name, passed = false, detail = "starter hidden after Run 3" }
+	end
+	if CurrencyFormat.shouldShowStarterPack(9, true, false) then
+		return { name = name, passed = false, detail = "starter showed after purchase" }
+	end
+	local frenzy = Monetization.createFrenzyState()
+	Monetization.processReceipt({
+		receiptId = "fp4_st_frenzy_1",
+		itemId = "prod_server_frenzy",
+		now = 100,
+		profile = profile,
+		frenzyState = frenzy,
+	})
+	Monetization.processReceipt({
+		receiptId = "fp4_st_frenzy_2",
+		itemId = "prod_server_frenzy",
+		now = 200,
+		profile = profile,
+		frenzyState = frenzy,
+	})
+	if frenzy.activeUntil ~= 1900 then
+		return {
+			name = name,
+			passed = false,
+			detail = string.format(
+				"frenzy did not stack to 1900 (got %s)",
+				tostring(frenzy.activeUntil)
+			),
+		}
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "RBL/hex formats, hull terminal tick once, starter gating, and frenzy stacking verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -869,6 +977,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkHudCleanliness)
 	SelfTest.RegisterCheck(checkV23Regressions)
 	SelfTest.RegisterCheck(checkV23LayoutAndHubCleanliness)
+	SelfTest.RegisterCheck(checkV24CurrencyAndMonetization)
 end
 
 return DemolitionSelfTest

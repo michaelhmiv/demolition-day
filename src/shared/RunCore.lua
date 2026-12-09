@@ -104,6 +104,7 @@ export type RunState = {
 	settled: boolean,
 	endReason: EndReason?,
 	awaitingContinue: boolean,
+	terminalTickDelivered: boolean?,
 	-- Physics & meters
 	pos: { number }, -- { x, y, z }
 	vel: { number }, -- { vx, vy, vz }
@@ -220,6 +221,7 @@ function RunCore.createRun(
 		settled = false,
 		endReason = nil,
 		awaitingContinue = false,
+		terminalTickDelivered = false,
 		pos = { 0, 22, 0 },
 		vel = { 0, 0, -stats.cruiseSpeed },
 		speed = stats.cruiseSpeed,

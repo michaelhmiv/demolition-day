@@ -18,6 +18,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
+local CurrencyFormat = require(Shared:WaitForChild("CurrencyFormat"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 
@@ -45,6 +46,7 @@ export type HubHandle = {
 	setVisible: (boolean) -> (),
 	refresh: ({ [string]: any }) -> (),
 	openDrawer: (string) -> (),
+	openShopPacks: () -> (),
 }
 
 local SLOT_VISUALS: { [string]: { label: string, color: Color3, border: Color3 } } = {
@@ -83,6 +85,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local topInset = UiTheme.getSafeTopInset()
 	local latestFlyers: { { [string]: any } } = {}
 	local raceOpenBuilds = false
+	local pendingGiftItemId = ""
 	local selectedShopTab = "featured"
 	local activePreviewItem: { [string]: any }? = nil
 	local drawerCardScale: UIScale? = nil
@@ -119,7 +122,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	rubblePill.BackgroundColor3 = C.CARD_DARK
 	rubblePill.BackgroundTransparency = 0.14
 	rubblePill.Font = UiTheme.FONT_DISPLAY
-	rubblePill.Text = "0 RUBBLE"
+	rubblePill.Text = "0 RBL"
 	rubblePill.TextColor3 = C.GOLD
 	rubblePill.TextSize = 15
 	rubblePill.ZIndex = 7
@@ -156,7 +159,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	coopFrenzyBadge.Name = "FrenzyIcon"
 	coopFrenzyBadge.Size = UDim2.fromOffset(34, 24)
 	coopFrenzyBadge.Position = UDim2.new(1, -40, 0.5, -12)
-	coopFrenzyBadge.BackgroundColor3 = C.PURPLE
+	coopFrenzyBadge.BackgroundColor3 = C.ORANGE_HEADER -- row 22: purple reserved for Robux buttons
 	coopFrenzyBadge.Font = UiTheme.FONT_DISPLAY
 	coopFrenzyBadge.Text = "⚡2x"
 	coopFrenzyBadge.TextColor3 = C.GOLD
@@ -297,9 +300,16 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	end)
 	local garageDot = makeBadgeDot(garageBtn, "UpgradeDot")
 
-	local shopNavBtn = makeNavButton("ShopDrawerButton", 2, "★", "SHOP", C.PURPLE, function()
-		openDrawer("shop")
-	end)
+	local shopNavBtn = makeNavButton(
+		"ShopDrawerButton",
+		2,
+		"★",
+		"SHOP",
+		Color3.fromRGB(176, 124, 18),
+		function()
+			openDrawer("shop")
+		end
+	)
 	local shopDot = makeBadgeDot(shopNavBtn, "DailyRewardDot")
 
 	local contractsNavBtn = makeNavButton(
@@ -327,17 +337,28 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	starterPackBtn.LayoutOrder = 6
 	starterPackBtn.Size = UDim2.fromOffset(74, 48)
 	starterPackBtn.Font = UiTheme.FONT_DISPLAY
-	starterPackBtn.Text =
-		string.format("STARTER\n%d R$", balance.MONETIZATION.prod_starter_pack.priceRobux)
+	starterPackBtn.Text = "STARTER\n"
+		.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
 	starterPackBtn.TextColor3 = C.GOLD
 	starterPackBtn.TextSize = 11
 	starterPackBtn.Visible = false
 	starterPackBtn.ZIndex = 8
 	starterPackBtn.Parent = leftRail
-	UiTheme.styleButton(starterPackBtn, C.PURPLE_DARK, C.GOLD, 10)
+	UiTheme.styleRobuxButton(starterPackBtn, 10)
+	-- Fix Pass 4 row 11: gold shimmer border so the Starter Pack pops.
+	local starterStroke = starterPackBtn:FindFirstChildOfClass("UIStroke")
+	if starterStroke ~= nil then
+		starterStroke.Color = C.GOLD
+		starterStroke.Thickness = 3
+		TweenService:Create(
+			starterStroke,
+			TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Thickness = 4.5 }
+		):Play()
+	end
 	UiTheme.addTextStroke(starterPackBtn, 1.5)
 	starterPackBtn.Activated:Connect(function()
-		UiTheme.promptMonetizationItem("prod_starter_pack", callbacks.onNotice)
+		openDrawer("starter")
 	end)
 	TweenService:Create(
 		starterPackBtn,
@@ -388,7 +409,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	condemnBtn.ClipsDescendants = true
 	condemnBtn.ZIndex = 8
 	condemnBtn.Parent = topActionRow
-	UiTheme.styleButton(condemnBtn, Color3.fromRGB(116, 26, 84), Color3.fromRGB(246, 138, 255), 12)
+	UiTheme.styleButton(condemnBtn, Color3.fromRGB(128, 24, 32), C.GOLD, 12)
 
 	local condemnLbl = Instance.new("TextLabel")
 	condemnLbl.Size = UDim2.new(1, -8, 0, 24)
@@ -413,7 +434,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	local condemnProgFill = Instance.new("Frame")
 	condemnProgFill.Size = UDim2.fromScale(0, 1)
-	condemnProgFill.BackgroundColor3 = Color3.fromRGB(238, 92, 255)
+	condemnProgFill.BackgroundColor3 = C.GOLD
 	condemnProgFill.BorderSizePixel = 0
 	condemnProgFill.ZIndex = 10
 	condemnProgFill.Parent = condemnProgBg
@@ -465,7 +486,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	frenzyBtn.ClipsDescendants = true
 	frenzyBtn.ZIndex = 8
 	frenzyBtn.Parent = mainLaunchRow
-	UiTheme.styleButton(frenzyBtn, C.PURPLE, Color3.fromRGB(224, 184, 255), 14)
+	UiTheme.styleRobuxButton(frenzyBtn, 14)
 
 	local frenzyTitle = Instance.new("TextLabel")
 	frenzyTitle.Size = UDim2.new(1, -12, 0.44, 0)
@@ -486,7 +507,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	frenzyPrice.Position = UDim2.new(0, 8, 0.56, 0)
 	frenzyPrice.BackgroundTransparency = 1
 	frenzyPrice.Font = UiTheme.FONT_DISPLAY
-	frenzyPrice.Text = string.format("%d R$", balance.MONETIZATION.prod_server_frenzy.priceRobux)
+	frenzyPrice.Text = UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_server_frenzy"))
 	frenzyPrice.TextColor3 = C.GOLD
 	frenzyPrice.TextSize = 14
 	frenzyPrice.TextScaled = true
@@ -498,9 +519,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	fpCon.MinTextSize = 10
 	fpCon.Parent = frenzyPrice
 
-	frenzyBtn.Activated:Connect(function()
-		UiTheme.promptMonetizationItem("prod_server_frenzy", callbacks.onNotice)
-	end)
+	-- FrenzyBtn.Activated is connected to the confirm modal after it is built
+	-- (Fix Pass 4 row 17/18) further below.
 
 	------------------------------------------------------------------------
 	-- SLIDE-OVER MODAL DRAWER (Shop, Contracts/CotD, Condemn, Races, Spectate)
@@ -604,6 +624,123 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	end)
 
 	local lastState: { [string]: any } = {}
+
+	-- Fix Pass 4 rows 17/18/20: Server Frenzy confirmation modal. Explains the
+	-- benefit, shows stacking state when already active, and offers gifting.
+	local frenzyModal = Instance.new("Frame")
+	frenzyModal.Name = "FrenzyConfirmModal"
+	frenzyModal.Size = UDim2.fromOffset(340, 232)
+	frenzyModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	frenzyModal.Position = UDim2.new(0.5, 0, 0.5, math.floor(topInset * 0.3))
+	frenzyModal.BackgroundColor3 = C.PANEL_NAVY
+	frenzyModal.Visible = false
+	frenzyModal.ZIndex = 30
+	frenzyModal.Parent = root
+	UiTheme.styleCard(frenzyModal, C.ROBUX, 16, 2.5)
+
+	local frenzyModalTitle = Instance.new("TextLabel")
+	frenzyModalTitle.Size = UDim2.new(1, -24, 0, 28)
+	frenzyModalTitle.Position = UDim2.fromOffset(12, 10)
+	frenzyModalTitle.BackgroundTransparency = 1
+	frenzyModalTitle.Font = UiTheme.FONT_ARCADE
+	frenzyModalTitle.Text = "2x SERVER FRENZY"
+	frenzyModalTitle.TextColor3 = C.GOLD
+	frenzyModalTitle.TextSize = 20
+	frenzyModalTitle.TextScaled = true
+	frenzyModalTitle.ZIndex = 31
+	frenzyModalTitle.Parent = frenzyModal
+	UiTheme.addTextStroke(frenzyModalTitle, 2)
+
+	local frenzyModalDesc = Instance.new("TextLabel")
+	frenzyModalDesc.Size = UDim2.new(1, -24, 0, 36)
+	frenzyModalDesc.Position = UDim2.fromOffset(12, 42)
+	frenzyModalDesc.BackgroundTransparency = 1
+	frenzyModalDesc.Font = UiTheme.FONT_BOLD
+	frenzyModalDesc.Text = CurrencyFormat.frenzyConfirmText()
+	frenzyModalDesc.TextColor3 = C.TEXT_WHITE
+	frenzyModalDesc.TextSize = 13
+	frenzyModalDesc.TextWrapped = true
+	frenzyModalDesc.ZIndex = 31
+	frenzyModalDesc.Parent = frenzyModal
+
+	local frenzyModalStatus = Instance.new("TextLabel")
+	frenzyModalStatus.Size = UDim2.new(1, -24, 0, 20)
+	frenzyModalStatus.Position = UDim2.fromOffset(12, 80)
+	frenzyModalStatus.BackgroundTransparency = 1
+	frenzyModalStatus.Font = UiTheme.FONT_DISPLAY
+	frenzyModalStatus.Text = ""
+	frenzyModalStatus.TextColor3 = C.CYAN
+	frenzyModalStatus.TextSize = 12
+	frenzyModalStatus.ZIndex = 31
+	frenzyModalStatus.Parent = frenzyModal
+
+	local frenzyConfirmBtn = Instance.new("TextButton")
+	frenzyConfirmBtn.Name = "ConfirmFrenzyButton"
+	frenzyConfirmBtn.Size = UDim2.new(1, -24, 0, 44)
+	frenzyConfirmBtn.Position = UDim2.fromOffset(12, 106)
+	frenzyConfirmBtn.Font = UiTheme.FONT_DISPLAY
+	frenzyConfirmBtn.Text = "ACTIVATE"
+	frenzyConfirmBtn.TextColor3 = C.TEXT_WHITE
+	frenzyConfirmBtn.TextSize = 15
+	frenzyConfirmBtn.ZIndex = 31
+	frenzyConfirmBtn.Parent = frenzyModal
+	UiTheme.styleRobuxButton(frenzyConfirmBtn, 12)
+	UiTheme.addTextStroke(frenzyConfirmBtn, 2)
+	frenzyConfirmBtn.Activated:Connect(function()
+		frenzyModal.Visible = false
+		UiTheme.promptMonetizationItem("prod_server_frenzy", callbacks.onNotice, frenzyConfirmBtn)
+	end)
+
+	local frenzyGiftBtn = Instance.new("TextButton")
+	frenzyGiftBtn.Name = "GiftFrenzyButton"
+	frenzyGiftBtn.Size = UDim2.new(0.48, -18, 0, 36)
+	frenzyGiftBtn.Position = UDim2.fromOffset(12, 158)
+	frenzyGiftBtn.Font = UiTheme.FONT_DISPLAY
+	frenzyGiftBtn.Text = "GIFT TO FRIEND"
+	frenzyGiftBtn.TextColor3 = C.TEXT_WHITE
+	frenzyGiftBtn.TextSize = 12
+	frenzyGiftBtn.ZIndex = 31
+	frenzyGiftBtn.Parent = frenzyModal
+	UiTheme.styleButton(frenzyGiftBtn, C.CYAN_DARK, C.CYAN, 10)
+	frenzyGiftBtn.Activated:Connect(function()
+		frenzyModal.Visible = false
+		pendingGiftItemId = "prod_server_frenzy"
+		openDrawer("gift")
+	end)
+
+	local frenzyCancelBtn = Instance.new("TextButton")
+	frenzyCancelBtn.Name = "CancelFrenzyButton"
+	frenzyCancelBtn.Size = UDim2.new(0.48, -18, 0, 36)
+	frenzyCancelBtn.Position = UDim2.new(0.52, 6, 0, 158)
+	frenzyCancelBtn.Font = UiTheme.FONT_DISPLAY
+	frenzyCancelBtn.Text = "NOT NOW"
+	frenzyCancelBtn.TextColor3 = C.TEXT_WHITE
+	frenzyCancelBtn.TextSize = 12
+	frenzyCancelBtn.ZIndex = 31
+	frenzyCancelBtn.Parent = frenzyModal
+	UiTheme.styleButton(frenzyCancelBtn, C.CARD_ROW, C.BORDER_SUBTLE, 10)
+	frenzyCancelBtn.Activated:Connect(function()
+		frenzyModal.Visible = false
+	end)
+
+	frenzyBtn.Activated:Connect(function()
+		local price = UiTheme.getDisplayPriceRobux("prod_server_frenzy")
+		local untilT = if type(lastState.frenzyActiveUntil) == "number"
+			then lastState.frenzyActiveUntil
+			else 0
+		local state = CurrencyFormat.frenzyButtonState(untilT, os.time(), price)
+		if state.active then
+			frenzyModalStatus.Text = string.format(
+				"ACTIVE NOW — %dm left. Buying again adds +15 minutes!",
+				state.minutesLeft
+			)
+			frenzyConfirmBtn.Text = "ADD +15 MIN — " .. UiTheme.formatRobux(price)
+		else
+			frenzyModalStatus.Text = "Not active yet — be the spark for the whole server!"
+			frenzyConfirmBtn.Text = "ACTIVATE 15 MIN — " .. UiTheme.formatRobux(price)
+		end
+		frenzyModal.Visible = true
+	end)
 
 	local function getRarityMeta(price: number): (string, Color3)
 		if price >= 200 then
@@ -741,10 +878,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					reward.Position = UDim2.new(0.58, 0, 0, 8)
 					reward.BackgroundTransparency = 1
 					reward.Font = UiTheme.FONT_DISPLAY
-					reward.Text = string.format(
-						"+%s R",
-						UiTheme.formatNumber((c.rewardRubble :: number?) or 0)
-					)
+					reward.Text = UiTheme.formatRubbleDelta((c.rewardRubble :: number?) or 0)
 					reward.TextColor3 = C.GREEN
 					reward.TextSize = 14
 					reward.TextXAlignment = Enum.TextXAlignment.Right
@@ -821,9 +955,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			stLbl.BackgroundTransparency = 1
 			stLbl.Font = UiTheme.FONT_DISPLAY
 			stLbl.Text = string.format(
-				"★ CONTRACT STREAK (%d / %d) → BONUS +500 R CRATE!",
+				"★ CONTRACT STREAK (%d / %d) → BONUS %s CRATE!",
 				streakProg,
-				streakGoal
+				streakGoal,
+				UiTheme.formatRubbleDelta(balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE)
 			)
 			stLbl.TextColor3 = C.GOLD
 			stLbl.TextSize = 13
@@ -875,11 +1010,11 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			cotdInfo.BackgroundTransparency = 1
 			cotdInfo.Font = UiTheme.FONT_BOLD
 			cotdInfo.Text = string.format(
-				"Your Daily Best: %s pts (%sm)  •  Daily Goal: %s pts → +%d R  •  %s",
+				"Your Daily Best: %s pts (%sm)  •  Daily Goal: %s pts → %s  •  %s",
 				UiTheme.formatNumber((profile.CotDBestScore :: number?) or 0),
 				UiTheme.formatNumber((profile.CotDBestDistance :: number?) or 0),
 				UiTheme.formatNumber(balance.COTD.DAILY_SCORE_THRESHOLD),
-				balance.COTD.DAILY_THRESHOLD_RUBBLE,
+				UiTheme.formatRubbleDelta(balance.COTD.DAILY_THRESHOLD_RUBBLE),
 				formatDailyCountdown()
 			)
 			cotdInfo.TextColor3 = C.TEXT_WHITE
@@ -979,26 +1114,33 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				buyNow.Size = UDim2.new(0.41, 0, 0, 48)
 				buyNow.Position = UDim2.new(0.56, 0, 1, -64)
 				buyNow.Font = UiTheme.FONT_DISPLAY
-				buyNow.Text =
-					string.format("GET FOR %d R$", math.floor((pItem.priceRobux :: number?) or 49))
+				local previewItemId = tostring(pItem.id or "")
+				buyNow.Text = "GET FOR "
+					.. UiTheme.formatRobux(
+						UiTheme.getDisplayPriceRobux(
+							previewItemId,
+							math.floor((pItem.priceRobux :: number?) or 49)
+						)
+					)
 				buyNow.TextColor3 = C.TEXT_WHITE
 				buyNow.TextSize = 16
 				buyNow.ZIndex = 20
 				buyNow.Parent = stage
-				UiTheme.styleButton(buyNow, C.PURPLE, rarityCol, 10)
+				UiTheme.styleRobuxButton(buyNow, 10)
 				buyNow.Activated:Connect(function()
-					UiTheme.promptMonetizationItem(tostring(pItem.id or ""), callbacks.onNotice)
+					UiTheme.promptMonetizationItem(previewItemId, callbacks.onNotice, buyNow)
 				end)
 				return
 			end
 
 			-- Category Tabs Bar (Row 77)
+			-- Fix Pass 4 rows 14/15: dedicated GAME PASSES and RUBBLE PACKS tabs.
 			local shopTabs = {
 				{ id = "featured", label = "FEATURED" },
 				{ id = "skins", label = "SKINS" },
 				{ id = "trails", label = "TRAILS & FX" },
-				{ id = "passes", label = "PASSES" },
-				{ id = "packs", label = "PACKS" },
+				{ id = "passes", label = "GAME PASSES" },
+				{ id = "packs", label = "RUBBLE PACKS" },
 				{ id = "daily", label = "DAILY/CODES" },
 			}
 			local tabBar = Instance.new("Frame")
@@ -1023,7 +1165,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				tBtn.Parent = tabBar
 				UiTheme.styleButton(
 					tBtn,
-					if selectedShopTab == tDef.id then C.PURPLE else C.CARD_ROW,
+					if selectedShopTab == tDef.id then C.CYAN_DARK else C.CARD_ROW,
 					if selectedShopTab == tDef.id then C.GOLD else C.BORDER_SUBTLE,
 					8
 				)
@@ -1094,7 +1236,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					tile.Size = UDim2.new(1 / 7, -4, 1, 0)
 					tile.BackgroundColor3 = if dayDef.day <= streakDay
 						then C.GREEN_DARK
-						elseif dayDef.day == 7 then C.PURPLE_DARK
+						elseif dayDef.day == 7 then C.ORANGE_DARK
 						else C.CARD_ROW
 					tile.Font = UiTheme.FONT_BOLD
 					tile.Text = string.format("D%d\n%s", dayDef.day, dayDef.label)
@@ -1168,149 +1310,223 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					end
 				end)
 			elseif selectedShopTab == "passes" then
-				-- Game Passes tab with LAUNCH WEEK SALE anchor (Rows 83 & 240)
-				local passList = {
-					{
-						id = "pass_2x_rubble",
-						title = "2x RUBBLE PASS (LAUNCH WEEK SALE!)",
-						desc = "Permanent 2x Rubble on every run! Was 249 R$ → Now 149 R$",
-						price = 149,
-					},
-					{
-						id = "pass_vip",
-						title = "VIP PASS",
-						desc = "VIP Chat Tag, Gold Hub Aura & +1 Daily Reroll",
-						price = 149,
-					},
-					{
-						id = "pass_extra_loadouts",
-						title = "EXTRA LOADOUT SLOTS",
-						desc = "Unlock +4 Build Loadout slots (6 total)",
-						price = 119,
-					},
+				-- Fix Pass 4 rows 14/16/20/23: dedicated GAME PASSES tab with
+				-- benefit bullets, launch-week strikethrough badge, live prices,
+				-- owned states, and per-pass gifting.
+				local passIds = { "pass_2x_rubble", "pass_vip", "pass_extra_loadouts" }
+				local ownedKeys: { [string]: string } = {
+					pass_2x_rubble = "Owns2xRubble",
+					pass_vip = "OwnsVIP",
+					pass_extra_loadouts = "OwnsExtraLoadouts",
 				}
-				for idx, gp in passList do
-					local card = Instance.new("Frame")
-					card.LayoutOrder = idx + 1
-					card.Size = UDim2.new(1, 0, 0, 68)
-					card.BackgroundColor3 = C.CARD_DARK
-					card.ZIndex = 19
-					card.Parent = drawerBody
-					UiTheme.styleCard(card, C.GOLD, 10, 1.5)
-
-					local nLbl = Instance.new("TextLabel")
-					nLbl.Size = UDim2.new(0.70, -12, 0, 24)
-					nLbl.Position = UDim2.fromOffset(12, 8)
-					nLbl.BackgroundTransparency = 1
-					nLbl.Font = UiTheme.FONT_DISPLAY
-					nLbl.Text = gp.title
-					nLbl.TextColor3 = C.GOLD
-					nLbl.TextSize = 14
-					nLbl.TextXAlignment = Enum.TextXAlignment.Left
-					nLbl.ZIndex = 20
-					nLbl.Parent = card
-
-					local dLbl = Instance.new("TextLabel")
-					dLbl.Size = UDim2.new(0.70, -12, 0, 26)
-					dLbl.Position = UDim2.fromOffset(12, 34)
-					dLbl.BackgroundTransparency = 1
-					dLbl.Font = UiTheme.FONT_BOLD
-					dLbl.Text = gp.desc
-					dLbl.TextColor3 = C.TEXT_MUTED
-					dLbl.TextSize = 11
-					dLbl.TextWrapped = true
-					dLbl.TextXAlignment = Enum.TextXAlignment.Left
-					dLbl.ZIndex = 20
-					dLbl.Parent = card
-
-					local bBtn = Instance.new("TextButton")
-					bBtn.Size = UDim2.new(0.25, -8, 0, 42)
-					bBtn.Position = UDim2.new(0.74, 0, 0.5, -21)
-					bBtn.Font = UiTheme.FONT_DISPLAY
-					bBtn.Text = string.format("%d R$", gp.price)
-					bBtn.TextColor3 = C.TEXT_WHITE
-					bBtn.TextSize = 15
-					bBtn.ZIndex = 20
-					bBtn.Parent = card
-					UiTheme.styleButton(bBtn, C.PURPLE, C.GOLD, 10)
-					local gid = gp.id
-					bBtn.Activated:Connect(function()
-						UiTheme.promptMonetizationItem(gid, callbacks.onNotice)
-					end)
-				end
-			elseif selectedShopTab == "packs" then
-				-- Dynamically Scaled Rubble Packs + Starter Pack (Rows 82 & 238)
-				local packIds = {
-					{ id = "prod_starter_pack", tag = "ONE-TIME VALUE" },
-					{ id = "rubble_pack_small", tag = "SCALED SMALL" },
-					{ id = "rubble_pack_medium", tag = "POPULAR" },
-					{ id = "rubble_pack_large", tag = "BEST VALUE ★" },
-				}
-				for idx, pk in packIds do
-					local item = balance.MONETIZATION[pk.id]
+				for idx, passId in passIds do
+					local item = balance.MONETIZATION[passId]
 					if item ~= nil then
-						local scaledAmt = if pk.id == "prod_starter_pack"
-							then balance.STARTER_PACK.STARTER_RUBBLE_BONUS
-							else MetaSystem.computeScaledRubblePack(profile, pk.id)
+						local isLaunchPass = item.launchWeekPriceRobux ~= nil
+						local displayPrice = UiTheme.getDisplayPriceForItem(passId)
+						local owned = profile[ownedKeys[passId]] == true
+						local bullets: { string } = {}
+						if item.benefitBullets ~= nil then
+							for _, b in item.benefitBullets do
+								table.insert(bullets, "• " .. b)
+							end
+						end
+
 						local card = Instance.new("Frame")
 						card.LayoutOrder = idx + 1
-						card.Size = UDim2.new(1, 0, 0, 66)
+						card.Size = UDim2.new(1, 0, 0, 92)
 						card.BackgroundColor3 = C.CARD_DARK
 						card.ZIndex = 19
 						card.Parent = drawerBody
-						UiTheme.styleCard(
-							card,
-							if idx == 4 or idx == 1 then C.GOLD else C.CYAN,
-							10,
-							1.5
-						)
+						UiTheme.styleCard(card, C.GOLD, 10, 1.5)
 
 						local nLbl = Instance.new("TextLabel")
-						nLbl.Size = UDim2.new(0.68, -12, 0, 24)
-						nLbl.Position = UDim2.fromOffset(12, 8)
+						nLbl.Size = UDim2.new(0.62, -12, 0, 22)
+						nLbl.Position = UDim2.fromOffset(12, 6)
 						nLbl.BackgroundTransparency = 1
 						nLbl.Font = UiTheme.FONT_DISPLAY
-						nLbl.Text = string.format("%s  [%s]", string.upper(item.name), pk.tag)
-						nLbl.TextColor3 = C.TEXT_WHITE
-						nLbl.TextSize = 13
+						nLbl.Text = string.upper(item.name)
+						nLbl.TextColor3 = C.GOLD
+						nLbl.TextSize = 14
 						nLbl.TextXAlignment = Enum.TextXAlignment.Left
+						nLbl.TextTruncate = Enum.TextTruncate.AtEnd
 						nLbl.ZIndex = 20
 						nLbl.Parent = card
 
+						local badgeLbl = Instance.new("TextLabel")
+						badgeLbl.Name = "LaunchWeekBadge"
+						badgeLbl.Size = UDim2.fromOffset(168, 18)
+						badgeLbl.Position = UDim2.fromOffset(12, 30)
+						badgeLbl.BackgroundColor3 = C.GOLD
+						badgeLbl.Font = UiTheme.FONT_DISPLAY
+						badgeLbl.Text = "LAUNCH WEEK 40% OFF"
+						badgeLbl.TextColor3 = C.TEXT_DARK
+						badgeLbl.TextSize = 11
+						badgeLbl.Visible = isLaunchPass
+						badgeLbl.ZIndex = 20
+						badgeLbl.Parent = card
+						UiTheme.addCorner(badgeLbl, 6)
+
 						local dLbl = Instance.new("TextLabel")
-						dLbl.Size = UDim2.new(0.68, -12, 0, 22)
-						dLbl.Position = UDim2.fromOffset(12, 34)
+						dLbl.Size = UDim2.new(0.62, -12, 0, 40)
+						dLbl.Position = UDim2.fromOffset(12, if isLaunchPass then 50 else 32)
 						dLbl.BackgroundTransparency = 1
 						dLbl.Font = UiTheme.FONT_BOLD
-						dLbl.Text = if pk.id == "prod_starter_pack"
-							then string.format(
-								"Hazard Skin + Flame Trail + 30m 2x + %s R!",
-								UiTheme.formatNumber(scaledAmt)
-							)
-							else string.format(
-								"+%s Rubble (scales with your runs!)",
-								UiTheme.formatNumber(scaledAmt)
-							)
-						dLbl.TextColor3 = C.GOLD
-						dLbl.TextSize = 12
+						dLbl.Text = table.concat(bullets, "\n")
+						dLbl.TextColor3 = C.TEXT_MUTED
+						dLbl.TextSize = 11
+						dLbl.TextWrapped = true
 						dLbl.TextXAlignment = Enum.TextXAlignment.Left
 						dLbl.ZIndex = 20
 						dLbl.Parent = card
 
 						local bBtn = Instance.new("TextButton")
-						bBtn.Size = UDim2.new(0.25, -8, 0, 42)
-						bBtn.Position = UDim2.new(0.74, 0, 0.5, -21)
+						bBtn.Name = "BuyPassButton"
+						bBtn.Size = UDim2.new(0.25, -8, 0, 36)
+						bBtn.Position = UDim2.new(0.74, 0, 0, 8)
 						bBtn.Font = UiTheme.FONT_DISPLAY
-						bBtn.Text = string.format("%d R$", item.priceRobux)
 						bBtn.TextColor3 = C.TEXT_WHITE
-						bBtn.TextSize = 15
+						bBtn.TextSize = 14
 						bBtn.ZIndex = 20
 						bBtn.Parent = card
-						UiTheme.styleButton(bBtn, C.PURPLE, C.GOLD, 10)
-						local pid = pk.id
-						bBtn.Activated:Connect(function()
-							UiTheme.promptMonetizationItem(pid, callbacks.onNotice)
+						if owned then
+							bBtn.Text = "OWNED ✓"
+							bBtn.Active = false
+							UiTheme.styleButton(bBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+						else
+							bBtn.Text = UiTheme.formatRobux(displayPrice)
+							UiTheme.styleRobuxButton(bBtn, 10)
+							local gid = passId
+							bBtn.Activated:Connect(function()
+								UiTheme.promptMonetizationItem(gid, callbacks.onNotice, bBtn)
+							end)
+						end
+
+						if isLaunchPass and not owned then
+							local strikeLbl = Instance.new("TextLabel")
+							strikeLbl.Name = "LaunchWeekStrikethrough"
+							strikeLbl.Size = UDim2.new(0.25, -8, 0, 16)
+							strikeLbl.Position = UDim2.new(0.74, 0, 0, 46)
+							strikeLbl.BackgroundTransparency = 1
+							strikeLbl.Font = UiTheme.FONT_BOLD
+							strikeLbl.Text =
+								CurrencyFormat.formatLaunchWeekPrice(item.priceRobux, displayPrice)
+							strikeLbl.TextColor3 = C.TEXT_MUTED
+							strikeLbl.TextSize = 11
+							strikeLbl.ZIndex = 20
+							strikeLbl.Parent = card
+						end
+
+						local giftBtn = Instance.new("TextButton")
+						giftBtn.Name = "GiftPassButton"
+						giftBtn.Size = UDim2.new(0.25, -8, 0, 26)
+						giftBtn.Position = UDim2.new(0.74, 0, 0, 62)
+						giftBtn.Font = UiTheme.FONT_DISPLAY
+						giftBtn.Text = "GIFT"
+						giftBtn.TextColor3 = C.TEXT_WHITE
+						giftBtn.TextSize = 12
+						giftBtn.ZIndex = 20
+						giftBtn.Parent = card
+						UiTheme.styleButton(giftBtn, C.CYAN_DARK, C.CYAN, 8)
+						local giftId = passId
+						giftBtn.Activated:Connect(function()
+							pendingGiftItemId = giftId
+							openDrawer("gift")
 						end)
+					end
+				end
+			elseif selectedShopTab == "packs" then
+				-- Fix Pass 4 rows 12/15/23: dedicated RUBBLE PACKS tab with
+				-- progression-scaled tags (10x / 30x MOST POPULAR / 100x BEST
+				-- VALUE) and live prices. Starter Pack hides when ineligible.
+				local packIds = {
+					"prod_starter_pack",
+					"rubble_pack_small",
+					"rubble_pack_medium",
+					"rubble_pack_large",
+				}
+				for idx, packId in packIds do
+					local item = balance.MONETIZATION[packId]
+					if item ~= nil then
+						local showStarter = packId ~= "prod_starter_pack"
+							or CurrencyFormat.shouldShowStarterPackForProfile(profile)
+						if showStarter then
+							local scaledAmt = if packId == "prod_starter_pack"
+								then balance.STARTER_PACK.STARTER_RUBBLE_BONUS
+								else MetaSystem.computeScaledRubblePack(profile, packId)
+							local tag = if packId == "prod_starter_pack"
+								then "ONE-TIME VALUE"
+								else CurrencyFormat.rubblePackTag(item.scaleRunMultiple or 0)
+							local isHighlighted = packId == "rubble_pack_large"
+								or packId == "rubble_pack_medium"
+								or packId == "prod_starter_pack"
+
+							local card = Instance.new("Frame")
+							card.LayoutOrder = idx + 1
+							card.Size = UDim2.new(1, 0, 0, 66)
+							card.BackgroundColor3 = C.CARD_DARK
+							card.ZIndex = 19
+							card.Parent = drawerBody
+							UiTheme.styleCard(
+								card,
+								if isHighlighted then C.GOLD else C.CYAN,
+								10,
+								1.5
+							)
+
+							local nLbl = Instance.new("TextLabel")
+							nLbl.Size = UDim2.new(0.68, -12, 0, 24)
+							nLbl.Position = UDim2.fromOffset(12, 8)
+							nLbl.BackgroundTransparency = 1
+							nLbl.Font = UiTheme.FONT_DISPLAY
+							nLbl.Text = string.format("%s  [%s]", string.upper(item.name), tag)
+							nLbl.TextColor3 = C.TEXT_WHITE
+							nLbl.TextSize = 13
+							nLbl.TextXAlignment = Enum.TextXAlignment.Left
+							nLbl.TextTruncate = Enum.TextTruncate.AtEnd
+							nLbl.ZIndex = 20
+							nLbl.Parent = card
+
+							local dLbl = Instance.new("TextLabel")
+							dLbl.Size = UDim2.new(0.68, -12, 0, 22)
+							dLbl.Position = UDim2.fromOffset(12, 34)
+							dLbl.BackgroundTransparency = 1
+							dLbl.Font = UiTheme.FONT_BOLD
+							if packId == "prod_starter_pack" then
+								dLbl.Text = string.format(
+									"Hazard Skin + Flame Trail + 30m 2x + %s!",
+									UiTheme.formatRubbleDelta(scaledAmt)
+								)
+							else
+								dLbl.Text = string.format(
+									"%s (%dx your avg run, scales with you!)",
+									UiTheme.formatRubbleDelta(scaledAmt),
+									item.scaleRunMultiple or 0
+								)
+							end
+							dLbl.TextColor3 = C.GOLD
+							dLbl.TextSize = 12
+							dLbl.TextXAlignment = Enum.TextXAlignment.Left
+							dLbl.ZIndex = 20
+							dLbl.Parent = card
+
+							local bBtn = Instance.new("TextButton")
+							bBtn.Size = UDim2.new(0.25, -8, 0, 42)
+							bBtn.Position = UDim2.new(0.74, 0, 0.5, -21)
+							bBtn.Font = UiTheme.FONT_DISPLAY
+							bBtn.Text = UiTheme.formatRobux(
+								UiTheme.getDisplayPriceRobux(packId, item.priceRobux)
+							)
+							bBtn.TextColor3 = C.TEXT_WHITE
+							bBtn.TextSize = 15
+							bBtn.ZIndex = 20
+							bBtn.Parent = card
+							UiTheme.styleRobuxButton(bBtn, 10)
+							local pid = packId
+							bBtn.Activated:Connect(function()
+								UiTheme.promptMonetizationItem(pid, callbacks.onNotice, bBtn)
+							end)
+						end
 					end
 				end
 			else
@@ -1430,15 +1646,213 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 							end
 						end)
 					else
-						buyBtn.Text = string.format("%d R$", price)
+						buyBtn.Text = UiTheme.formatRobux(
+							UiTheme.getDisplayPriceRobux(tostring(item.id or ""), price)
+						)
 						buyBtn.TextColor3 = C.TEXT_WHITE
-						UiTheme.styleButton(buyBtn, C.PURPLE, rarityCol, 10)
+						UiTheme.styleRobuxButton(buyBtn, 10)
 						local itemId = tostring(item.id or "")
 						buyBtn.Activated:Connect(function()
-							UiTheme.promptMonetizationItem(itemId, callbacks.onNotice)
+							UiTheme.promptMonetizationItem(itemId, callbacks.onNotice, buyBtn)
 						end)
 					end
 				end
+			end
+		elseif activeDrawerName == "starter" then
+			-- Fix Pass 4 rows 11/12/20: Starter Pack 3D preview modal with the
+			-- exact contents, gold framing, buy + gift actions.
+			drawerTitle.Text = "STARTER PACK — ONE-TIME"
+			local starterItem = balance.MONETIZATION.prod_starter_pack
+			local starterPrice = UiTheme.getDisplayPriceRobux("prod_starter_pack")
+
+			local stage = Instance.new("Frame")
+			stage.Name = "StarterPreviewStage"
+			stage.LayoutOrder = 1
+			stage.Size = UDim2.new(1, 0, 0, 190)
+			stage.BackgroundColor3 = C.CARD_DARK
+			stage.ZIndex = 19
+			stage.Parent = drawerBody
+			UiTheme.styleCard(stage, C.GOLD, 14, 2.5)
+
+			buildCosmeticViewport(
+				stage,
+				"skin",
+				balance.STARTER_PACK.SKIN_ID,
+				C.GOLD,
+				UDim2.new(0.55, -16, 1, -20),
+				UDim2.fromOffset(10, 10),
+				true
+			)
+
+			local sTitle = Instance.new("TextLabel")
+			sTitle.Size = UDim2.new(0.43, -10, 0, 28)
+			sTitle.Position = UDim2.new(0.56, 0, 0, 14)
+			sTitle.BackgroundTransparency = 1
+			sTitle.Font = UiTheme.FONT_ARCADE
+			sTitle.Text = "STARTER PACK"
+			sTitle.TextColor3 = C.GOLD
+			sTitle.TextSize = 18
+			sTitle.TextScaled = true
+			sTitle.TextXAlignment = Enum.TextXAlignment.Left
+			sTitle.ZIndex = 20
+			sTitle.Parent = stage
+
+			local sContents = Instance.new("TextLabel")
+			sContents.Size = UDim2.new(0.43, -10, 0, 92)
+			sContents.Position = UDim2.new(0.56, 0, 0, 46)
+			sContents.BackgroundTransparency = 1
+			sContents.Font = UiTheme.FONT_BOLD
+			local boostMinutes = math.floor(balance.STARTER_PACK.BOOST_DURATION_SECONDS / 60)
+			sContents.Text = string.format(
+				"• Hazard Stripe Skin\n• Flame Trail\n• %d-min 2x Rubble boost\n• %s",
+				boostMinutes,
+				UiTheme.formatRubble(balance.STARTER_PACK.STARTER_RUBBLE_BONUS)
+			)
+			sContents.TextColor3 = C.TEXT_WHITE
+			sContents.TextSize = 12
+			sContents.TextWrapped = true
+			sContents.TextXAlignment = Enum.TextXAlignment.Left
+			sContents.ZIndex = 20
+			sContents.Parent = stage
+
+			local sBuyBtn = Instance.new("TextButton")
+			sBuyBtn.Name = "BuyStarterPackButton"
+			sBuyBtn.Size = UDim2.new(0.41, 0, 0, 44)
+			sBuyBtn.Position = UDim2.new(0.56, 0, 1, -56)
+			sBuyBtn.Font = UiTheme.FONT_DISPLAY
+			sBuyBtn.Text = "GET STARTER PACK — " .. UiTheme.formatRobux(starterPrice)
+			sBuyBtn.TextColor3 = C.TEXT_WHITE
+			sBuyBtn.TextSize = 13
+			sBuyBtn.TextScaled = true
+			sBuyBtn.ZIndex = 20
+			sBuyBtn.Parent = stage
+			UiTheme.styleRobuxButton(sBuyBtn, 10)
+			UiTheme.addTextStroke(sBuyBtn, 2)
+			sBuyBtn.Activated:Connect(function()
+				UiTheme.promptMonetizationItem("prod_starter_pack", callbacks.onNotice, sBuyBtn)
+			end)
+
+			local sNote = Instance.new("TextLabel")
+			sNote.LayoutOrder = 2
+			sNote.Size = UDim2.new(1, 0, 0, 36)
+			sNote.BackgroundTransparency = 1
+			sNote.Font = UiTheme.FONT_BOLD
+			sNote.Text = string.format(
+				"One-time per account • %s • Hides forever once purchased.",
+				starterItem.name
+			)
+			sNote.TextColor3 = C.TEXT_MUTED
+			sNote.TextSize = 12
+			sNote.TextWrapped = true
+			sNote.ZIndex = 20
+			sNote.Parent = drawerBody
+
+			local sGiftBtn = Instance.new("TextButton")
+			sGiftBtn.Name = "GiftStarterPackButton"
+			sGiftBtn.LayoutOrder = 3
+			sGiftBtn.Size = UDim2.new(0.48, -6, 0, 40)
+			sGiftBtn.Font = UiTheme.FONT_DISPLAY
+			sGiftBtn.Text = "GIFT TO FRIEND"
+			sGiftBtn.TextColor3 = C.TEXT_WHITE
+			sGiftBtn.TextSize = 13
+			sGiftBtn.ZIndex = 20
+			sGiftBtn.Parent = drawerBody
+			UiTheme.styleButton(sGiftBtn, C.CYAN_DARK, C.CYAN, 10)
+			sGiftBtn.Activated:Connect(function()
+				pendingGiftItemId = "prod_starter_pack"
+				openDrawer("gift")
+			end)
+		elseif activeDrawerName == "gift" then
+			-- Fix Pass 4 row 20: friend picker for gifting passes / frenzy /
+			-- starter pack. Game Pass gifts prompt the target player when a
+			-- real product ID exists; otherwise a clean Coming Soon (row 13b).
+			local giftItem = balance.MONETIZATION[pendingGiftItemId]
+			local giftTitle = if giftItem ~= nil then giftItem.name else "Gift"
+			drawerTitle.Text = "GIFT " .. string.upper(giftTitle)
+			local ownUserId = if type(lastState.userId) == "number" then lastState.userId else 0
+
+			local giftNote = Instance.new("TextLabel")
+			giftNote.LayoutOrder = 1
+			giftNote.Size = UDim2.new(1, 0, 0, 40)
+			giftNote.BackgroundTransparency = 1
+			giftNote.Font = UiTheme.FONT_BOLD
+			giftNote.Text =
+				"Pick a friend in this server. Game Pass gifts open instantly; other gifts open with Creator Hub IDs."
+			giftNote.TextColor3 = C.TEXT_MUTED
+			giftNote.TextSize = 12
+			giftNote.TextWrapped = true
+			giftNote.ZIndex = 20
+			giftNote.Parent = drawerBody
+
+			local players = if type(lastState.hubPlayers) == "table"
+				then lastState.hubPlayers
+				else {}
+			local giftCount = 0
+			for _, entry in players do
+				if type(entry) == "table" then
+					local targetId = if type(entry.userId) == "number" then entry.userId else 0
+					local targetName = tostring(entry.name or "Friend")
+					if targetId > 0 and targetId ~= ownUserId then
+						giftCount += 1
+						local row = Instance.new("Frame")
+						row.LayoutOrder = 1 + giftCount
+						row.Size = UDim2.new(1, 0, 0, 52)
+						row.BackgroundColor3 = C.CARD_DARK
+						row.ZIndex = 19
+						row.Parent = drawerBody
+						UiTheme.styleCard(row, C.CYAN, 10, 1.5)
+
+						local nameLbl = Instance.new("TextLabel")
+						nameLbl.Size = UDim2.new(0.62, -12, 1, 0)
+						nameLbl.Position = UDim2.fromOffset(12, 0)
+						nameLbl.BackgroundTransparency = 1
+						nameLbl.Font = UiTheme.FONT_DISPLAY
+						nameLbl.Text = targetName
+						nameLbl.TextColor3 = C.TEXT_WHITE
+						nameLbl.TextSize = 15
+						nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+						nameLbl.ZIndex = 20
+						nameLbl.Parent = row
+
+						local giftBtn = Instance.new("TextButton")
+						giftBtn.Name = "GiftToPlayerButton"
+						giftBtn.Size = UDim2.new(0.30, -8, 0, 36)
+						giftBtn.Position = UDim2.new(0.68, 0, 0.5, -18)
+						giftBtn.Font = UiTheme.FONT_DISPLAY
+						giftBtn.Text = "GIFT"
+						giftBtn.TextColor3 = C.TEXT_WHITE
+						giftBtn.TextSize = 13
+						giftBtn.ZIndex = 20
+						giftBtn.Parent = row
+						UiTheme.styleRobuxButton(giftBtn, 10)
+						local capItemId = pendingGiftItemId
+						local capTargetId = targetId
+						local capTargetName = targetName
+						giftBtn.Activated:Connect(function()
+							UiTheme.promptGiftMonetizationItem(
+								capItemId,
+								capTargetId,
+								capTargetName,
+								callbacks.onNotice,
+								giftBtn
+							)
+						end)
+					end
+				end
+			end
+			if giftCount == 0 then
+				local empty = Instance.new("TextLabel")
+				empty.LayoutOrder = 2
+				empty.Size = UDim2.new(1, 0, 0, 48)
+				empty.BackgroundTransparency = 1
+				empty.Font = UiTheme.FONT_BOLD
+				empty.Text =
+					"No friends in this server right now — gift when a friend is in the hub!"
+				empty.TextColor3 = C.TEXT_MUTED
+				empty.TextSize = 13
+				empty.TextWrapped = true
+				empty.ZIndex = 20
+				empty.Parent = drawerBody
 			end
 		elseif activeDrawerName == "condemn" then
 			-- v2.3 Rows 11, 90, 91, 92, 93: Dramatic 3D Tier 4 Rocket + 2-Column Comparison + Progress Bar + Visible CONDEMN NOW & NOT YET buttons
@@ -1775,11 +2189,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			end
 		end,
 		openDrawer = openDrawer,
+		openShopPacks = function()
+			selectedShopTab = "packs"
+			openDrawer("shop")
+		end,
 		refresh = function(state: { [string]: any })
 			lastState = state
 			local profile = if type(state.profile) == "table" then state.profile else {}
 			local rubble = if type(profile.Rubble) == "number" then profile.Rubble else 0
-			rubblePill.Text = UiTheme.formatNumber(rubble) .. " R"
+			rubblePill.Text = UiTheme.formatRubble(rubble)
 
 			-- Co-op Server Demolition Meter (Row 23)
 			local coopProg = if type(state.coopDemolitionProgress) == "number"
@@ -1804,8 +2222,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				coopBarFill.BackgroundColor3 = C.GOLD
 				rubbleStroke.Color = Color3.fromRGB(255, 240, 120)
 				rubbleStroke.Thickness = 3.2
-				frenzyTitle.Text = "2x FRENZY\nACTIVE!"
-				frenzyPrice.Text = string.format("%dm left", math.max(1, math.ceil(remaining / 60)))
+				local frenzyState = CurrencyFormat.frenzyButtonState(
+					frenzyUntil,
+					os.time(),
+					UiTheme.getDisplayPriceRobux("prod_server_frenzy")
+				)
+				frenzyTitle.Text = frenzyState.title
+				frenzyPrice.Text = frenzyState.subtitle
 			else
 				coopText.Text = string.format(
 					"SERVER DESTRUCTION: %s / %s",
@@ -1816,19 +2239,20 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				coopBarFill.BackgroundColor3 = C.ORANGE
 				rubbleStroke.Color = C.GOLD
 				rubbleStroke.Thickness = 2
-				frenzyTitle.Text = "2x FRENZY\n15 MIN"
-				frenzyPrice.Text =
-					string.format("%d R$", balance.MONETIZATION.prod_server_frenzy.priceRobux)
+				local frenzyState = CurrencyFormat.frenzyButtonState(
+					frenzyUntil,
+					os.time(),
+					UiTheme.getDisplayPriceRobux("prod_server_frenzy")
+				)
+				frenzyTitle.Text = frenzyState.title
+				frenzyPrice.Text = frenzyState.subtitle
 			end
 
-			-- Pulsing Starter Pack badge after Run 3-4 (v2.3 Row 44: fixed ProfileCore field names!)
-			local totalRuns = if type(profile.LifetimeRuns) == "number"
-				then profile.LifetimeRuns
-				elseif type(profile.TotalRuns) == "number" then profile.TotalRuns
-				else 0
-			local boughtStarter = profile.StarterPackClaimed == true
-				or profile.StarterPackPurchased == true
-			starterPackBtn.Visible = (totalRuns >= 3) and not boughtStarter
+			-- Fix Pass 4 rows 11/12: pulsing gold Starter badge only after
+			-- Run 3, hidden permanently once purchased (shared helper).
+			starterPackBtn.Visible = CurrencyFormat.shouldShowStarterPackForProfile(profile)
+			starterPackBtn.Text = "STARTER\n"
+				.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
 
 			-- Notification badges on GARAGE, SHOP (daily reward), and CONTRACTS (v2.3 Row 40)
 			garageDot.Visible = state.hasAffordableUpgrade == true
@@ -1853,8 +2277,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			local reqDmg = math.max(1, balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD * (condemnLv + 1))
 			condemnProgFill.Size = UDim2.fromScale(math.clamp(lifetimeDmg / reqDmg, 0, 1), 1)
 			condemnBtn.BackgroundColor3 = if canCondemn
-				then Color3.fromRGB(168, 38, 128)
-				else Color3.fromRGB(84, 24, 68)
+				then Color3.fromRGB(168, 32, 42)
+				else Color3.fromRGB(84, 20, 28)
 			condemnLbl.Text = if canCondemn
 				then "★ CONDEMN!"
 				else string.format("★ CONDEMN Lv%d", condemnLv)

@@ -222,6 +222,7 @@ balance.EMERGENCY_REFUEL = {
 	FUEL_RESTORE_FRACTION = 0.55,
 	HULL_RESTORE_FRACTION = 0.50,
 	PRICE_ROBUX = 25,
+	COUNTDOWN_SECONDS = 4, -- Fix Pass 4 row 7: clear 4-second countdown popup
 }
 
 --------------------------------------------------------------------------------
@@ -264,7 +265,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 1200,
 		materialWeights = { glass = 0.52, wood = 0.36, stone = 0.12, steel = 0.00 },
 		densityTarget = 3.0,
-		coreValueMult = 0.35, -- v2.2 Row 49: early stretch cores pay ~30-120 R, never 21,000 R
+		coreValueMult = 0.35, -- v2.2 Row 49: early stretch cores pay ~30-120 RBL, never 21,000 RBL
 		slotChance = 0.68,
 		slotWeights = { fuel = 0.22, shield = 0.16, score = 0.26, empty = 0.36 },
 		tankerChance = 0.07,
@@ -698,6 +699,7 @@ export type MonetizationItem = {
 	productId: number, -- 0 placeholder until Creator Hub Stage 5
 	grantsPower: boolean, -- MUST ALWAYS BE FALSE (BRIEF §5 L6)
 	scaleRunMultiple: number?, -- for dynamically scaled Rubble packs
+	benefitBullets: { string }?, -- Game Pass benefit bullets (Fix Pass 4 row 14)
 	cosmeticSlot: string?, -- "skin" | "trail" | "shatter_fx" | "audio_fx"
 	cosmeticId: string?,
 }
@@ -713,6 +715,10 @@ balance.MONETIZATION = {
 		launchWeekPriceRobux = 149,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"Permanent 2x Rubble on every run payout",
+			"Applies to pickups & end-of-run bonuses",
+		},
 	},
 	pass_vip = {
 		id = "pass_vip",
@@ -722,6 +728,11 @@ balance.MONETIZATION = {
 		priceRobux = 149,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"VIP chat tag & gold hub aura",
+			"Daily Rubble bonus & VIP rocket pad",
+			"Style only — zero gameplay power",
+		},
 	},
 	pass_extra_loadouts = {
 		id = "pass_extra_loadouts",
@@ -731,6 +742,10 @@ balance.MONETIZATION = {
 		priceRobux = 119,
 		productId = 0,
 		grantsPower = false,
+		benefitBullets = {
+			"Unlock +4 Build Loadout slots (6 total)",
+			"2 free presets included — swap builds in 1 tap",
+		},
 	},
 
 	-- Dev Products (Speed / Social / Guarded Continue)
@@ -861,7 +876,7 @@ balance.MONETIZATION = {
 		cosmeticId = "airhorn",
 	},
 
-	-- Dynamically Scaled Rubble Packs (BRIEF §8: 9-299 R$, never flat obsolete)
+	-- Dynamically Scaled Rubble Packs (BRIEF §8 Robux band, never flat obsolete)
 	rubble_pack_small = {
 		id = "rubble_pack_small",
 		name = "Small Rubble Crate",
@@ -870,7 +885,7 @@ balance.MONETIZATION = {
 		priceRobux = 19,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 3,
+		scaleRunMultiple = 10,
 	},
 	rubble_pack_medium = {
 		id = "rubble_pack_medium",
@@ -880,7 +895,7 @@ balance.MONETIZATION = {
 		priceRobux = 79,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 12,
+		scaleRunMultiple = 30,
 	},
 	rubble_pack_large = {
 		id = "rubble_pack_large",
@@ -890,7 +905,7 @@ balance.MONETIZATION = {
 		priceRobux = 249,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 40,
+		scaleRunMultiple = 100,
 	},
 } :: { [string]: MonetizationItem }
 
@@ -940,12 +955,12 @@ balance.CONTRACT_STREAK = {
 
 -- v2.3 Row 236: 7-Day Daily Login Reward Streak culminating in Day-7 exclusive skin
 balance.DAILY_LOGIN_REWARDS = {
-	{ day = 1, rubble = 75, label = "+75 R" },
-	{ day = 2, rubble = 125, label = "+125 R" },
-	{ day = 3, rubble = 200, label = "+200 R" },
-	{ day = 4, rubble = 275, label = "+275 R" },
-	{ day = 5, rubble = 350, label = "+350 R" },
-	{ day = 6, rubble = 450, label = "+450 R" },
+	{ day = 1, rubble = 75, label = "+75 RBL" },
+	{ day = 2, rubble = 125, label = "+125 RBL" },
+	{ day = 3, rubble = 200, label = "+200 RBL" },
+	{ day = 4, rubble = 275, label = "+275 RBL" },
+	{ day = 5, rubble = 350, label = "+350 RBL" },
+	{ day = 6, rubble = 450, label = "+450 RBL" },
 	{
 		day = 7,
 		rubble = 600,

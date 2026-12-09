@@ -29,6 +29,7 @@ export type ShopCallbacks = {
 	onUpgradeLine: (string, boolean?) -> (),
 	onSelectLoadout: (number) -> (),
 	onLaunchFromGarage: (() -> ())?,
+	onNeedMoreRubble: (() -> ())?,
 	onClose: () -> (),
 	onNotice: (string) -> (),
 }
@@ -217,7 +218,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	rubblePill.Position = UDim2.new(1, -338, 0.5, -18)
 	rubblePill.BackgroundColor3 = C.BG_DARK
 	rubblePill.Font = UiTheme.FONT_DISPLAY
-	rubblePill.Text = "RUBBLE: 0"
+	rubblePill.Text = "0 RBL"
 	rubblePill.TextColor3 = C.GOLD
 	rubblePill.TextSize = 15
 	rubblePill.ZIndex = 10
@@ -644,7 +645,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		prevUnlockedBehaviors = curBehaviors
 		knownBehaviorInit = true
 
-		rubblePill.Text = string.format("RUBBLE: %s", UiTheme.formatNumber(rubble))
+		rubblePill.Text = UiTheme.formatRubble(rubble)
 		morphSub.Text = string.format("%s (Tier %d)", morph.chassisName, morph.chassisTier)
 		local nextTierGoal = if totalLvl < 4
 			then 4
@@ -725,15 +726,15 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			extraBtn.Name = "ExtraSlotsPass"
 			extraBtn.LayoutOrder = 99
 			extraBtn.Font = UiTheme.FONT_BOLD
-			extraBtn.Text =
-				string.format("+4 (%d R$)", balance.MONETIZATION.pass_extra_loadouts.priceRobux)
+			extraBtn.Text = "+4 LOADOUTS • "
+				.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("pass_extra_loadouts"))
 			extraBtn.TextColor3 = C.GOLD
 			extraBtn.TextSize = 10
 			extraBtn.ZIndex = 11
 			extraBtn.Parent = loadoutsBar
-			UiTheme.styleButton(extraBtn, C.PURPLE_DARK, C.GOLD, 6)
+			UiTheme.styleRobuxButton(extraBtn, 6)
 			extraBtn.Activated:Connect(function()
-				UiTheme.promptMonetizationItem("pass_extra_loadouts", callbacks.onNotice)
+				UiTheme.promptMonetizationItem("pass_extra_loadouts", callbacks.onNotice, extraBtn)
 			end)
 		end
 
@@ -938,12 +939,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				elseif rubble >= cost then
 					if buyMaxMode and maxPreview.levelsToBuy > 0 then
 						buyBtn.Text = string.format(
-							"BUY +%d • %s R",
+							"BUY +%d • %s",
 							maxPreview.levelsToBuy,
-							UiTheme.formatNumber(maxPreview.totalCost)
+							UiTheme.formatRubble(maxPreview.totalCost)
 						)
 					else
-						buyBtn.Text = string.format("BUY %s R", UiTheme.formatNumber(cost))
+						buyBtn.Text = string.format("BUY %s", UiTheme.formatRubble(cost))
 					end
 					buyBtn.TextColor3 = C.TEXT_WHITE
 					UiTheme.styleButton(buyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
@@ -955,10 +956,19 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				else
 					-- v2.3 Row 66: Dim unaffordable buttons with clear red price tag
 					buyBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
-					buyBtn.Text = string.format("🔒 %s R", UiTheme.formatNumber(cost))
+					buyBtn.Text = string.format("🔒 %s", UiTheme.formatRubble(cost))
 					buyBtn.TextColor3 = Color3.fromRGB(255, 118, 128)
 					UiTheme.addCorner(buyBtn, 10)
 					UiTheme.addStroke(buyBtn, Color3.fromRGB(120, 48, 56), 1.5)
+					-- Fix Pass 4 row 21: tapping an unaffordable upgrade offers
+					-- the scaled Rubble Packs tab instead of a dead button.
+					buyBtn.Activated:Connect(function()
+						if callbacks.onNeedMoreRubble ~= nil then
+							callbacks.onNeedMoreRubble()
+						else
+							callbacks.onNotice("Need more Rubble? Open SHOP → RUBBLE PACKS!")
+						end
+					end)
 				end
 			end
 		end

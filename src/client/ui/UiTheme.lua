@@ -14,12 +14,15 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
+local CurrencyFormat =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 
 local UiTheme = {}
 
 -- Consistent v2.2 color-coded system (Row 13):
 -- Orange = Engine/Fuel | Cyan = Hull/Shield | Red = Warhead/Chain
--- Green = Guidance/Buy/Launch | Purple = Robux/Premium
+-- Green = Guidance/Buy/Launch | Purple = Robux/Premium (Fix Pass 4 rows 3/22:
+-- purple is reserved strictly for Robux purchase buttons, never Rubble UI)
 UiTheme.COLORS = {
 	BG_DARK = Color3.fromRGB(11, 18, 32),
 	PANEL_NAVY = Color3.fromRGB(22, 33, 52),
@@ -51,9 +54,13 @@ UiTheme.COLORS = {
 	GREEN = Color3.fromRGB(34, 196, 94),
 	GREEN_DARK = Color3.fromRGB(18, 98, 52),
 
-	-- Purple: Robux / Premium
+	-- Purple: Robux / Premium ONLY (Fix Pass 4 rows 3/22 — Robux theme)
 	PURPLE = Color3.fromRGB(152, 56, 238),
 	PURPLE_DARK = Color3.fromRGB(88, 28, 146),
+	ROBUX = Color3.fromRGB(152, 56, 238),
+	ROBUX_DARK = Color3.fromRGB(88, 28, 146),
+	ROBUX_STROKE = Color3.fromRGB(224, 184, 255),
+	ROBUX_TEAL = Color3.fromRGB(32, 214, 196),
 
 	-- Gold / Blue accents
 	GOLD = Color3.fromRGB(252, 212, 44),
@@ -337,24 +344,55 @@ function UiTheme.createIcon(parent: GuiObject, iconKind: string, sizePx: number)
 			Color3.fromRGB(180, 240, 255),
 			3
 		)
-	elseif iconKind == "rubble" or iconKind == "coin" or iconKind == "score" then
-		-- Faceted Gold Rubble / Coin icon
-		local coin = part(
-			"CoinOuter",
-			UDim2.fromScale(0.84, 0.84),
-			UDim2.fromScale(0.08, 0.08),
-			C.GOLD,
-			math.floor(sizePx * 0.42)
-		)
-		UiTheme.addStroke(coin, Color3.fromRGB(168, 114, 14), 1.5)
+	elseif
+		iconKind == "rubble"
+		or iconKind == "coin"
+		or iconKind == "score"
+		or iconKind == "rubble_brick"
+	then
+		-- Fix Pass 4 row 2: stylized orange/gold cracked brick + rubble gem
+		-- (vector-icon deviation from PNG art, per supervisor ruling).
+		local brick =
+			part("BrickBody", UDim2.fromScale(0.86, 0.62), UDim2.fromScale(0.07, 0.26), C.ORANGE, 3)
+		UiTheme.addStroke(brick, Color3.fromRGB(168, 84, 14), 1.5)
+		part("BrickTop", UDim2.fromScale(0.86, 0.20), UDim2.fromScale(0.07, 0.26), C.GOLD, 3)
 		part(
-			"CoinInner",
-			UDim2.fromScale(0.54, 0.54),
-			UDim2.fromScale(0.23, 0.23),
-			Color3.fromRGB(255, 242, 162),
-			math.floor(sizePx * 0.27)
+			"CrackA",
+			UDim2.fromScale(0.10, 0.44),
+			UDim2.fromScale(0.34, 0.36),
+			Color3.fromRGB(84, 34, 8),
+			1,
+			24
 		)
-		part("Gem", UDim2.fromScale(0.28, 0.28), UDim2.fromScale(0.36, 0.36), C.ORANGE, 2, 45)
+		part(
+			"CrackB",
+			UDim2.fromScale(0.10, 0.34),
+			UDim2.fromScale(0.56, 0.44),
+			Color3.fromRGB(84, 34, 8),
+			1,
+			-32
+		)
+		part("Gem", UDim2.fromScale(0.26, 0.26), UDim2.fromScale(0.42, 0.58), C.GOLD, 2, 45)
+	elseif iconKind == "robux" then
+		-- Fix Pass 4 row 3: Robux hex-coin — tilted purple hexagon with a
+		-- teal inner facet and pale core, matching the official mark's shape.
+		part("HexOuter", UDim2.fromScale(0.72, 0.72), UDim2.fromScale(0.14, 0.14), C.ROBUX, 6, 45)
+		part(
+			"HexInner",
+			UDim2.fromScale(0.44, 0.44),
+			UDim2.fromScale(0.28, 0.28),
+			C.ROBUX_TEAL,
+			4,
+			0
+		)
+		part(
+			"HexCore",
+			UDim2.fromScale(0.20, 0.20),
+			UDim2.fromScale(0.40, 0.40),
+			C.TEXT_WHITE,
+			3,
+			45
+		)
 	elseif
 		iconKind == "throttle"
 		or iconKind == "throttle_power"
@@ -444,19 +482,99 @@ function UiTheme.createIcon(parent: GuiObject, iconKind: string, sizePx: number)
 end
 
 function UiTheme.formatNumber(n: number): string
-	local rounded = math.floor(n + 0.5)
-	local sign = if rounded < 0 then "-" else ""
-	local s = tostring(math.abs(rounded))
-	local out = ""
-	local len = #s
-	for i = 1, len do
-		local posFromEnd = len - i + 1
-		out ..= string.sub(s, i, i)
-		if posFromEnd > 1 and (posFromEnd - 1) % 3 == 0 then
-			out ..= ","
-		end
+	return CurrencyFormat.formatNumber(n)
+end
+
+-- Fix Pass 4 rows 1-3: canonical currency labels. Rubble is always
+-- "<amount> RBL" (paired with the cracked-brick vector icon where space
+-- allows); Robux is always "<hex symbol> <amount>". Bare "R" / "R$" are
+-- banned from every surface.
+function UiTheme.formatRubble(n: number): string
+	return CurrencyFormat.formatRubble(n)
+end
+
+function UiTheme.formatRubbleDelta(n: number): string
+	return CurrencyFormat.formatRubbleDelta(n)
+end
+
+function UiTheme.formatRobux(n: number): string
+	return CurrencyFormat.formatRobux(n)
+end
+
+-- Fix Pass 4 row 23: live MarketplaceService prices, fetched off the UI
+-- thread path in refreshLivePrices() and cached here. Config prices from
+-- balance.luau remain the fallback until Creator Hub IDs are live (row 13).
+local liveRobuxPrices: { [string]: number } = {}
+
+function UiTheme.getLiveRobuxPrice(itemId: string): number?
+	return liveRobuxPrices[itemId]
+end
+
+function UiTheme.getDisplayPriceRobux(itemId: string, fallback: number?): number
+	local item = balance.MONETIZATION[itemId]
+	local configPrice = if fallback ~= nil
+		then fallback :: number
+		elseif item ~= nil then item.priceRobux
+		else 0
+	return CurrencyFormat.resolveRobuxPrice(configPrice, liveRobuxPrices[itemId])
+end
+
+-- Display price for a catalog item: live price, else launch-week price when
+-- the item defines one, else the regular config price.
+function UiTheme.getDisplayPriceForItem(itemId: string): number
+	local item = balance.MONETIZATION[itemId]
+	if item == nil then
+		return 0
 	end
-	return sign .. out
+	local live = liveRobuxPrices[itemId]
+	if CurrencyFormat.isValidLivePrice(live) then
+		return CurrencyFormat.resolveRobuxPrice(item.priceRobux, live)
+	end
+	if item.launchWeekPriceRobux ~= nil then
+		return CurrencyFormat.resolveRobuxPrice(item.priceRobux, item.launchWeekPriceRobux)
+	end
+	return item.priceRobux
+end
+
+function UiTheme.refreshLivePrices(onUpdated: (() -> ())?)
+	task.spawn(function()
+		local anyUpdated = false
+		for itemId, item in balance.MONETIZATION do
+			if item.productId > 0 then
+				local ok, info = pcall(function(): any
+					if item.kind == "gamepass" then
+						return MarketplaceService:GetProductInfo(
+							item.productId,
+							Enum.InfoType.GamePass
+						)
+					end
+					return MarketplaceService:GetProductInfo(item.productId, Enum.InfoType.Asset)
+				end)
+				if ok and type(info) == "table" then
+					local price = (info :: { [string]: any }).PriceInRobux
+					if CurrencyFormat.isValidLivePrice(price) then
+						liveRobuxPrices[itemId] =
+							CurrencyFormat.resolveRobuxPrice(item.priceRobux, price)
+						anyUpdated = true
+					end
+				end
+			end
+		end
+		if anyUpdated and onUpdated ~= nil then
+			onUpdated()
+		end
+	end)
+end
+
+-- Fix Pass 4 rows 3/22: the dedicated Robux button theme (purple/teal
+-- accent), used for paid prompts and never for Rubble spending.
+function UiTheme.styleRobuxButton(btn: GuiButton, cornerRadius: number?): UIScale
+	return UiTheme.styleButton(
+		btn,
+		UiTheme.COLORS.ROBUX,
+		UiTheme.COLORS.ROBUX_STROKE,
+		cornerRadius or 12
+	)
 end
 
 local jumpHideWired = false
@@ -541,7 +659,35 @@ function UiTheme.setTouchControlsVisible(visible: boolean)
 	end
 end
 
-function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ())
+-- Fix Pass 4 row 24: one purchase prompt at a time. A second tap while a
+-- prompt is processing gets a clean "Processing..." notice instead of
+-- stacking native Robux prompts; the originating button shows the same.
+local monetizationPromptInFlight = false
+local purchaseFinishedHook: ((string, boolean) -> ())? = nil
+
+function UiTheme.setPurchaseFinishedHook(hook: (string, boolean) -> ())
+	purchaseFinishedHook = hook
+end
+
+local function setButtonProcessing(btn: TextButton?, processing: boolean, originalText: string?)
+	if btn == nil then
+		return
+	end
+	if processing then
+		btn.Text = "Processing..."
+	else
+		if btn.Parent ~= nil and originalText ~= nil then
+			btn.Text = originalText
+		end
+	end
+	btn.Active = not processing
+end
+
+function UiTheme.promptMonetizationItem(
+	itemId: string,
+	onNotice: (string) -> (),
+	button: TextButton?
+)
 	local item = balance.MONETIZATION[itemId]
 	if item == nil then
 		onNotice("Coming Soon!")
@@ -552,10 +698,23 @@ function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ()
 		return
 	end
 	if item.productId <= 0 then
-		-- v2.3 Row 8/239: Clean "Coming Soon" notice instead of developer Stage-5 toast
+		-- Fix Pass 4 row 13 (b): Creator Hub IDs are Michael's manual step.
+		-- Clean "Coming Soon" state — NEVER invent product IDs.
 		onNotice(string.format("%s — Coming Soon!", item.name))
 		return
 	end
+	if monetizationPromptInFlight then
+		onNotice("Processing...")
+		return
+	end
+	monetizationPromptInFlight = true
+	local originalText = if button ~= nil then button.Text else nil
+	setButtonProcessing(button, true, originalText)
+	onNotice("Processing...")
+	task.delay(2.0, function()
+		monetizationPromptInFlight = false
+		setButtonProcessing(button, false, originalText)
+	end)
 	pcall(function()
 		if item.kind == "gamepass" then
 			MarketplaceService:PromptGamePassPurchase(player, item.productId)
@@ -564,5 +723,78 @@ function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ()
 		end
 	end)
 end
+
+-- Fix Pass 4 row 20: gifting. Game Passes route to a targeted
+-- PromptGamePassPurchase when a real product ID exists; developer products
+-- cannot be gifted through PromptProductPurchase, so they keep a clean
+-- "Coming Soon" state until Creator Hub IDs (and a gift flow) are live.
+function UiTheme.promptGiftMonetizationItem(
+	itemId: string,
+	targetUserId: number?,
+	targetName: string?,
+	onNotice: (string) -> (),
+	button: TextButton?
+)
+	local item = balance.MONETIZATION[itemId]
+	if item == nil then
+		onNotice("Coming Soon!")
+		return
+	end
+	local player = Players.LocalPlayer
+	if player == nil then
+		return
+	end
+	if item.productId <= 0 then
+		onNotice(string.format("%s gift — Coming Soon!", item.name))
+		return
+	end
+	if item.kind ~= "gamepass" then
+		onNotice(string.format("%s gifting opens with Creator Hub IDs — Coming Soon!", item.name))
+		return
+	end
+	if monetizationPromptInFlight then
+		onNotice("Processing...")
+		return
+	end
+	monetizationPromptInFlight = true
+	local originalText = if button ~= nil then button.Text else nil
+	setButtonProcessing(button, true, originalText)
+	onNotice("Processing...")
+	task.delay(2.0, function()
+		monetizationPromptInFlight = false
+		setButtonProcessing(button, false, originalText)
+	end)
+	local giftLabel = if targetName ~= nil and targetName ~= ""
+		then string.format("Gift for %s — Processing...", targetName)
+		else "Processing gift..."
+	onNotice(giftLabel)
+	pcall(function()
+		local mp: any = MarketplaceService
+		if targetUserId ~= nil and targetUserId > 0 then
+			mp:PromptGamePassPurchase(player, item.productId, targetUserId)
+		else
+			mp:PromptGamePassPurchase(player, item.productId)
+		end
+	end)
+end
+
+-- Fix Pass 4 row 25: celebrate a completed Game Pass purchase client-side
+-- (developer products celebrate via the server PurchaseCompleted event).
+MarketplaceService.PromptGamePassPurchaseFinished:Connect(
+	function(_player: Player, gamePassId: number, purchased: boolean)
+		if purchased and purchaseFinishedHook ~= nil then
+			for id, item in balance.MONETIZATION do
+				if
+					item.kind == "gamepass"
+					and item.productId == gamePassId
+					and item.productId > 0
+				then
+					purchaseFinishedHook(id, true)
+					break
+				end
+			end
+		end
+	end
+)
 
 return UiTheme

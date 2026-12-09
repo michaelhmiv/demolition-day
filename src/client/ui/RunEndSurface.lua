@@ -2,11 +2,11 @@
 --[[
 	RunEndSurface — v2.2 Arcade Run Complete & Emergency Refuel (Rows 2, 3, 4, 8, 9, 10, 12, 13, 14).
 
-	- Fixes CONTRACT COMPLETE! Contract (+0 R) bug: reads title/rewardRubble and rejects
+	- Fixes CONTRACT COMPLETE! Contract (+0 RBL) bug: reads title/rewardRubble and rejects
 	  any empty/zero-reward placeholder rows (Row 2).
 	- Fixes clipped 3rd contract row: AutomaticSize.Y container capped to the 2 closest-to-completion
 	  active contracts inside UIListLayout/UIPadding, never colliding with CTA buttons (Row 3).
-	- Brightens SKIP (3s) on 1x EMERGENCY REFUEL? and advances immediately on tap via Activated (Row 8).
+	- Brightens SKIP on 1x EMERGENCY REFUEL? and advances immediately on tap via Activated (Row 8).
 	- Pop-in modal entrance + staggered stat rows + rolling odometer count-up (Row 12).
 	- BlurEffect + dimmed backdrop behind both RUN COMPLETE and EMERGENCY REFUEL? (Row 14).
 ]]
@@ -15,6 +15,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
+local CurrencyFormat =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 
 local UiTheme = require(script.Parent.UiTheme)
 
@@ -30,7 +32,7 @@ export type RunEndCallbacks = {
 export type RunEndHandle = {
 	root: Frame,
 	show: ({ [string]: any }, { [string]: any }?) -> (),
-	showEmergencyRefuel: (boolean, () -> (), number?, number?) -> (),
+	showEmergencyRefuel: (boolean, () -> (), number?, number?, number?, string?) -> (),
 	hide: () -> (),
 }
 
@@ -60,10 +62,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	backdrop.ZIndex = 10
 	backdrop.Parent = parent
 
-	-- 1x EMERGENCY REFUEL? (25 R$) 3-second countdown overlay (Rows 8, 10, 14)
+	-- 1x EMERGENCY REFUEL? 4-second countdown overlay (Fix Pass 4 rows 7/8)
 	local refuelOverlay = Instance.new("Frame")
 	refuelOverlay.Name = "EmergencyRefuelOverlay"
-	refuelOverlay.Size = UDim2.fromOffset(374, 186)
+	refuelOverlay.Size = UDim2.fromOffset(374, 214)
 	refuelOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
 	refuelOverlay.Position = UDim2.fromScale(0.5, 0.5)
 	refuelOverlay.BackgroundColor3 = C.PANEL_NAVY
@@ -97,9 +99,24 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	refuelSub.ZIndex = 25
 	refuelSub.Parent = refuelOverlay
 
+	-- Fix Pass 4 row 8: exact-value line (chain / goal) under the restore line.
+	local refuelValue = Instance.new("TextLabel")
+	refuelValue.Name = "RefuelValueLine"
+	refuelValue.Size = UDim2.new(1, -24, 0, 20)
+	refuelValue.Position = UDim2.fromOffset(12, 66)
+	refuelValue.BackgroundTransparency = 1
+	refuelValue.Font = UiTheme.FONT_DISPLAY
+	refuelValue.Text = "Keep your Chain alive!"
+	refuelValue.TextColor3 = C.GOLD
+	refuelValue.TextSize = 13
+	refuelValue.TextWrapped = true
+	refuelValue.ZIndex = 25
+	refuelValue.Parent = refuelOverlay
+	UiTheme.addTextStroke(refuelValue, 2)
+
 	local refuelBarBg = Instance.new("Frame")
 	refuelBarBg.Size = UDim2.new(1, -32, 0, 10)
-	refuelBarBg.Position = UDim2.fromOffset(16, 72)
+	refuelBarBg.Position = UDim2.fromOffset(16, 94)
 	refuelBarBg.BackgroundColor3 = C.BG_DARK
 	refuelBarBg.ClipsDescendants = true
 	refuelBarBg.ZIndex = 25
@@ -117,26 +134,26 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local refuelBuyBtn = Instance.new("TextButton")
 	refuelBuyBtn.Name = "BuyRefuelButton"
 	refuelBuyBtn.Size = UDim2.new(0.60, -18, 0, 54)
-	refuelBuyBtn.Position = UDim2.fromOffset(16, 100)
+	refuelBuyBtn.Position = UDim2.fromOffset(16, 122)
 	refuelBuyBtn.Font = UiTheme.FONT_DISPLAY
-	refuelBuyBtn.Text = "REFUEL NOW — 25 R$"
+	refuelBuyBtn.Text = "CONTINUE — " .. UiTheme.formatRobux(balance.EMERGENCY_REFUEL.PRICE_ROBUX)
 	refuelBuyBtn.TextColor3 = C.TEXT_WHITE
-	refuelBuyBtn.TextSize = 15
+	refuelBuyBtn.TextSize = 14
 	refuelBuyBtn.ZIndex = 25
 	refuelBuyBtn.Parent = refuelOverlay
-	UiTheme.styleButton(refuelBuyBtn, C.PURPLE, Color3.fromRGB(224, 184, 255), 12)
+	UiTheme.styleRobuxButton(refuelBuyBtn, 12)
 	UiTheme.addTextStroke(refuelBuyBtn, 2)
 	refuelBuyBtn.Activated:Connect(function()
-		UiTheme.promptMonetizationItem("prod_emergency_refuel", callbacks.onNotice)
+		UiTheme.promptMonetizationItem("prod_emergency_refuel", callbacks.onNotice, refuelBuyBtn)
 	end)
 
 	-- Bright, crisp SKIP button that immediately advances to Run Complete on tap (Row 8)
 	local refuelSkipBtn = Instance.new("TextButton")
 	refuelSkipBtn.Name = "SkipRefuelButton"
 	refuelSkipBtn.Size = UDim2.new(0.36, -10, 0, 54)
-	refuelSkipBtn.Position = UDim2.new(0.62, 0, 0, 100)
+	refuelSkipBtn.Position = UDim2.new(0.62, 0, 0, 122)
 	refuelSkipBtn.Font = UiTheme.FONT_DISPLAY
-	refuelSkipBtn.Text = "SKIP (3s)"
+	refuelSkipBtn.Text = string.format("SKIP (%ds)", balance.EMERGENCY_REFUEL.COUNTDOWN_SECONDS)
 	refuelSkipBtn.TextColor3 = C.TEXT_WHITE
 	refuelSkipBtn.TextSize = 16
 	refuelSkipBtn.ZIndex = 25
@@ -213,6 +230,23 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	bodyList.Padding = UDim.new(0, 8)
 	bodyList.SortOrder = Enum.SortOrder.LayoutOrder
 	bodyList.Parent = bodyScroll
+
+	-- Fix Pass 4 rows 5/6: mode pill on the Run Complete screen.
+	local modePill = Instance.new("TextLabel")
+	modePill.Name = "ModePill"
+	modePill.LayoutOrder = 0
+	modePill.Size = UDim2.new(1, 0, 0, 24)
+	modePill.BackgroundColor3 = C.CARD_DARK
+	modePill.Font = UiTheme.FONT_DISPLAY
+	modePill.Text = "NORMAL RUN"
+	modePill.TextColor3 = C.CYAN
+	modePill.TextSize = 13
+	modePill.TextScaled = true
+	modePill.ZIndex = 13
+	modePill.Parent = bodyScroll
+	UiTheme.addCorner(modePill, 8)
+	local modePillStroke = UiTheme.addStroke(modePill, C.CYAN, 1.5)
+	UiTheme.addTextStroke(modePill, 1.5)
 
 	-- Highlight Stat Badge
 	local highlightBadge = Instance.new("TextLabel")
@@ -334,7 +368,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	milestoneBarFill.Parent = milestoneBarBg
 	UiTheme.addCorner(milestoneBarFill, 4)
 
-	-- Total Rubble Row + inline 2x THIS RUN (25 R$) button
+	-- Total Rubble Row + inline 2x THIS RUN button (Fix Pass 4 rows 9/10)
 	local totalRow = Instance.new("Frame")
 	totalRow.Name = "TotalRow"
 	totalRow.LayoutOrder = 3
@@ -369,7 +403,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	totalRight.Position = UDim2.fromScale(0.54, 0)
 	totalRight.BackgroundTransparency = 1
 	totalRight.Font = UiTheme.FONT_ARCADE
-	totalRight.Text = "+0 R"
+	totalRight.Text = "+0 RBL"
 	totalRight.TextColor3 = C.GOLD
 	totalRight.TextSize = 22
 	totalRight.TextXAlignment = Enum.TextXAlignment.Right
@@ -382,16 +416,19 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	offerBtn.Size = UDim2.fromScale(0.35, 1)
 	offerBtn.Position = UDim2.fromScale(0.65, 0)
 	offerBtn.Font = UiTheme.FONT_DISPLAY
-	offerBtn.Text = "2x RUN (25 R$)"
+	offerBtn.Text = "2x RUN ("
+		.. UiTheme.formatRobux(balance.MONETIZATION.prod_2x_this_run.priceRobux)
+		.. ")"
 	offerBtn.TextColor3 = Color3.fromRGB(246, 232, 255)
 	offerBtn.TextSize = 14
 	offerBtn.Visible = false
 	offerBtn.ZIndex = 13
 	offerBtn.Parent = totalRow
-	UiTheme.styleButton(offerBtn, C.PURPLE, Color3.fromRGB(224, 184, 255), 10)
+	UiTheme.styleRobuxButton(offerBtn, 10)
+	offerBtn.TextScaled = true
 	UiTheme.addTextStroke(offerBtn, 2)
 	offerBtn.Activated:Connect(function()
-		UiTheme.promptMonetizationItem("prod_2x_this_run", callbacks.onNotice)
+		UiTheme.promptMonetizationItem("prod_2x_this_run", callbacks.onNotice, offerBtn)
 	end)
 
 	-- Active Demolition Contracts box with AutomaticSize.Y, capped to 2 closest contracts (Rows 2, 3)
@@ -446,7 +483,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flySub.Position = UDim2.fromOffset(6, 44)
 	flySub.BackgroundTransparency = 1
 	flySub.Font = UiTheme.FONT_BOLD
-	flySub.Text = "Instant fresh seed"
+	flySub.Text = "Normal run • fresh seed"
 	flySub.TextColor3 = Color3.fromRGB(220, 255, 232)
 	flySub.TextSize = 11
 	flySub.ZIndex = 13
@@ -490,6 +527,48 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	hubSub.ZIndex = 13
 	hubSub.Parent = hubBtn
 
+	-- Fix Pass 4 rows 5/6: Daily Course end screens get an explicit
+	-- SWITCH TO NORMAL RUN CTA (Fly Again retries the Daily Course, labeled).
+	local switchBtn = Instance.new("TextButton")
+	switchBtn.Name = "SwitchToNormalButton"
+	switchBtn.Size = UDim2.fromScale(0.34, 1)
+	switchBtn.Position = UDim2.fromScale(0.33, 0)
+	switchBtn.Text = ""
+	switchBtn.Visible = false
+	switchBtn.ZIndex = 12
+	switchBtn.Parent = ctaRow
+	UiTheme.styleButton(switchBtn, C.CYAN_DARK, Color3.fromRGB(170, 232, 255), 12)
+
+	local switchTitle = Instance.new("TextLabel")
+	switchTitle.Size = UDim2.new(1, -10, 0, 32)
+	switchTitle.Position = UDim2.fromOffset(5, 10)
+	switchTitle.BackgroundTransparency = 1
+	switchTitle.Font = UiTheme.FONT_DISPLAY
+	switchTitle.Text = "SWITCH TO NORMAL RUN"
+	switchTitle.TextColor3 = C.TEXT_WHITE
+	switchTitle.TextSize = 13
+	switchTitle.TextScaled = true
+	switchTitle.ZIndex = 13
+	switchTitle.Parent = switchBtn
+	UiTheme.addTextStroke(switchTitle, 2)
+
+	local switchSub = Instance.new("TextLabel")
+	switchSub.Size = UDim2.new(1, -10, 0, 16)
+	switchSub.Position = UDim2.fromOffset(5, 44)
+	switchSub.BackgroundTransparency = 1
+	switchSub.Font = UiTheme.FONT_BOLD
+	switchSub.Text = "Exit Daily Course"
+	switchSub.TextColor3 = Color3.fromRGB(205, 240, 255)
+	switchSub.TextSize = 11
+	switchSub.ZIndex = 13
+	switchSub.Parent = switchBtn
+
+	switchBtn.Activated:Connect(function()
+		backdrop.Visible = false
+		UiTheme.setModalBlur(false)
+		callbacks.onFlyAgain(false)
+	end)
+
 	local upgradePill = Instance.new("TextLabel")
 	upgradePill.Name = "UpgradeReadyPill"
 	upgradePill.Size = UDim2.fromOffset(124, 22)
@@ -529,7 +608,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			end
 		end
 
-		-- Filter valid completions only (fixes Row 2: zero "Contract (+0 R)" placeholders)
+		-- Filter valid completions only (fixes Row 2: zero "Contract (+0 RBL)" placeholders)
 		local validCompletions: { { title: string, reward: number } } = {}
 		if type(completions) == "table" then
 			for _, comp in completions do
@@ -566,9 +645,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			txt.BackgroundTransparency = 1
 			txt.Font = UiTheme.FONT_DISPLAY
 			txt.Text = string.format(
-				"CONTRACT COMPLETE! %s (+%s R)",
+				"CONTRACT COMPLETE! %s (%s)",
 				validCompletions[1].title,
-				UiTheme.formatNumber(validCompletions[1].reward)
+				UiTheme.formatRubbleDelta(validCompletions[1].reward)
 			)
 			txt.TextColor3 = Color3.fromRGB(172, 255, 204)
 			txt.TextSize = 12
@@ -663,7 +742,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			isCotD: boolean,
 			onDone: () -> (),
 			curDist: number?,
-			bestDist: number?
+			bestDist: number?,
+			curChain: number?,
+			endReason: string?
 		)
 			if isCotD then
 				onDone()
@@ -672,27 +753,25 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			refuelNonce += 1
 			local myNonce = refuelNonce
 			modal.Visible = false
-			-- v2.3 Row 120: show proximity to next PB or milestone
-			local d = curDist or 0
-			local pb = bestDist or 0
-			if pb > d and (pb - d) <= 800 then
-				refuelSub.Text = string.format(
-					"Only %sm from your PB (%sm)! +55%% Fuel & +50%% Hull",
-					UiTheme.formatNumber(pb - d),
-					UiTheme.formatNumber(pb)
-				)
-			else
-				local nextMile = if d < 1000
-					then 1000
-					elseif d < 2500 then 2500
-					elseif d < 5000 then 5000
-					else (math.floor(d / 2500) + 1) * 2500
-				refuelSub.Text = string.format(
-					"Only %sm from %sm! +55%% Fuel & +50%% Hull",
-					UiTheme.formatNumber(math.max(10, nextMile - d)),
-					UiTheme.formatNumber(nextMile)
-				)
-			end
+			local countdown = math.max(1, balance.EMERGENCY_REFUEL.COUNTDOWN_SECONDS)
+			local livePrice = UiTheme.getDisplayPriceRobux(
+				"prod_emergency_refuel",
+				balance.EMERGENCY_REFUEL.PRICE_ROBUX
+			)
+			-- Fix Pass 4 rows 4/7/8: reason-specific title, exact restore
+			-- fractions + live Robux price, and the exact-value line.
+			refuelTitle.Text = if endReason == "integrity"
+				then "HULL SHATTERED — CONTINUE?"
+				elseif endReason == "fuel" then "FUEL EMPTY — CONTINUE?"
+				else "1x EMERGENCY REFUEL?"
+			refuelSub.Text = CurrencyFormat.emergencyRefuelRestoreText(
+				balance.EMERGENCY_REFUEL.FUEL_RESTORE_FRACTION,
+				balance.EMERGENCY_REFUEL.HULL_RESTORE_FRACTION,
+				livePrice
+			) .. " (Non-qualifying)"
+			refuelValue.Text =
+				CurrencyFormat.emergencyRefuelValueLine(curChain or 1, curDist or 0, bestDist or 0)
+			refuelBuyBtn.Text = "CONTINUE — " .. UiTheme.formatRobux(livePrice)
 			refuelOverlay.Visible = true
 			backdrop.Visible = true
 			UiTheme.setModalBlur(true, 14)
@@ -707,7 +786,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			refuelBarFill.Size = UDim2.fromScale(1, 1)
 			TweenService:Create(
 				refuelBarFill,
-				TweenInfo.new(3.0, Enum.EasingStyle.Linear),
+				TweenInfo.new(countdown, Enum.EasingStyle.Linear),
 				{ Size = UDim2.fromScale(0, 1) }
 			):Play()
 
@@ -732,7 +811,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			end)
 
 			task.spawn(function()
-				for sec = 3, 1, -1 do
+				for sec = countdown, 1, -1 do
 					if finished or refuelNonce ~= myNonce then
 						return
 					end
@@ -762,13 +841,38 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				then summary.finalRubble
 				else 0
 
+			-- Fix Pass 4 rows 5/6: mode pill + labeled Fly Again / Switch CTAs.
+			if lastWasCotD then
+				modePill.Text = "DAILY COURSE • LOANER — Emergency Refuel disabled"
+				modePill.BackgroundColor3 = C.ORANGE_DARK
+				modePill.TextColor3 = C.GOLD
+				modePillStroke.Color = C.GOLD
+				flyBtn.Size = UDim2.fromScale(0.32, 1)
+				flyBtn.Position = UDim2.fromScale(0, 0)
+				flySub.Text = "Daily Course • Loaner"
+				switchBtn.Visible = true
+				hubBtn.Size = UDim2.fromScale(0.32, 1)
+				hubBtn.Position = UDim2.fromScale(0.68, 0)
+			else
+				modePill.Text = "NORMAL RUN"
+				modePill.BackgroundColor3 = C.CARD_DARK
+				modePill.TextColor3 = C.CYAN
+				modePillStroke.Color = C.CYAN
+				flyBtn.Size = UDim2.fromScale(0.485, 1)
+				flyBtn.Position = UDim2.fromScale(0, 0)
+				flySub.Text = "Normal run • fresh seed"
+				switchBtn.Visible = false
+				hubBtn.Size = UDim2.fromScale(0.485, 1)
+				hubBtn.Position = UDim2.fromScale(0.515, 0)
+			end
+
 			if type(res.racePlacementBonus) == "number" and res.racePlacementBonus > 0 then
 				headerTitle.Text = "RACE COMPLETE — PODIUM RESULTS!"
 				highlightBadge.Visible = true
 				highlightBadge.BackgroundColor3 = C.GOLD
 				highlightBadge.Text = string.format(
-					"🏆 RACE PLACEMENT BONUS: +%s RUBBLE!",
-					UiTheme.formatNumber(res.racePlacementBonus)
+					"🏆 RACE PLACEMENT BONUS: %s!",
+					UiTheme.formatRubbleDelta(res.racePlacementBonus)
 				)
 				flyTitle.Text = "REMATCH"
 			elseif res.isNewPB == true then
@@ -796,10 +900,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			elseif bestHit >= 20 then
 				highlightBadge.Visible = true
 				highlightBadge.BackgroundColor3 = C.ORANGE
-				highlightBadge.Text = string.format(
-					"★ BEST STRUCTURE HIT: +%s RUBBLE!",
-					UiTheme.formatNumber(bestHit)
-				)
+				highlightBadge.Text =
+					string.format("★ BEST STRUCTURE HIT: %s!", UiTheme.formatRubbleDelta(bestHit))
 			else
 				highlightBadge.Visible = false
 			end
@@ -810,18 +912,18 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				then summary.coresDestroyed
 				else 0
 			distRight.Text = string.format(
-				"%sm  (+%s R)",
+				"%sm  (%s)",
 				UiTheme.formatNumber(dist),
-				UiTheme.formatNumber(distRubble)
+				UiTheme.formatRubbleDelta(distRubble)
 			)
 			dmgLeft.Text = string.format("Damage Dealt (Max Chain %dx)", maxChain)
 			dmgRight.Text = string.format(
-				"%s  (+%s R)",
+				"%s  (%s)",
 				UiTheme.formatNumber(dmg),
-				UiTheme.formatNumber(dmgRubble)
+				UiTheme.formatRubbleDelta(dmgRubble)
 			)
 			coresRight.Text =
-				string.format("%d Cores • +%s R", coresSmashed, UiTheme.formatNumber(pickups))
+				string.format("%d Cores • %s", coresSmashed, UiTheme.formatRubbleDelta(pickups))
 
 			local condMult = if profile ~= nil
 					and type(profile.CondemnMultiplier) == "number"
@@ -836,7 +938,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				else dist
 			local nextGoal = if bestD < 1000 then 1000 elseif bestD < 5000 then 5000 else 10000
 			local rewardName = if nextGoal == 1000
-				then "+150 R Badge"
+				then "+150 RBL Badge"
 				elseif nextGoal == 5000 then "Neon Trail"
 				else "Apex Legend"
 			milestoneLbl.Text = string.format(
@@ -847,13 +949,22 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			)
 			milestoneBarFill.Size = UDim2.fromScale(math.clamp(bestD / nextGoal, 0, 1), 1)
 
-			-- 2x THIS RUN shown ONLY on genuinely standout runs (new PB after Run 1 or >1.5x recent avg, Row 52)
+			-- Fix Pass 4 rows 9/10: 2x THIS RUN shown ONLY on genuinely standout
+			-- runs, its bonus is locked to the final post-multiplier total
+			-- (server doubleThisRunBonusRubble), and it stays hidden until the
+			-- odometer count-up below finishes so the numbers always match.
 			local show2x = res.offer2xThisRun == true and finalRubble > 0
-			offerBtn.Visible = show2x
+			local doubleBonus = if type(res.doubleThisRunBonusRubble) == "number"
+				then res.doubleThisRunBonusRubble
+				else finalRubble
+			local doublePrice = if type(res.doubleThisRunPriceRobux) == "number"
+				then res.doubleThisRunPriceRobux
+				else balance.MONETIZATION.prod_2x_this_run.priceRobux
+			doublePrice = UiTheme.getDisplayPriceRobux("prod_2x_this_run", doublePrice)
+			offerBtn.Visible = false
 			if show2x then
 				totalBox.Size = UDim2.fromScale(0.63, 1)
-				offerBtn.Text =
-					string.format("2x (+%s R) • 25 R$", UiTheme.formatNumber(finalRubble))
+				offerBtn.Text = CurrencyFormat.formatDoubleThisRunButton(doubleBonus, doublePrice)
 			else
 				totalBox.Size = UDim2.fromScale(1, 1)
 			end
@@ -891,7 +1002,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			-- Rolling odometer Rubble count-up animation (Row 12)
 			odometerNonce += 1
 			local myOdo = odometerNonce
-			totalRight.Text = "+0 R"
+			totalRight.Text = "+0 RBL"
 			task.spawn(function()
 				local steps = 16
 				for i = 1, steps do
@@ -900,14 +1011,17 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					end
 					local eased = 1 - ((1 - (i / steps)) ^ 2)
 					local val = math.floor(finalRubble * eased + 0.5)
-					totalRight.Text = string.format("+%s R", UiTheme.formatNumber(val))
+					totalRight.Text = UiTheme.formatRubbleDelta(val)
 					if callbacks.onOdometerTick ~= nil and (i % 2 == 1) then
 						callbacks.onOdometerTick()
 					end
 					task.wait(0.04)
 				end
 				if odometerNonce == myOdo then
-					totalRight.Text = string.format("+%s R", UiTheme.formatNumber(finalRubble))
+					totalRight.Text = UiTheme.formatRubbleDelta(finalRubble)
+					if show2x and backdrop.Visible then
+						offerBtn.Visible = true
+					end
 				end
 			end)
 		end,

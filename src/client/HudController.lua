@@ -49,9 +49,15 @@ local onMusicMuteToggle: (() -> boolean)? = nil
 local onOdometerTickCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
 local onAbortRunCb: (() -> ())? = nil
+local onPurchaseHookCb: ((string) -> ())? = nil
+local screenGuiRef: ScreenGui? = nil
 
 function HudController.setAbortRunHook(onAbort: () -> ())
 	onAbortRunCb = onAbort
+end
+
+function HudController.setPurchaseHook(onPurchase: (string) -> ())
+	onPurchaseHookCb = onPurchase
 end
 
 local function updateSettingsVisibility(visible: boolean)
@@ -120,6 +126,7 @@ function HudController.init()
 	screen.Name = "DemolitionDayHUD"
 	screen.ResetOnSpawn = false
 	screen.IgnoreGuiInset = true
+	screenGuiRef = screen
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
 
@@ -371,6 +378,20 @@ function HudController.init()
 			updateSettingsVisibility(true)
 			startRunEv:FireServer({ isCotD = false })
 		end,
+		-- Fix Pass 4 row 21: unaffordable Garage taps land on RUBBLE PACKS.
+		onNeedMoreRubble = function()
+			if shop ~= nil then
+				shop.setVisible(false)
+			end
+			updateSettingsVisibility(true)
+			if hub ~= nil then
+				hub.setVisible(true)
+				if latestState ~= nil then
+					hub.refresh(latestState)
+				end
+				hub.openShopPacks()
+			end
+		end,
 		onSelectLoadout = function(slotIndex: number)
 			task.spawn(function()
 				local ok, res = pcall(function()
@@ -457,7 +478,10 @@ function HudController.init()
 						then tostring(res.data.rubbleGranted or 0)
 						else "0"
 					HudController.showServerCallout(
-						string.format("CODE REDEEMED! +%s RUBBLE!", grant)
+						string.format(
+							"CODE REDEEMED! %s!",
+							UiTheme.formatRubbleDelta(tonumber(grant) or 0)
+						)
 					)
 				else
 					local reason = if type(res) == "table" then tostring(res.reason) else "invalid"
@@ -473,9 +497,9 @@ function HudController.init()
 				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
 					HudController.showServerCallout(
 						string.format(
-							"DAY %d REWARD CLAIMED! +%s RUBBLE!",
+							"DAY %d REWARD CLAIMED! %s!",
 							math.floor((res.data.day :: number?) or 1),
-							UiTheme.formatNumber((res.data.rubble :: number?) or 0)
+							UiTheme.formatRubbleDelta((res.data.rubble :: number?) or 0)
 						)
 					)
 				else
@@ -524,6 +548,19 @@ function HudController.init()
 			HudController.showServerCallout(msg)
 		end,
 	})
+
+	-- Fix Pass 4 row 23: pull live Robux prices in the background; refresh
+	-- surfaces when any price arrives so labels update without a restart.
+	UiTheme.refreshLivePrices(function()
+		if latestState ~= nil then
+			if hub ~= nil then
+				hub.refresh(latestState)
+			end
+			if shop ~= nil then
+				shop.refresh(latestState)
+			end
+		end
+	end)
 end
 
 function HudController.openHubDrawer(drawerName: string)
@@ -543,7 +580,12 @@ function HudController.onStateSync(state: { [string]: any })
 	end
 end
 
-function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
+function HudController.setInFlight(
+	inFlight: boolean,
+	isFirstRun: boolean?,
+	isCotD: boolean?,
+	isLoaner: boolean?
+)
 	isFlying = inFlight
 	if inFlight then
 		isSpectating = false
@@ -553,6 +595,7 @@ function HudController.setInFlight(inFlight: boolean, isFirstRun: boolean?)
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
+			runHud.setModePill(isCotD == true, isLoaner)
 			runHud.showIgnitionBeat(isFirstRun)
 		end
 		if hub ~= nil then
@@ -601,7 +644,13 @@ function HudController.showGateToast(gateText: string)
 	end
 end
 
-function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> (), curDist: number?)
+function HudController.showEmergencyRefuel(
+	isCotD: boolean,
+	onDone: () -> (),
+	curDist: number?,
+	curChain: number?,
+	endReason: string?
+)
 	-- v2.3 Row 23/24: Hide flight HUD and Settings gear behind Emergency Refuel modal
 	if runHud ~= nil then
 		runHud.setVisible(false)
@@ -613,10 +662,60 @@ function HudController.showEmergencyRefuel(isCotD: boolean, onDone: () -> (), cu
 				and type(latestState.profile.BestDistance) == "number"
 			then latestState.profile.BestDistance
 			else 0
-		runEnd.showEmergencyRefuel(isCotD, onDone, curDist, bestDist)
+		runEnd.showEmergencyRefuel(isCotD, onDone, curDist, bestDist, curChain, endReason)
 	else
 		onDone()
 	end
+end
+
+-- Fix Pass 4 row 25: celebratory purchase VFX (gold confetti burst) + chime
+-- hook (registered by ClientBootstrap) whenever a Robux purchase completes.
+function HudController.showPurchaseCelebration(itemName: string)
+	if onPurchaseHookCb ~= nil then
+		onPurchaseHookCb(itemName)
+	end
+	HudController.showServerCallout("PURCHASE COMPLETE! " .. itemName)
+	local screen = screenGuiRef
+	if screen == nil then
+		return
+	end
+	local C = UiTheme.COLORS
+	local burst = Instance.new("Frame")
+	burst.Name = "PurchaseCelebrationBurst"
+	burst.Size = UDim2.fromOffset(280, 110)
+	burst.AnchorPoint = Vector2.new(0.5, 0)
+	burst.Position = UDim2.new(0.5, 0, 0, UiTheme.getSafeTopInset() + 96)
+	burst.BackgroundTransparency = 1
+	burst.ZIndex = 40
+	burst.Parent = screen
+	for i = 1, 14 do
+		local piece = Instance.new("Frame")
+		piece.Name = "Confetti_" .. tostring(i)
+		piece.Size = UDim2.fromOffset(8, 12)
+		piece.Position = UDim2.fromOffset(128 + (i - 7) * 16, 18)
+		piece.Rotation = (i * 37) % 70 - 35
+		piece.BackgroundColor3 = if i % 3 == 0
+			then C.GOLD
+			elseif i % 3 == 1 then C.CYAN
+			else C.ORANGE
+		piece.BorderSizePixel = 0
+		piece.ZIndex = 41
+		piece.Parent = burst
+		UiTheme.addCorner(piece, 2)
+		TweenService:Create(
+			piece,
+			TweenInfo.new(0.9 + (i % 4) * 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{
+				Position = UDim2.fromOffset(128 + (i - 7) * 34, 78 + (i % 3) * 10),
+				BackgroundTransparency = 1,
+			}
+		):Play()
+	end
+	task.delay(1.6, function()
+		if burst.Parent ~= nil then
+			burst:Destroy()
+		end
+	end)
 end
 
 function HudController.onFlightTick(state: { [string]: any })

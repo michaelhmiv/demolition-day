@@ -147,7 +147,20 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			})
 		end
 	end
+	local hubPlayers: { { userId: number, name: string, bestDistance: number } } = {}
+	for uid, other in core.sessions do
+		table.insert(hubPlayers, {
+			userId = uid,
+			name = other.name,
+			bestDistance = if type(other.profile.BestDistance) == "number"
+				then other.profile.BestDistance
+				else 0,
+		})
+	end
+
 	return {
+		userId = userId,
+		hubPlayers = hubPlayers,
 		profile = sess.profile,
 		courseIndex = sess.courseIndex,
 		runNonce = sess.runNonce,
@@ -575,6 +588,25 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "ImpactResolved", res)
+		-- Fix Pass 4 rows 4/7: a fatal impact ends the run here, between
+		-- FlightTicks — deliver the terminal event immediately (suppressed
+		-- in races) so the Emergency Refuel prompt can never be lost.
+		if type(res) == "table" and res.ended == true then
+			local awaiting = res.awaitingContinue == true and activeRaceByUser[player.UserId] == nil
+			serverEvent:FireClient(player, "RunEnded", {
+				ended = true,
+				awaitingContinue = awaiting,
+				endReason = res.endReason,
+				distance = res.distance,
+				chainMultiplier = res.chainMultiplier,
+				damageDealt = res.damageDealt,
+				fuel = res.fuel,
+				integrity = res.integrity,
+				isCotD = res.isCotD,
+				isLoaner = res.isLoaner,
+				modePill = res.modePill,
+			})
+		end
 		flushCallouts(serverEvent)
 	end)
 
@@ -804,6 +836,16 @@ function GameServer.start()
 				HubBuilder.triggerFrenzyCelebration()
 			end
 			if buyer ~= nil and outcome.granted then
+				local grantedItem = balance.MONETIZATION[matchedItemId :: string]
+				serverEvent:FireClient(buyer, "PurchaseCompleted", {
+					itemId = matchedItemId,
+					itemName = if grantedItem ~= nil
+						then grantedItem.name
+						else tostring(matchedItemId),
+					rubbleGranted = outcome.rubbleGranted,
+					triggeredFrenzy = outcome.triggeredFrenzy,
+					triggeredRefuel = outcome.triggeredRefuel,
+				})
 				Telemetry.logEconomyEvent(
 					buyer,
 					"purchase_" .. matchedItemId,

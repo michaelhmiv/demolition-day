@@ -255,6 +255,12 @@ function AudioController.playGateShatter()
 	playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.2)
 end
 
+-- Fix Pass 4 row 25: celebratory purchase chime (bright gate chime + pickup).
+function AudioController.playPurchaseChime()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.45)
+	playOneShot(AudioController.SOUND_IDS.pickup, 0.45, 1.6)
+end
+
 function AudioController.playOdometerTick()
 	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.25, 1.4)
 end

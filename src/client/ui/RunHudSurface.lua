@@ -39,6 +39,7 @@ export type RunHudHandle = {
 	showContractToast: (string, number) -> (),
 	showGateToast: (string) -> (),
 	showIgnitionBeat: (boolean?) -> (),
+	setModePill: (boolean, boolean?) -> (),
 	setMinimalMode: (boolean) -> (),
 	showLaunchReady: (boolean) -> (),
 	showSpectate: (string, number, number) -> (),
@@ -290,7 +291,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	rubblePill.Position = UDim2.new(0.58, 0, 0, 8)
 	rubblePill.BackgroundColor3 = Color3.fromRGB(64, 48, 12)
 	rubblePill.Font = UiTheme.FONT_DISPLAY
-	rubblePill.Text = "+0 R"
+	rubblePill.Text = "+0 RBL"
 	rubblePill.TextColor3 = C.GOLD
 	rubblePill.TextSize = 13
 	rubblePill.TextScaled = true
@@ -304,7 +305,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	frenzyBadge.Name = "FrenzyMiniBadge"
 	frenzyBadge.Size = UDim2.fromOffset(92, 20)
 	frenzyBadge.Position = UDim2.new(0.58, 0, 0, topY + 42)
-	frenzyBadge.BackgroundColor3 = C.PURPLE
+	frenzyBadge.BackgroundColor3 = C.ORANGE_HEADER -- Fix Pass 4 row 22: purple reserved for Robux buttons
 	frenzyBadge.Font = UiTheme.FONT_DISPLAY
 	frenzyBadge.Text = "⚡ 2x FRENZY"
 	frenzyBadge.TextColor3 = C.GOLD
@@ -331,6 +332,39 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	UiTheme.addCorner(distPill, 8)
 	UiTheme.addStroke(distPill, C.BORDER_SUBTLE, 1.5)
 	UiTheme.addTextStroke(distPill, 2)
+
+	-- Fix Pass 4 rows 5/6: persistent mode pill so Daily Course (loaner,
+	-- Emergency Refuel disabled) can never be a silent trap.
+	local modePill = Instance.new("TextLabel")
+	modePill.Name = "ModePill"
+	modePill.Size = UDim2.new(0.26, 0, 0, 20)
+	modePill.Position = UDim2.new(0.02, 0, 0, topY + 64)
+	modePill.BackgroundColor3 = C.CARD_DARK
+	modePill.BackgroundTransparency = 0.22
+	modePill.Font = UiTheme.FONT_DISPLAY
+	modePill.Text = "NORMAL RUN"
+	modePill.TextColor3 = C.CYAN
+	modePill.TextSize = 11
+	modePill.TextScaled = true
+	modePill.ZIndex = 5
+	modePill.Parent = root
+	UiTheme.addCorner(modePill, 8)
+	local modePillStroke = UiTheme.addStroke(modePill, C.CYAN, 1.5)
+	UiTheme.addTextStroke(modePill, 1.5)
+
+	local function applyModePill(isCotD: boolean, isLoaner: boolean?)
+		if isCotD then
+			modePill.Text = if isLoaner == false then "DAILY COURSE" else "DAILY COURSE • LOANER"
+			modePill.BackgroundColor3 = C.ORANGE_DARK
+			modePill.TextColor3 = C.GOLD
+			modePillStroke.Color = C.GOLD
+		else
+			modePill.Text = "NORMAL RUN"
+			modePill.BackgroundColor3 = C.CARD_DARK
+			modePill.TextColor3 = C.CYAN
+			modePillStroke.Color = C.CYAN
+		end
+	end
 
 	-- Slim Top-Right Live Race Standings Pill (Row 29)
 	local standingsPill = Instance.new("TextLabel")
@@ -960,8 +994,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			end
 			toastNonce += 1
 			local myNonce = toastNonce
-			contractToastText.Text =
-				string.format("CONTRACT COMPLETE: %s (+%s R!)", label, UiTheme.formatNumber(reward))
+			contractToastText.Text = string.format(
+				"CONTRACT COMPLETE: %s (%s!)",
+				label,
+				UiTheme.formatRubbleDelta(reward)
+			)
 			contractToast.Position = UDim2.new(0.5, 0, 0, topY + 26)
 			contractToast.Visible = true
 			TweenService:Create(
@@ -993,6 +1030,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					contractToast.BackgroundColor3 = C.GREEN_DARK
 				end
 			end)
+		end,
+		setModePill = function(isCotD: boolean, isLoaner: boolean?)
+			applyModePill(isCotD, isLoaner)
 		end,
 		showIgnitionBeat = function(isFirstRun: boolean?)
 			lastThemeId = ""
@@ -1097,7 +1137,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				then state.estimatedRubble
 				else 0
 			scoreValue.Text = UiTheme.formatNumber(dmg)
-			rubblePill.Text = "+" .. UiTheme.formatNumber(estR) .. " R"
+			rubblePill.Text = UiTheme.formatRubbleDelta(estR)
 
 			-- Integrated speed on Distance pill + clean speed bar on THROTTLE (v2.3 Row 112/118/119/123)
 			local dist = if type(state.distance) == "number" then state.distance else 0
@@ -1125,6 +1165,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			end
 
 			frenzyBadge.Visible = state.frenzyActive == true
+			applyModePill(state.isCotD == true, state.isLoaner == true)
 			glideBadge.Visible = state.glidingEmpty == true
 
 			-- Theme transition subtle subtitle (v2.3 Row 115)

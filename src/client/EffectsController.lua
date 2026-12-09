@@ -13,6 +13,8 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
+local CurrencyFormat =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 
 local EffectsController = {}
 
@@ -518,7 +520,7 @@ function EffectsController.spawnImpactVfx(
 		spawnRoadScorch(pos)
 		spawnComicStarburst(
 			pos,
-			string.format("KABOOM! +%d R", rubbleGain),
+			"KABOOM! " .. CurrencyFormat.formatRubbleDelta(rubbleGain),
 			Color3.fromRGB(252, 200, 32),
 			Color3.fromRGB(255, 255, 255)
 		)
@@ -526,7 +528,7 @@ function EffectsController.spawnImpactVfx(
 		spawnRoadScorch(pos)
 		spawnComicStarburst(
 			pos,
-			string.format("BOOM! +%d R", rubbleGain),
+			"BOOM! " .. CurrencyFormat.formatRubbleDelta(rubbleGain),
 			Color3.fromRGB(246, 98, 24),
 			Color3.fromRGB(255, 248, 210)
 		)
@@ -556,8 +558,8 @@ function EffectsController.spawnImpactVfx(
 				pendingRubbleChain = 1
 				if sum > 0 and pPos ~= nil then
 					local label = if cMult > 1
-						then string.format("+%d R (%dx)", sum, cMult)
-						else string.format("+%d R", sum)
+						then string.format("%s (%dx)", CurrencyFormat.formatRubbleDelta(sum), cMult)
+						else CurrencyFormat.formatRubbleDelta(sum)
 					local col = if mId == "glass"
 						then Color3.fromRGB(235, 248, 255)
 						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(
@@ -619,7 +621,7 @@ function EffectsController.spawnPickupPopup(localPos: { number }, kind: string, 
 	else
 		EffectsController.spawnPopup(
 			pos,
-			string.format("+%d RUBBLE", math.floor(applied + 0.5)),
+			CurrencyFormat.formatRubbleDelta(applied),
 			Color3.fromRGB(250, 204, 21),
 			1.15
 		)

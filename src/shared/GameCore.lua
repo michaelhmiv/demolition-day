@@ -10,6 +10,7 @@
 ]]
 
 local balance = require("./balance")
+local CurrencyFormat = require("./CurrencyFormat")
 local CanyonGenerator = require("./CanyonGenerator")
 local MetaSystem = require("./MetaSystem")
 local Monetization = require("./Monetization")
@@ -260,6 +261,7 @@ function GameCore.handleStartRun(
 			isFirstRun = run.isFirstRun,
 			isCotD = run.isCotD,
 			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner),
 			maxFuel = run.maxFuel,
 			maxIntegrity = run.maxIntegrity,
 			gates = gates,
@@ -301,16 +303,43 @@ function GameCore.handleFlightIntent(
 	end
 
 	local run = session.activeRun
-	if run == nil or run.ended then
+	if run == nil then
 		return false, "no_active_run", nil
 	end
 
-	RunCore.step(run, dt, {
-		steerX = payload.steerX,
-		steerY = payload.steerY,
-		throttle = payload.throttle,
-		airBrake = payload.airBrake == true,
-	})
+	-- Fix Pass 4 rows 4/7: a fatal Hull impact can end the run between ticks
+	-- via handleReportImpact, before any FlightIntent steps it. Deliver that
+	-- terminal tick exactly once (ended + awaitingContinue + endReason) so
+	-- the client always gets its Emergency Refuel prompt on Hull 0% too —
+	-- previously the next intent was rejected as no_active_run and the
+	-- prompt was silently lost, skipping straight to Run Complete.
+	local isTerminalRedelivery = false
+	if run.ended then
+		if run.terminalTickDelivered == true then
+			return false, "no_active_run", nil
+		end
+		isTerminalRedelivery = true
+	end
+
+	if isTerminalRedelivery then
+		run.stepEvents = {
+			impacts = {},
+			pickups = {},
+			wallBounce = nil,
+			updraftEntered = false,
+			chainDropped = false,
+		}
+	else
+		RunCore.step(run, dt, {
+			steerX = payload.steerX,
+			steerY = payload.steerY,
+			throttle = payload.throttle,
+			airBrake = payload.airBrake == true,
+		})
+	end
+	if run.ended then
+		run.terminalTickDelivered = true
+	end
 
 	-- Note (v2.2 Row 1): Per-core shatter banners removed to prevent HUD spam.
 	-- ServerCallouts are reserved for rare milestones (Server Record, Server King, Frenzy, CONDEMN, Race Winner).
@@ -487,6 +516,9 @@ function GameCore.handleFlightIntent(
 			ended = run.ended,
 			endReason = run.endReason,
 			awaitingContinue = run.awaitingContinue,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner),
 		}
 end
 
@@ -543,8 +575,13 @@ function GameCore.handleReportImpact(
 			fuel = run.fuel,
 			integrity = run.integrity,
 			damageDealt = run.damageDealt,
+			distance = run.distance,
 			ended = run.ended,
 			endReason = run.endReason,
+			awaitingContinue = run.awaitingContinue,
+			isCotD = run.isCotD,
+			isLoaner = run.isLoaner,
+			modePill = CurrencyFormat.modePillLabel(run.isCotD, run.isLoaner),
 		}
 end
 
@@ -663,6 +700,15 @@ function GameCore.handleSettleRun(
 			isNewPB = metaResult.isNewPB,
 			pbDistanceDelta = metaResult.pbDistanceDelta,
 			offer2xThisRun = metaResult.offer2xThisRun,
+			-- Fix Pass 4 rows 9/10: bonus locked to the final post-multiplier
+			-- total so the button and the TOTAL RUBBLE line always agree.
+			doubleThisRunBonusRubble = CurrencyFormat.computeDoubleThisRunBonus(
+				summary.finalRubble
+			),
+			doubleThisRunPriceRobux = balance.MONETIZATION.prod_2x_this_run.priceRobux,
+			isCotD = summary.isCotD,
+			isLoaner = summary.isCotD,
+			modePill = CurrencyFormat.modePillLabel(summary.isCotD, summary.isCotD),
 			contractCompletions = metaResult.contractCompletions,
 			cotdThresholdReward = metaResult.cotdThresholdReward,
 			newMilestones = metaResult.newMilestones,

@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local balance = require(Shared:WaitForChild("balance"))
 local LaneLayout = require(Shared:WaitForChild("LaneLayout"))
 local Version = require(Shared:WaitForChild("Version"))
 
@@ -15,6 +16,7 @@ local AudioController = require(script.Parent.AudioController)
 local EffectsController = require(script.Parent.EffectsController)
 local FlightController = require(script.Parent.FlightController)
 local HudController = require(script.Parent.HudController)
+local UiTheme = require(script.Parent.ui.UiTheme)
 
 local requestStateFn = Remotes:WaitForChild("RequestState") :: RemoteFunction
 local settleRunEv = Remotes:WaitForChild("SettleRun") :: RemoteEvent
@@ -30,6 +32,14 @@ FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
 HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
+HudController.setPurchaseHook(function(_itemName: string)
+	AudioController.playPurchaseChime()
+end)
+UiTheme.setPurchaseFinishedHook(function(itemId: string, _purchased: boolean)
+	local item = balance.MONETIZATION[itemId]
+	HudController.showPurchaseCelebration(if item ~= nil then item.name else itemId)
+end)
+-- (UiTheme connects PromptGamePassPurchaseFinished and routes it to the hook above.)
 HudController.setAbortRunHook(function()
 	if activeRunId ~= nil then
 		local abortId = activeRunId
@@ -54,6 +64,39 @@ local function pullStateSnapshot()
 		end)
 		if ok and type(res) == "table" and res.ok and type(res.state) == "table" then
 			HudController.onStateSync(res.state)
+		end
+	end)
+end
+
+-- Fix Pass 4 rows 4/7: one shared terminal path for FlightTick-ended and
+-- the dedicated RunEnded event (Hull death via ReportImpact). The
+-- activeRunId guard makes duplicate deliveries harmless.
+local function handleRunEnded(payload: any)
+	if type(payload) ~= "table" or payload.ended ~= true or activeRunId == nil then
+		return
+	end
+	local finishedId = activeRunId
+	local awaitingContinue = payload.awaitingContinue == true
+	local wasCotD = if type(payload.isCotD) == "boolean"
+		then payload.isCotD == true
+		else activeRunIsCotD
+	local wasRace = activeRunIsRace or payload.isRace == true
+	activeRunId = nil
+	activeRunIsRace = false
+	AudioController.setInFlight(false)
+	FlightController.onRunCrashBeat()
+	local curDist = if type(payload.distance) == "number" then payload.distance else 0
+	local curChain = if type(payload.chainMultiplier) == "number"
+		then payload.chainMultiplier
+		else 1
+	local endReason = if type(payload.endReason) == "string" then payload.endReason else ""
+	task.delay(0.5, function()
+		if awaitingContinue and not wasCotD and not wasRace then
+			HudController.showEmergencyRefuel(false, function()
+				settleRunEv:FireServer({ runId = finishedId })
+			end, curDist, curChain, endReason)
+		else
+			settleRunEv:FireServer({ runId = finishedId })
 		end
 	end)
 end
@@ -87,7 +130,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.clearGhost()
 		end
 		AudioController.setInFlight(true)
-		HudController.setInFlight(true, payload.isFirstRun == true)
+		HudController.setInFlight(
+			true,
+			payload.isFirstRun == true,
+			payload.isCotD == true,
+			payload.isLoaner == true
+		)
 	elseif kind == "FlightTick" then
 		FlightController.onFlightTick(payload)
 		HudController.onFlightTick(payload)
@@ -113,27 +161,8 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.checkDistanceGates(payload.distance)
 			EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
 		end
-		if payload.ended == true and activeRunId ~= nil then
-			local finishedId = activeRunId
-			local awaitingContinue = payload.awaitingContinue == true
-			local wasCotD = activeRunIsCotD
-			local wasRace = activeRunIsRace
-			activeRunId = nil
-			activeRunIsRace = false
-			AudioController.setInFlight(false)
-			FlightController.onRunCrashBeat()
-			-- 0.5-second dramatic crash/engine-out beat before Run Complete / Refuel prompt
-			-- Strictly disable Emergency Refuel in CotD & all Races (Row 30)
-			local curDist = if type(payload.distance) == "number" then payload.distance else 0
-			task.delay(0.5, function()
-				if awaitingContinue and not wasCotD and not wasRace then
-					HudController.showEmergencyRefuel(false, function()
-						settleRunEv:FireServer({ runId = finishedId })
-					end, curDist)
-				else
-					settleRunEv:FireServer({ runId = finishedId })
-				end
-			end)
+		if payload.ended == true then
+			handleRunEnded(payload)
 		end
 	elseif kind == "ImpactResolved" then
 		if type(payload.outcome) == "table" then
@@ -202,6 +231,13 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				if type(payload.reward) == "number" then payload.reward else 0
 			)
 		end
+	elseif kind == "RunEnded" then
+		handleRunEnded(payload)
+	elseif kind == "PurchaseCompleted" then
+		local itemName = if type(payload.itemName) == "string"
+			then payload.itemName
+			else tostring(payload.itemId or "Item")
+		HudController.showPurchaseCelebration(itemName)
 	elseif kind == "RunSettled" then
 		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()

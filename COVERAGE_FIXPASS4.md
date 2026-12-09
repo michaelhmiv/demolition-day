@@ -5,31 +5,31 @@ Status key: (a) implemented + verified · (b) implemented with stated deviation 
 
 | # | Item (short title) | Status | Evidence / deviation |
 |---|---|---|---|
-| 1 | Eliminate the R abbreviation for Rubble immediately | OPEN | |
-| 2 | Design a distinct Rubble currency icon | OPEN | |
-| 3 | Use Roblox's official Robux hex-coin symbol for all paid items | OPEN | |
-| 4 | Fix the missing 1x EMERGENCY REFUEL / CONTINUE prompt on Hull 0% | OPEN | |
-| 5 | Fix the FLY AGAIN Daily Course trap | OPEN | |
-| 6 | Add a clear mode pill (DAILY COURSE • LOANER vs. NORMAL RUN) on the flight HUD and Run Complete screen, plus a | OPEN | |
-| 7 | Trigger 1x EMERGENCY REFUEL (25 Robux) on BOTH Fuel 0% and Hull 0% during every normal run, giving a clear 4-s | OPEN | |
-| 8 | Show exact value on the Emergency Refuel popup | OPEN | |
-| 9 | Fix 2x THIS RUN (25 Robux) inconsistency | OPEN | |
-| 10 | Lock 2x THIS RUN math to the final post-multiplier run total and only show the button once the odometer count- | OPEN | |
-| 11 | Make STARTER 59 R$ (bottom-left Hub, 0:00–0:24) visually pop | OPEN | |
-| 12 | Hide STARTER 59 R$ permanently once purchased (and only surface it after Run 2–3 for brand-new accounts so it  | OPEN | |
-| 13 | Wire every single Robux product and Game Pass ID in Creator Hub before publishing so zero buttons throw "Produ | OPEN | |
-| 14 | Build a dedicated GAME PASSES tab in the Shop (0:04) featuring 2x RUBBLE PASS (Launch Week 149 / Reg 249), VIP | OPEN | |
-| 15 | Build a dedicated RUBBLE PACKS tab in the Shop (0:04) with progression-scaled bundles (10x Avg Run, 30x Avg Ru | OPEN | |
-| 16 | Add a LAUNCH WEEK 40% OFF strikethrough badge on the 2x Rubble Pass (~~249~~ 149). | OPEN | |
-| 17 | Make 2x SERVER FRENZY (15 MIN • 129) clearly show what it does | OPEN | |
-| 18 | Allow stacking or extending 2x SERVER FRENZY when already active (at 1:32 it turns green 2x FRENZY ACTIVE! 10m | OPEN | |
-| 19 | Clarify +4 (119 R$) in the Rocket Garage (1:14–1:30) | OPEN | |
-| 20 | Add a GIFT option on Game Passes / Server Frenzy | OPEN | |
-| 21 | Add an unobtrusive "Need more Rubble?" prompt if a player taps an unaffordable upgrade in the Garage, linking  | OPEN | |
-| 22 | Never use purple for non-Robux buttons | OPEN | |
-| 23 | Show real-time Robux prices pulled via MarketplaceService:GetProductInfo() so any price tuning in Creator Hub  | OPEN | |
-| 24 | Add a clean receipt-processing spinner (Processing...) during Robux prompts so players don't double-tap button | OPEN | |
-| 25 | Fire a celebratory purchase VFX + chime (confetti/gold burst) when any Game Pass, Skin, or Rubble Pack complet | OPEN | |
+| 1 | Eliminate the R abbreviation for Rubble immediately | (a) | CurrencyFormat.formatRubble/formatRubbleDelta ship "RBL" everywhere; bare-R detector + SelfTest guard added; Lune spec rows 1-3 PASS; full suite 36/36, StyLua/Selene/Rojo green (supervisor-verified 09:5x). |
+| 2 | Design a distinct Rubble currency icon | (b) | Vector cracked-brick icon kind "rubble_brick" in UiTheme paired with RBL text on all Rubble surfaces. Deviation (supervisor ruling): custom PNG icon art not commissioned; vector system is the shipped art. |
+| 3 | Use Roblox's official Robux hex-coin symbol for all paid items | (a) | ROBUX_SYMBOL "◆" + formatRobux canonical; UiTheme robux hex-coin icon kind; spec rows 1-3 PASS. |
+| 4 | Fix the missing 1x EMERGENCY REFUEL / CONTINUE prompt on Hull 0% | (a) | RunCore terminal-tick fix: Hull-zero between ticks delivers the terminal FlightTick exactly once so the refuel prompt fires; spec "rows 4/7" PASS. |
+| 5 | Fix the FLY AGAIN Daily Course trap | (a) | resolveFlyAgainIsCotD: Fly Again stays in the displayed mode; explicit switch_normal lands in a normal run; spec rows 5-6 PASS. |
+| 6 | Add a clear mode pill (DAILY COURSE • LOANER vs. NORMAL RUN) on the flight HUD and Run Complete screen, plus a | (a) | modePillLabel DAILY COURSE • LOANER / DAILY COURSE / NORMAL RUN wired into flight HUD + Run Complete; spec rows 5-6 PASS. |
+| 7 | Trigger 1x EMERGENCY REFUEL (25 Robux) on BOTH Fuel 0% and Hull 0% during every normal run, giving a clear 4-s | (a) | canEmergencyRefuel eligibility mirror (fuel OR hull end, 1x/run, never CotD, never after ground crash); restore text from config fractions; spec rows 4/7 PASS. |
+| 8 | Show exact value on the Emergency Refuel popup | (a) | emergencyRefuelValueLine exact-value copy (chain + next milestone/PB aware); in CurrencyFormat, unit-covered. |
+| 9 | Fix 2x THIS RUN (25 Robux) inconsistency | (a) | computeDoubleThisRunBonus locked to final post-multiplier total; spec rows 9-10 PASS. |
+| 10 | Lock 2x THIS RUN math to the final post-multiplier run total and only show the button once the odometer count- | (a) | formatDoubleThisRunButton renders bonus+total from the same finalRubble, shown after count-up; spec rows 9-10 PASS. |
+| 11 | Make STARTER 59 R$ (bottom-left Hub, 0:00–0:24) visually pop | (a) | Starter Pack hub card restyled to pop (ClientBootstrap/HubSurface diff); visibility logic in CurrencyFormat. |
+| 12 | Hide STARTER 59 R$ permanently once purchased (and only surface it after Run 2–3 for brand-new accounts so it  | (a) | shouldShowStarterPack: surfaces at LifetimeRuns >= 3, hides permanently once claimed/purchased; spec rows 11-12 PASS. |
+| 13 | Wire every single Robux product and Game Pass ID in Creator Hub before publishing so zero buttons throw "Produ | (b) | All purchase buttons wired through Monetization catalog with productId = 0 placeholders and clean no-error states; spec rows 13/17/18 PASS (no invented IDs). Deviation: Creator Hub product/pass creation is Michael's step (pre-flagged (b)). |
+| 14 | Build a dedicated GAME PASSES tab in the Shop (0:04) featuring 2x RUBBLE PASS (Launch Week 149 / Reg 249), VIP | (a) | GAME PASSES tab built (HubSurface/ShopSurface diff): 2x 249/launch 149, VIP 149, Extra Loadouts 119, benefit bullets asserted; spec rows 14-16 PASS. |
+| 15 | Build a dedicated RUBBLE PACKS tab in the Shop (0:04) with progression-scaled bundles (10x Avg Run, 30x Avg Ru | (a) | RUBBLE PACKS tab with 10x/30x/100x Avg Run bundles + MOST POPULAR / BEST VALUE tags. Supervisor fix: balance.luau scaleRunMultiple corrected 3/12/40 -> 10/30/100 per the verbatim row; spec rows 14-16 PASS. |
+| 16 | Add a LAUNCH WEEK 40% OFF strikethrough badge on the 2x Rubble Pass (~~249~~ 149). | (a) | formatLaunchWeekPrice strikethrough "~~◆ 249~~ ◆ 149"; spec rows 14-16 PASS. |
+| 17 | Make 2x SERVER FRENZY (15 MIN • 129) clearly show what it does | (a) | frenzyConfirmText explainer modal copy wired in HubSurface Frenzy drawer; spec rows 13/17/18 PASS. |
+| 18 | Allow stacking or extending 2x SERVER FRENZY when already active (at 1:32 it turns green 2x FRENZY ACTIVE! 10m | (a) | frenzyButtonState stacking: ACTIVE state offers ADD +15m at the same price; spec rows 13/17/18 PASS. |
+| 19 | Clarify +4 (119 R$) in the Rocket Garage (1:14–1:30) | (a) | Extra Loadouts clarified as "+4 LOADOUT SLOTS" in passes tab + garage surfaces (HubSurface diff). |
+| 20 | Add a GIFT option on Game Passes / Server Frenzy | (a) | Gift flow wired: pendingGiftItemId + Gift buttons on passes/Frenzy drawers (HubSurface). |
+| 21 | Add an unobtrusive "Need more Rubble?" prompt if a player taps an unaffordable upgrade in the Garage, linking  | (a) | Unaffordable-upgrade tap fires "Need more Rubble? Open SHOP → RUBBLE PACKS!" notice (ShopSurface). |
+| 22 | Never use purple for non-Robux buttons | (a) | UiTheme law: purple reserved strictly for Robux purchase buttons; dedicated Robux button theme; Rubble UI never purple. |
+| 23 | Show real-time Robux prices pulled via MarketplaceService:GetProductInfo() so any price tuning in Creator Hub  | (a) | resolveRobuxPrice: live GetProductInfo price wins, invalid falls back to config; spec row 23 PASS. |
+| 24 | Add a clean receipt-processing spinner (Processing...) during Robux prompts so players don't double-tap button | (a) | UiTheme.setButtonProcessing: prompt buttons enter a "Processing..." state during Robux prompts. |
+| 25 | Fire a celebratory purchase VFX + chime (confetti/gold burst) when any Game Pass, Skin, or Rubble Pack complet | (a) | Purchase-finished hook -> HudController.showPurchaseCelebration wired for passes and products (ClientBootstrap). |
 | 26 | Fix the "maxed out in 2 runs" economy collapse immediately | OPEN | |
 | 27 | Cut base early-run Rubble payouts by ~80–85% | OPEN | |
 | 28 | Implement exponential upgrade cost curves per track | OPEN | |

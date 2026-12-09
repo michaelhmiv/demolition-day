@@ -470,12 +470,12 @@ function MetaSystem.applyRunSummary(
 	local completions = MetaSystem.applyRunToContracts(profile, summary)
 	local newMilestones = MetaSystem.evaluateMilestones(profile)
 
-	-- Conditional "2x This Run" impulse offer (v2.3 Row 229): genuinely standout runs only
-	-- (new PB after Run 1 with meaningful payout, OR >= 1.5x recent average with >= 100 R)
+	-- Conditional "2x This Run" impulse offer (v2.3 Row 229; Fix Pass 4 row 9:
+	-- any genuine new PB after Run 1 qualifies, OR >= 1.5x recent average)
 	local offer2x = false
 	if summary.finalRubble >= 100 then
 		if
-			(isNewPB and (profile.LifetimeRuns or 0) >= 2 and pbDistanceDelta >= 50)
+			(isNewPB and (profile.LifetimeRuns or 0) >= 2)
 			or (
 				recentAvg > 0
 				and summary.finalRubble
