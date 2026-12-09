@@ -1,18 +1,16 @@
 --!strict
 --[[
-	RunEndSurface — Surface 2/4 upgraded for Fix Pass 1 (#34-#42).
+	RunEndSurface — v2.2 Arcade Run Complete & Emergency Refuel (Rows 2, 3, 4, 8, 9, 10, 12, 13, 14).
 
-	- Non-overlapping UIListLayout + UIPadding + UISizeConstraint for 20:9 phones (#34).
-	- Rolling odometer Rubble count-up animation with tick callback (#36).
-	- Biggest-stat highlight badge (PB / Max Chain / Best Structure Hit) (#37).
-	- Active Demolition Contract progress bars directly on card (#38).
-	- 2x THIS RUN (25 R$) right next to Rubble total on standout runs (#39).
-	- 1x EMERGENCY REFUEL (25 R$) 3-second countdown prompt (disabled on CotD) (#40).
-	- UPGRADE READY! badge + pulsing red dot on HUB / UPGRADES (#41).
-	- Subtle darkened/blurred backdrop keeping smoking wreck visible behind modal (#42).
+	- Fixes CONTRACT COMPLETE! Contract (+0 R) bug: reads title/rewardRubble and rejects
+	  any empty/zero-reward placeholder rows (Row 2).
+	- Fixes clipped 3rd contract row: AutomaticSize.Y container capped to the 2 closest-to-completion
+	  active contracts inside UIListLayout/UIPadding, never colliding with CTA buttons (Row 3).
+	- Brightens SKIP (3s) on 1x EMERGENCY REFUEL? and advances immediately on tap via Activated (Row 8).
+	- Pop-in modal entrance + staggered stat rows + rolling odometer count-up (Row 12).
+	- BlurEffect + dimmed backdrop behind both RUN COMPLETE and EMERGENCY REFUEL? (Row 14).
 ]]
 
-local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -47,24 +45,6 @@ local function formatEndReason(reason: any): string
 	return "RUN COMPLETE"
 end
 
-local function setBackdropBlur(enabled: boolean)
-	local existing = Lighting:FindFirstChild("RunEndBlur")
-	if enabled then
-		local blur: BlurEffect
-		if existing ~= nil and existing:IsA("BlurEffect") then
-			blur = existing
-		else
-			blur = Instance.new("BlurEffect")
-			blur.Name = "RunEndBlur"
-			blur.Parent = Lighting
-		end
-		blur.Size = 8
-		blur.Enabled = true
-	elseif existing ~= nil and existing:IsA("BlurEffect") then
-		existing.Enabled = false
-	end
-end
-
 function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): RunEndHandle
 	local C = UiTheme.COLORS
 	local lastWasCotD = false
@@ -75,40 +55,42 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	backdrop.Name = "RunEndSurface"
 	backdrop.Size = UDim2.fromScale(1, 1)
 	backdrop.BackgroundColor3 = C.BG_DARK
-	backdrop.BackgroundTransparency = 0.44 -- keeps smoking wreck visible behind card (#42)
+	backdrop.BackgroundTransparency = 0.34
 	backdrop.Visible = false
 	backdrop.ZIndex = 10
 	backdrop.Parent = parent
 
-	-- 1x EMERGENCY REFUEL (25 R$) 3-second countdown overlay (#40)
+	-- 1x EMERGENCY REFUEL? (25 R$) 3-second countdown overlay (Rows 8, 10, 14)
 	local refuelOverlay = Instance.new("Frame")
 	refuelOverlay.Name = "EmergencyRefuelOverlay"
-	refuelOverlay.Size = UDim2.fromOffset(360, 178)
+	refuelOverlay.Size = UDim2.fromOffset(374, 186)
 	refuelOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
 	refuelOverlay.Position = UDim2.fromScale(0.5, 0.5)
 	refuelOverlay.BackgroundColor3 = C.PANEL_NAVY
 	refuelOverlay.Visible = false
 	refuelOverlay.ZIndex = 24
 	refuelOverlay.Parent = backdrop
-	UiTheme.addCorner(refuelOverlay, 16)
-	UiTheme.addStroke(refuelOverlay, C.ORANGE, 2.5)
+	UiTheme.styleCard(refuelOverlay, C.ORANGE, 16, 2.5)
+	local refuelScale = Instance.new("UIScale")
+	refuelScale.Parent = refuelOverlay
 
 	local refuelTitle = Instance.new("TextLabel")
-	refuelTitle.Size = UDim2.new(1, -24, 0, 28)
+	refuelTitle.Size = UDim2.new(1, -24, 0, 30)
 	refuelTitle.Position = UDim2.fromOffset(12, 12)
 	refuelTitle.BackgroundTransparency = 1
-	refuelTitle.Font = UiTheme.FONT_BOLD
+	refuelTitle.Font = UiTheme.FONT_ARCADE
 	refuelTitle.Text = "1x EMERGENCY REFUEL?"
 	refuelTitle.TextColor3 = C.ORANGE
-	refuelTitle.TextSize = 20
+	refuelTitle.TextSize = 22
 	refuelTitle.ZIndex = 25
 	refuelTitle.Parent = refuelOverlay
+	UiTheme.addTextStroke(refuelTitle, 2.5)
 
 	local refuelSub = Instance.new("TextLabel")
 	refuelSub.Size = UDim2.new(1, -24, 0, 18)
-	refuelSub.Position = UDim2.fromOffset(12, 42)
+	refuelSub.Position = UDim2.fromOffset(12, 46)
 	refuelSub.BackgroundTransparency = 1
-	refuelSub.Font = UiTheme.FONT_MEDIUM
+	refuelSub.Font = UiTheme.FONT_BOLD
 	refuelSub.Text = "Restore +55% Fuel & +50% Hull (Non-qualifying)"
 	refuelSub.TextColor3 = C.TEXT_MUTED
 	refuelSub.TextSize = 12
@@ -117,7 +99,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local refuelBarBg = Instance.new("Frame")
 	refuelBarBg.Size = UDim2.new(1, -32, 0, 10)
-	refuelBarBg.Position = UDim2.fromOffset(16, 68)
+	refuelBarBg.Position = UDim2.fromOffset(16, 72)
 	refuelBarBg.BackgroundColor3 = C.BG_DARK
 	refuelBarBg.ClipsDescendants = true
 	refuelBarBg.ZIndex = 25
@@ -134,112 +116,119 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local refuelBuyBtn = Instance.new("TextButton")
 	refuelBuyBtn.Name = "BuyRefuelButton"
-	refuelBuyBtn.Size = UDim2.new(0.62, -18, 0, 52)
-	refuelBuyBtn.Position = UDim2.fromOffset(16, 96)
-	refuelBuyBtn.BackgroundColor3 = C.ORANGE
-	refuelBuyBtn.Font = UiTheme.FONT_BOLD
+	refuelBuyBtn.Size = UDim2.new(0.60, -18, 0, 54)
+	refuelBuyBtn.Position = UDim2.fromOffset(16, 100)
+	refuelBuyBtn.Font = UiTheme.FONT_DISPLAY
 	refuelBuyBtn.Text = "REFUEL NOW — 25 R$"
 	refuelBuyBtn.TextColor3 = C.TEXT_WHITE
 	refuelBuyBtn.TextSize = 15
 	refuelBuyBtn.ZIndex = 25
 	refuelBuyBtn.Parent = refuelOverlay
-	UiTheme.addCorner(refuelBuyBtn, 12)
-	refuelBuyBtn.MouseButton1Click:Connect(function()
+	UiTheme.styleButton(refuelBuyBtn, C.PURPLE, Color3.fromRGB(224, 184, 255), 12)
+	UiTheme.addTextStroke(refuelBuyBtn, 2)
+	refuelBuyBtn.Activated:Connect(function()
 		UiTheme.promptMonetizationItem("prod_emergency_refuel", callbacks.onNotice)
 	end)
 
+	-- Bright, crisp SKIP button that immediately advances to Run Complete on tap (Row 8)
 	local refuelSkipBtn = Instance.new("TextButton")
 	refuelSkipBtn.Name = "SkipRefuelButton"
-	refuelSkipBtn.Size = UDim2.new(0.34, -10, 0, 52)
-	refuelSkipBtn.Position = UDim2.new(0.64, 0, 0, 96)
-	refuelSkipBtn.BackgroundColor3 = C.CARD_ROW
-	refuelSkipBtn.Font = UiTheme.FONT_BOLD
+	refuelSkipBtn.Size = UDim2.new(0.36, -10, 0, 54)
+	refuelSkipBtn.Position = UDim2.new(0.62, 0, 0, 100)
+	refuelSkipBtn.Font = UiTheme.FONT_DISPLAY
 	refuelSkipBtn.Text = "SKIP (3s)"
-	refuelSkipBtn.TextColor3 = C.TEXT_MUTED
-	refuelSkipBtn.TextSize = 14
+	refuelSkipBtn.TextColor3 = C.TEXT_WHITE
+	refuelSkipBtn.TextSize = 16
 	refuelSkipBtn.ZIndex = 25
 	refuelSkipBtn.Parent = refuelOverlay
-	UiTheme.addCorner(refuelSkipBtn, 12)
+	UiTheme.styleButton(
+		refuelSkipBtn,
+		Color3.fromRGB(54, 72, 102),
+		Color3.fromRGB(210, 228, 252),
+		12
+	)
+	UiTheme.addTextStroke(refuelSkipBtn, 2)
 
-	-- Main Run Complete Modal (#34 non-overlapping UIListLayout + pinned footer)
+	-- Main Run Complete Modal (Row 4 inset-safe, Row 10 tactile depth, Row 12 pop-in)
 	local modal = Instance.new("Frame")
 	modal.Name = "Modal"
-	modal.Size = UDim2.fromScale(0.76, 0.84)
+	modal.Size = UDim2.fromScale(0.76, 0.82)
 	modal.AnchorPoint = Vector2.new(0.5, 0.5)
-	modal.Position = UDim2.fromScale(0.5, 0.53)
+	modal.Position = UDim2.new(0.5, 0, 0.5, math.floor(UiTheme.getSafeTopInset() * 0.35))
 	modal.BackgroundColor3 = C.PANEL_NAVY
-	modal.BackgroundTransparency = 0.08
+	modal.BackgroundTransparency = 0.04
 	modal.ZIndex = 11
 	modal.Parent = backdrop
-	UiTheme.addCorner(modal, 18)
-	UiTheme.addStroke(modal, C.BORDER_SUBTLE, 2)
+	UiTheme.styleCard(modal, C.BORDER_SUBTLE, 18, 2.5)
+	local modalScale = Instance.new("UIScale")
+	modalScale.Parent = modal
 
 	local sizeConstraint = Instance.new("UISizeConstraint")
-	sizeConstraint.MaxSize = Vector2.new(720, 540)
+	sizeConstraint.MaxSize = Vector2.new(720, 520)
 	sizeConstraint.MinSize = Vector2.new(340, 260)
 	sizeConstraint.Parent = modal
 
 	-- Top Header Banner
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 48)
+	header.Size = UDim2.new(1, 0, 0, 50)
 	header.BackgroundColor3 = C.ORANGE_HEADER
 	header.ZIndex = 12
 	header.Parent = modal
 	UiTheme.addCorner(header, 16)
+	UiTheme.addSheen(header, 0.20, 0.22)
+	UiTheme.addBevel(header, C.ORANGE_HEADER, 16)
 
 	local headerTitle = Instance.new("TextLabel")
 	headerTitle.Name = "Title"
 	headerTitle.Size = UDim2.new(1, -24, 1, 0)
 	headerTitle.Position = UDim2.fromOffset(12, 0)
 	headerTitle.BackgroundTransparency = 1
-	headerTitle.Font = UiTheme.FONT_BOLD
+	headerTitle.Font = UiTheme.FONT_ARCADE
 	headerTitle.Text = "RUN COMPLETE — FUEL EMPTY"
 	headerTitle.TextColor3 = C.TEXT_WHITE
-	headerTitle.TextSize = 20
+	headerTitle.TextSize = 22
 	headerTitle.TextScaled = true
 	headerTitle.ZIndex = 13
 	headerTitle.Parent = header
+	UiTheme.addTextStroke(headerTitle, 2.5)
 
-	-- Scrollable auto-layout body between Header (48px) and Pinned CTA Footer (74px) (#34)
+	-- Scrollable auto-layout body between Header (50px) and Pinned CTA Footer (76px) (Row 3)
 	local bodyScroll = Instance.new("ScrollingFrame")
 	bodyScroll.Name = "BodyScroll"
-	bodyScroll.Size = UDim2.new(1, -28, 1, -134)
-	bodyScroll.Position = UDim2.fromOffset(14, 54)
+	bodyScroll.Size = UDim2.new(1, -28, 1, -138)
+	bodyScroll.Position = UDim2.fromOffset(14, 56)
 	bodyScroll.BackgroundTransparency = 1
 	bodyScroll.BorderSizePixel = 0
 	bodyScroll.ScrollBarThickness = 4
 	bodyScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	bodyScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	bodyScroll.ClipsDescendants = true
 	bodyScroll.ZIndex = 12
 	bodyScroll.Parent = modal
 
-	local bodyPadding = Instance.new("UIPadding")
-	bodyPadding.PaddingTop = UDim.new(0, 4)
-	bodyPadding.PaddingBottom = UDim.new(0, 8)
-	bodyPadding.PaddingLeft = UDim.new(0, 6)
-	bodyPadding.PaddingRight = UDim.new(0, 6)
-	bodyPadding.Parent = bodyScroll
+	UiTheme.addPadding(bodyScroll, 4, 6, 10, 6)
 
 	local bodyList = Instance.new("UIListLayout")
 	bodyList.Padding = UDim.new(0, 8)
 	bodyList.SortOrder = Enum.SortOrder.LayoutOrder
 	bodyList.Parent = bodyScroll
 
-	-- Highlight Stat Badge (#37)
+	-- Highlight Stat Badge
 	local highlightBadge = Instance.new("TextLabel")
 	highlightBadge.Name = "HighlightBadge"
 	highlightBadge.LayoutOrder = 1
-	highlightBadge.Size = UDim2.new(1, 0, 0, 28)
+	highlightBadge.Size = UDim2.new(1, 0, 0, 30)
 	highlightBadge.BackgroundColor3 = C.GREEN
-	highlightBadge.Font = UiTheme.FONT_BOLD
+	highlightBadge.Font = UiTheme.FONT_DISPLAY
 	highlightBadge.Text = "NEW PERSONAL BEST!"
 	highlightBadge.TextColor3 = C.TEXT_DARK
-	highlightBadge.TextSize = 14
+	highlightBadge.TextSize = 15
 	highlightBadge.Visible = false
 	highlightBadge.ZIndex = 13
 	highlightBadge.Parent = bodyScroll
 	UiTheme.addCorner(highlightBadge, 8)
+	UiTheme.addSheen(highlightBadge, 0.16, 0.14)
 
 	-- Breakdown rows container
 	local rowsFrame = Instance.new("Frame")
@@ -255,6 +244,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rowsLayout.Parent = rowsFrame
 
+	local statRowFrames: { Frame } = {}
+
 	local function makeRow(order: number, leftText: string): (TextLabel, TextLabel)
 		local row = Instance.new("Frame")
 		row.LayoutOrder = order
@@ -262,6 +253,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		row.BackgroundTransparency = 1
 		row.ZIndex = 12
 		row.Parent = rowsFrame
+		table.insert(statRowFrames, row)
 
 		local left = Instance.new("TextLabel")
 		left.Size = UDim2.fromScale(0.56, 1)
@@ -278,13 +270,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		right.Size = UDim2.fromScale(0.44, 1)
 		right.Position = UDim2.fromScale(0.56, 0)
 		right.BackgroundTransparency = 1
-		right.Font = UiTheme.FONT_BOLD
+		right.Font = UiTheme.FONT_DISPLAY
 		right.Text = "0"
 		right.TextColor3 = C.TEXT_WHITE
-		right.TextSize = 14
+		right.TextSize = 15
 		right.TextXAlignment = Enum.TextXAlignment.Right
 		right.ZIndex = 13
 		right.Parent = row
+		UiTheme.addTextStroke(right, 1.5)
 
 		local div = Instance.new("Frame")
 		div.Size = UDim2.new(1, 0, 0, 1)
@@ -302,11 +295,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local _, pickupsRight = makeRow(3, "Score Pickups Banked")
 	local _, multRight = makeRow(4, "CONDEMN Multiplier")
 
-	-- Total Rubble Row + inline 2x THIS RUN (25 R$) button (#36, #39)
+	-- Total Rubble Row + inline 2x THIS RUN (25 R$) button
 	local totalRow = Instance.new("Frame")
 	totalRow.Name = "TotalRow"
 	totalRow.LayoutOrder = 3
-	totalRow.Size = UDim2.new(1, 0, 0, 48)
+	totalRow.Size = UDim2.new(1, 0, 0, 50)
 	totalRow.BackgroundTransparency = 1
 	totalRow.ZIndex = 12
 	totalRow.Parent = bodyScroll
@@ -317,79 +310,74 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	totalBox.BackgroundColor3 = C.BG_DARK
 	totalBox.ZIndex = 12
 	totalBox.Parent = totalRow
-	UiTheme.addCorner(totalBox, 10)
-	UiTheme.addStroke(totalBox, C.GOLD, 2)
+	UiTheme.styleCard(totalBox, C.GOLD, 10, 2)
 
 	local totalLeft = Instance.new("TextLabel")
 	totalLeft.Size = UDim2.new(0.52, -12, 1, 0)
 	totalLeft.Position = UDim2.fromOffset(12, 0)
 	totalLeft.BackgroundTransparency = 1
-	totalLeft.Font = UiTheme.FONT_BOLD
-	totalLeft.Text = "TOTAL RUBBLE EARNED"
+	totalLeft.Font = UiTheme.FONT_DISPLAY
+	totalLeft.Text = "TOTAL RUBBLE"
 	totalLeft.TextColor3 = C.GOLD
-	totalLeft.TextSize = 15
+	totalLeft.TextSize = 16
 	totalLeft.TextXAlignment = Enum.TextXAlignment.Left
 	totalLeft.ZIndex = 13
 	totalLeft.Parent = totalBox
+	UiTheme.addTextStroke(totalLeft, 2)
 
 	local totalRight = Instance.new("TextLabel")
 	totalRight.Size = UDim2.new(0.46, -12, 1, 0)
 	totalRight.Position = UDim2.fromScale(0.54, 0)
 	totalRight.BackgroundTransparency = 1
-	totalRight.Font = UiTheme.FONT_BOLD
-	totalRight.Text = "+0 RUBBLE"
+	totalRight.Font = UiTheme.FONT_ARCADE
+	totalRight.Text = "+0 R"
 	totalRight.TextColor3 = C.GOLD
-	totalRight.TextSize = 20
+	totalRight.TextSize = 22
 	totalRight.TextXAlignment = Enum.TextXAlignment.Right
 	totalRight.ZIndex = 13
 	totalRight.Parent = totalBox
+	UiTheme.addTextStroke(totalRight, 2.5)
 
 	local offerBtn = Instance.new("TextButton")
 	offerBtn.Name = "Offer2xButton"
 	offerBtn.Size = UDim2.fromScale(0.35, 1)
 	offerBtn.Position = UDim2.fromScale(0.65, 0)
-	offerBtn.BackgroundColor3 = C.PURPLE_DARK
-	offerBtn.Font = UiTheme.FONT_BOLD
+	offerBtn.Font = UiTheme.FONT_DISPLAY
 	offerBtn.Text = "2x RUN (25 R$)"
-	offerBtn.TextColor3 = Color3.fromRGB(240, 220, 255)
-	offerBtn.TextSize = 13
+	offerBtn.TextColor3 = Color3.fromRGB(246, 232, 255)
+	offerBtn.TextSize = 14
 	offerBtn.Visible = false
 	offerBtn.ZIndex = 13
 	offerBtn.Parent = totalRow
-	UiTheme.addCorner(offerBtn, 10)
-	UiTheme.addStroke(offerBtn, Color3.fromRGB(204, 146, 255), 2)
-	offerBtn.MouseButton1Click:Connect(function()
+	UiTheme.styleButton(offerBtn, C.PURPLE, Color3.fromRGB(224, 184, 255), 10)
+	UiTheme.addTextStroke(offerBtn, 2)
+	offerBtn.Activated:Connect(function()
 		UiTheme.promptMonetizationItem("prod_2x_this_run", callbacks.onNotice)
 	end)
 
-	-- Active Demolition Contracts progress bars directly on run-end card (#38)
+	-- Active Demolition Contracts box with AutomaticSize.Y, capped to 2 closest contracts (Rows 2, 3)
 	local contractsBox = Instance.new("Frame")
 	contractsBox.Name = "ContractsProgress"
 	contractsBox.LayoutOrder = 4
-	contractsBox.Size = UDim2.new(1, 0, 0, 86)
+	contractsBox.Size = UDim2.fromScale(1, 0)
+	contractsBox.AutomaticSize = Enum.AutomaticSize.Y
 	contractsBox.BackgroundColor3 = C.CARD_ROW
 	contractsBox.ZIndex = 12
 	contractsBox.Parent = bodyScroll
-	UiTheme.addCorner(contractsBox, 10)
-	UiTheme.addStroke(contractsBox, C.BORDER_SUBTLE, 1)
+	UiTheme.styleCard(contractsBox, C.BORDER_SUBTLE, 10, 1.5)
 
 	local contractsLayout = Instance.new("UIListLayout")
-	contractsLayout.Padding = UDim.new(0, 4)
+	contractsLayout.Padding = UDim.new(0, 5)
 	contractsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	contractsLayout.Parent = contractsBox
 
-	local contractsPad = Instance.new("UIPadding")
-	contractsPad.PaddingTop = UDim.new(0, 6)
-	contractsPad.PaddingBottom = UDim.new(0, 6)
-	contractsPad.PaddingLeft = UDim.new(0, 10)
-	contractsPad.PaddingRight = UDim.new(0, 10)
-	contractsPad.Parent = contractsBox
+	UiTheme.addPadding(contractsBox, 8, 10, 8, 10)
 
-	-- Pinned Bottom CTA Footer (never overlaps body scroll #34)
+	-- Pinned Bottom CTA Footer (never collides with contractsBox — Row 3)
 	local ctaRow = Instance.new("Frame")
 	ctaRow.Name = "CtaRow"
-	ctaRow.Size = UDim2.new(1, -28, 0, 66)
-	ctaRow.Position = UDim2.new(0, 14, 1, -74)
+	ctaRow.Size = UDim2.new(1, -28, 0, 68)
+	ctaRow.Position = UDim2.new(0, 14, 1, -76)
 	ctaRow.BackgroundTransparency = 1
 	ctaRow.ZIndex = 12
 	ctaRow.Parent = modal
@@ -397,38 +385,37 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local flyBtn = Instance.new("TextButton")
 	flyBtn.Name = "FlyAgainButton"
 	flyBtn.Size = UDim2.fromScale(0.485, 1)
-	flyBtn.BackgroundColor3 = C.GREEN
 	flyBtn.Text = ""
 	flyBtn.ZIndex = 12
 	flyBtn.Parent = ctaRow
-	UiTheme.addCorner(flyBtn, 12)
-	UiTheme.addStroke(flyBtn, Color3.fromRGB(150, 250, 185), 2)
+	UiTheme.styleButton(flyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 12)
 
 	local flyTitle = Instance.new("TextLabel")
 	flyTitle.Size = UDim2.new(1, -12, 0, 32)
 	flyTitle.Position = UDim2.fromOffset(6, 10)
 	flyTitle.BackgroundTransparency = 1
-	flyTitle.Font = UiTheme.FONT_BOLD
+	flyTitle.Font = UiTheme.FONT_ARCADE
 	flyTitle.Text = "FLY AGAIN"
 	flyTitle.TextColor3 = C.TEXT_WHITE
-	flyTitle.TextSize = 22
+	flyTitle.TextSize = 24
 	flyTitle.ZIndex = 13
 	flyTitle.Parent = flyBtn
+	UiTheme.addTextStroke(flyTitle, 2.5)
 
 	local flySub = Instance.new("TextLabel")
 	flySub.Size = UDim2.new(1, -12, 0, 16)
-	flySub.Position = UDim2.fromOffset(6, 43)
+	flySub.Position = UDim2.fromOffset(6, 44)
 	flySub.BackgroundTransparency = 1
-	flySub.Font = UiTheme.FONT_MEDIUM
+	flySub.Font = UiTheme.FONT_BOLD
 	flySub.Text = "Instant fresh seed"
 	flySub.TextColor3 = Color3.fromRGB(220, 255, 232)
 	flySub.TextSize = 11
 	flySub.ZIndex = 13
 	flySub.Parent = flyBtn
 
-	flyBtn.MouseButton1Click:Connect(function()
+	flyBtn.Activated:Connect(function()
 		backdrop.Visible = false
-		setBackdropBlur(false)
+		UiTheme.setModalBlur(false)
 		callbacks.onFlyAgain(lastWasCotD)
 	end)
 
@@ -436,27 +423,26 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	hubBtn.Name = "HubUpgradesButton"
 	hubBtn.Size = UDim2.fromScale(0.485, 1)
 	hubBtn.Position = UDim2.fromScale(0.515, 0)
-	hubBtn.BackgroundColor3 = C.BLUE
 	hubBtn.Text = ""
 	hubBtn.ZIndex = 12
 	hubBtn.Parent = ctaRow
-	UiTheme.addCorner(hubBtn, 12)
-	UiTheme.addStroke(hubBtn, Color3.fromRGB(145, 198, 255), 2)
+	UiTheme.styleButton(hubBtn, C.BLUE, Color3.fromRGB(150, 206, 255), 12)
 
 	local hubTitle = Instance.new("TextLabel")
 	hubTitle.Size = UDim2.new(1, -12, 0, 32)
 	hubTitle.Position = UDim2.fromOffset(6, 10)
 	hubTitle.BackgroundTransparency = 1
-	hubTitle.Font = UiTheme.FONT_BOLD
+	hubTitle.Font = UiTheme.FONT_ARCADE
 	hubTitle.Text = "HUB / UPGRADES"
 	hubTitle.TextColor3 = C.TEXT_WHITE
-	hubTitle.TextSize = 19
+	hubTitle.TextSize = 20
 	hubTitle.ZIndex = 13
 	hubTitle.Parent = hubBtn
+	UiTheme.addTextStroke(hubTitle, 2.5)
 
 	local hubSub = Instance.new("TextLabel")
 	hubSub.Size = UDim2.new(1, -12, 0, 16)
-	hubSub.Position = UDim2.fromOffset(6, 43)
+	hubSub.Position = UDim2.fromOffset(6, 44)
 	hubSub.BackgroundTransparency = 1
 	hubSub.Font = UiTheme.FONT_BOLD
 	hubSub.Text = "Rocket Garage & Hub"
@@ -465,33 +451,31 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	hubSub.ZIndex = 13
 	hubSub.Parent = hubBtn
 
-	-- UPGRADE READY! pulsing pill on HUB / UPGRADES (#41)
 	local upgradePill = Instance.new("TextLabel")
 	upgradePill.Name = "UpgradeReadyPill"
-	upgradePill.Size = UDim2.fromOffset(118, 22)
+	upgradePill.Size = UDim2.fromOffset(124, 22)
 	upgradePill.AnchorPoint = Vector2.new(1, 0.5)
 	upgradePill.Position = UDim2.new(1, -6, 0, 0)
 	upgradePill.BackgroundColor3 = C.CRIMSON
-	upgradePill.Font = UiTheme.FONT_BOLD
+	upgradePill.Font = UiTheme.FONT_DISPLAY
 	upgradePill.Text = "● UPGRADE READY!"
 	upgradePill.TextColor3 = C.TEXT_WHITE
-	upgradePill.TextSize = 11
+	upgradePill.TextSize = 12
 	upgradePill.Visible = false
 	upgradePill.ZIndex = 16
 	upgradePill.Parent = hubBtn
 	UiTheme.addCorner(upgradePill, 10)
 	UiTheme.addStroke(upgradePill, C.GOLD, 1.5)
 
-	local pillPulse = TweenService:Create(
+	TweenService:Create(
 		upgradePill,
 		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ Size = UDim2.fromOffset(126, 25) }
-	)
-	pillPulse:Play()
+		{ Size = UDim2.fromOffset(132, 24) }
+	):Play()
 
-	hubBtn.MouseButton1Click:Connect(function()
+	hubBtn.Activated:Connect(function()
 		backdrop.Visible = false
-		setBackdropBlur(false)
+		UiTheme.setModalBlur(false)
 		callbacks.onGoHubUpgrades()
 	end)
 
@@ -501,81 +485,130 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				child:Destroy()
 			end
 		end
-		local contracts = if profile ~= nil and type(profile.ActiveContracts) == "table"
-			then profile.ActiveContracts
-			else {}
-		local count = 0
-		for idx, c in contracts do
-			if type(c) == "table" and idx <= 3 then
-				count += 1
-				local row = Instance.new("Frame")
-				row.LayoutOrder = idx
-				row.Size = UDim2.new(1, 0, 0, 22)
-				row.BackgroundTransparency = 1
-				row.ZIndex = 13
-				row.Parent = contractsBox
 
-				local target = math.max(1, if type(c.target) == "number" then c.target else 1)
-				local prog = if type(c.progress) == "number" then c.progress else 0
-				local lbl = Instance.new("TextLabel")
-				lbl.Size = UDim2.fromScale(0.62, 1)
-				lbl.BackgroundTransparency = 1
-				lbl.Font = UiTheme.FONT_MEDIUM
-				lbl.Text = string.format(
-					"%s: %d/%d",
-					tostring(c.label or "Contract"),
-					math.min(target, math.floor(prog)),
-					math.floor(target)
-				)
-				lbl.TextColor3 = C.TEXT_WHITE
-				lbl.TextSize = 12
-				lbl.TextXAlignment = Enum.TextXAlignment.Left
-				lbl.TextTruncate = Enum.TextTruncate.AtEnd
-				lbl.ZIndex = 14
-				lbl.Parent = row
-
-				local barBg = Instance.new("Frame")
-				barBg.Size = UDim2.new(0.36, 0, 0, 8)
-				barBg.Position = UDim2.new(0.64, 0, 0.5, -4)
-				barBg.BackgroundColor3 = C.BG_DARK
-				barBg.ClipsDescendants = true
-				barBg.ZIndex = 14
-				barBg.Parent = row
-				UiTheme.addCorner(barBg, 4)
-
-				local barFill = Instance.new("Frame")
-				barFill.Size = UDim2.fromScale(math.clamp(prog / target, 0, 1), 1)
-				barFill.BackgroundColor3 = C.GREEN
-				barFill.BorderSizePixel = 0
-				barFill.ZIndex = 15
-				barFill.Parent = barBg
-				UiTheme.addCorner(barFill, 4)
+		-- Filter valid completions only (fixes Row 2: zero "Contract (+0 R)" placeholders)
+		local validCompletions: { { title: string, reward: number } } = {}
+		if type(completions) == "table" then
+			for _, comp in completions do
+				if type(comp) == "table" then
+					local cTitle = if type(comp.title) == "string" and comp.title ~= ""
+						then comp.title
+						elseif type(comp.label) == "string" and comp.label ~= "" then comp.label
+						else ""
+					local cReward = if type(comp.rewardRubble) == "number"
+						then comp.rewardRubble
+						elseif type(comp.reward) == "number" then comp.reward
+						else 0
+					if cTitle ~= "" and cReward > 0 then
+						table.insert(validCompletions, { title = cTitle, reward = cReward })
+					end
+				end
 			end
 		end
-		if type(completions) == "table" and #completions > 0 then
+
+		if #validCompletions > 0 then
 			local doneLabel = Instance.new("Frame")
+			doneLabel.Name = "CompletedContractBanner"
 			doneLabel.LayoutOrder = 0
-			doneLabel.Size = UDim2.new(1, 0, 0, 20)
+			doneLabel.Size = UDim2.new(1, 0, 0, 24)
 			doneLabel.BackgroundColor3 = C.GREEN_DARK
 			doneLabel.ZIndex = 13
 			doneLabel.Parent = contractsBox
 			UiTheme.addCorner(doneLabel, 6)
+			UiTheme.addStroke(doneLabel, C.GREEN, 1.5)
+
 			local txt = Instance.new("TextLabel")
 			txt.Size = UDim2.new(1, -10, 1, 0)
 			txt.Position = UDim2.fromOffset(5, 0)
 			txt.BackgroundTransparency = 1
-			txt.Font = UiTheme.FONT_BOLD
+			txt.Font = UiTheme.FONT_DISPLAY
 			txt.Text = string.format(
 				"CONTRACT COMPLETE! %s (+%s R)",
-				tostring(completions[1].label or "Contract"),
-				UiTheme.formatNumber(completions[1].reward or 0)
+				validCompletions[1].title,
+				UiTheme.formatNumber(validCompletions[1].reward)
 			)
-			txt.TextColor3 = Color3.fromRGB(160, 255, 195)
-			txt.TextSize = 11
+			txt.TextColor3 = Color3.fromRGB(172, 255, 204)
+			txt.TextSize = 12
+			txt.TextTruncate = Enum.TextTruncate.AtEnd
 			txt.ZIndex = 14
 			txt.Parent = doneLabel
 		end
-		contractsBox.Visible = count > 0 or (type(completions) == "table" and #completions > 0)
+
+		-- Collect valid active contracts, sort closest-to-completion, cap to 2 (Rows 2 & 3)
+		local validActive: { { title: string, prog: number, target: number, ratio: number } } = {}
+		local contracts = if profile ~= nil and type(profile.ActiveContracts) == "table"
+			then profile.ActiveContracts
+			else {}
+		for _, c in contracts do
+			if type(c) == "table" then
+				local cTitle = if type(c.title) == "string" and c.title ~= ""
+					then c.title
+					elseif type(c.label) == "string" and c.label ~= "" then c.label
+					else ""
+				local target = if type(c.target) == "number" and c.target > 0 then c.target else 0
+				local prog = if type(c.progress) == "number" then c.progress else 0
+				if cTitle ~= "" and target > 0 then
+					table.insert(validActive, {
+						title = cTitle,
+						prog = prog,
+						target = target,
+						ratio = math.clamp(prog / target, 0, 1),
+					})
+				end
+			end
+		end
+
+		table.sort(validActive, function(a, b)
+			return a.ratio > b.ratio
+		end)
+
+		local shownCount = math.min(2, #validActive)
+		for idx = 1, shownCount do
+			local c = validActive[idx]
+			local row = Instance.new("Frame")
+			row.Name = "ContractRow_" .. tostring(idx)
+			row.LayoutOrder = idx
+			row.Size = UDim2.new(1, 0, 0, 22)
+			row.BackgroundTransparency = 1
+			row.ZIndex = 13
+			row.Parent = contractsBox
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.fromScale(0.62, 1)
+			lbl.BackgroundTransparency = 1
+			lbl.Font = UiTheme.FONT_BOLD
+			lbl.Text = string.format(
+				"%s: %d/%d",
+				c.title,
+				math.min(math.floor(c.target), math.floor(c.prog)),
+				math.floor(c.target)
+			)
+			lbl.TextColor3 = C.TEXT_WHITE
+			lbl.TextSize = 12
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.TextTruncate = Enum.TextTruncate.AtEnd
+			lbl.ZIndex = 14
+			lbl.Parent = row
+
+			local barBg = Instance.new("Frame")
+			barBg.Size = UDim2.new(0.36, 0, 0, 8)
+			barBg.Position = UDim2.new(0.64, 0, 0.5, -4)
+			barBg.BackgroundColor3 = C.BG_DARK
+			barBg.ClipsDescendants = true
+			barBg.ZIndex = 14
+			barBg.Parent = row
+			UiTheme.addCorner(barBg, 4)
+
+			local barFill = Instance.new("Frame")
+			barFill.Size = UDim2.fromScale(c.ratio, 1)
+			barFill.BackgroundColor3 = C.GREEN
+			barFill.BorderSizePixel = 0
+			barFill.ZIndex = 15
+			barFill.Parent = barBg
+			UiTheme.addCorner(barFill, 4)
+		end
+
+		contractsBox.Visible = shownCount > 0 or #validCompletions > 0
 	end
 
 	return {
@@ -590,7 +623,15 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			modal.Visible = false
 			refuelOverlay.Visible = true
 			backdrop.Visible = true
-			setBackdropBlur(true)
+			UiTheme.setModalBlur(true, 14)
+
+			refuelScale.Scale = 0.86
+			TweenService:Create(
+				refuelScale,
+				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+				{ Scale = 1.0 }
+			):Play()
+
 			refuelBarFill.Size = UDim2.fromScale(1, 1)
 			TweenService:Create(
 				refuelBarFill,
@@ -599,20 +640,22 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			):Play()
 
 			local finished = false
+			local conn: RBXScriptConnection? = nil
 			local function finish()
 				if finished or refuelNonce ~= myNonce then
 					return
 				end
 				finished = true
+				if conn ~= nil then
+					conn:Disconnect()
+					conn = nil
+				end
 				refuelOverlay.Visible = false
 				onDone()
 			end
 
-			local conn: RBXScriptConnection? = nil
-			conn = refuelSkipBtn.MouseButton1Click:Connect(function()
-				if conn ~= nil then
-					conn:Disconnect()
-				end
+			-- Row 8: Activated fires reliably on both mobile touch & mouse to advance immediately
+			conn = refuelSkipBtn.Activated:Connect(function()
 				finish()
 			end)
 
@@ -623,9 +666,6 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					end
 					refuelSkipBtn.Text = string.format("SKIP (%ds)", sec)
 					task.wait(1.0)
-				end
-				if conn ~= nil then
-					conn:Disconnect()
 				end
 				finish()
 			end)
@@ -650,7 +690,6 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				then summary.finalRubble
 				else 0
 
-			-- Highlight biggest stat badge (#37)
 			if res.isNewPB == true then
 				highlightBadge.Visible = true
 				highlightBadge.BackgroundColor3 = C.GREEN
@@ -691,13 +730,13 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				else 1.0
 			multRight.Text = string.format("%.2fx", condMult)
 
-			-- 2x THIS RUN button right next to Rubble total on standout run / PB (#39)
-			local show2x = (res.offer2xThisRun == true or res.isNewPB == true) and finalRubble > 0
+			-- 2x THIS RUN shown ONLY on genuinely standout runs (new PB after Run 1 or >1.5x recent avg, Row 52)
+			local show2x = res.offer2xThisRun == true and finalRubble > 0
 			offerBtn.Visible = show2x
 			if show2x then
 				totalBox.Size = UDim2.fromScale(0.63, 1)
 				offerBtn.Text =
-					string.format("2x (+%s R) · 25 R$", UiTheme.formatNumber(finalRubble))
+					string.format("2x (+%s R) • 25 R$", UiTheme.formatNumber(finalRubble))
 			else
 				totalBox.Size = UDim2.fromScale(1, 1)
 			end
@@ -711,12 +750,29 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			refuelOverlay.Visible = false
 			modal.Visible = true
 			backdrop.Visible = true
-			setBackdropBlur(true)
+			UiTheme.setModalBlur(true, 14)
 
-			-- Rolling odometer Rubble count-up animation (#36)
+			-- Pop-in modal entrance + staggered stat row reveal (Row 12)
+			modalScale.Scale = 0.86
+			TweenService:Create(
+				modalScale,
+				TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+				{ Scale = 1.0 }
+			):Play()
+
+			for idx, rowFrame in statRowFrames do
+				rowFrame.Visible = false
+				task.delay(idx * 0.06, function()
+					if backdrop.Visible then
+						rowFrame.Visible = true
+					end
+				end)
+			end
+
+			-- Rolling odometer Rubble count-up animation (Row 12)
 			odometerNonce += 1
 			local myOdo = odometerNonce
-			totalRight.Text = "+0 RUBBLE"
+			totalRight.Text = "+0 R"
 			task.spawn(function()
 				local steps = 16
 				for i = 1, steps do
@@ -725,14 +781,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					end
 					local eased = 1 - ((1 - (i / steps)) ^ 2)
 					local val = math.floor(finalRubble * eased + 0.5)
-					totalRight.Text = string.format("+%s RUBBLE", UiTheme.formatNumber(val))
+					totalRight.Text = string.format("+%s R", UiTheme.formatNumber(val))
 					if callbacks.onOdometerTick ~= nil and (i % 2 == 1) then
 						callbacks.onOdometerTick()
 					end
-					task.wait(0.042)
+					task.wait(0.04)
 				end
 				if odometerNonce == myOdo then
-					totalRight.Text = string.format("+%s RUBBLE", UiTheme.formatNumber(finalRubble))
+					totalRight.Text = string.format("+%s R", UiTheme.formatNumber(finalRubble))
 				end
 			end)
 		end,
@@ -741,7 +797,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			refuelNonce += 1
 			refuelOverlay.Visible = false
 			backdrop.Visible = false
-			setBackdropBlur(false)
+			UiTheme.setModalBlur(false)
 		end,
 	}
 end

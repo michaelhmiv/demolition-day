@@ -37,6 +37,21 @@ export type DistanceGate = {
 	ownerUserId: number?,
 }
 
+-- Computes dynamic progression + CONDEMN tier scale so Contracts & Rubble Packs never go stale (Row 51)
+function MetaSystem.computeProgressionTierScale(profile: { [string]: any }): number
+	local condemnMult = math.max(1.0, (profile.CondemnMultiplier :: number?) or 1.0)
+	local totalLvls = 0
+	if type(profile.TrackLevels) == "table" then
+		for _, lv in profile.TrackLevels do
+			if type(lv) == "number" and lv > 0 then
+				totalLvls += lv
+			end
+		end
+	end
+	local progMult = 1.0 + math.min(2.5, totalLvls * 0.04)
+	return condemnMult * progMult
+end
+
 -- Ensures a profile always has exactly balance.CONTRACTS.ACTIVE_COUNT (3) active Contracts.
 function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset: number?)
 	if type(profile.ActiveContracts) ~= "table" then
@@ -70,12 +85,13 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 		local idx = CanyonGenerator.nextInt(rng, 1, #candidates)
 		local picked = candidates[idx]
 		usedIds[picked.id] = true
+		local tierScale = MetaSystem.computeProgressionTierScale(profile)
 		table.insert(active, {
 			id = picked.id,
 			metric = picked.metric,
 			target = picked.target,
 			progress = 0,
-			rewardRubble = picked.rewardRubble,
+			rewardRubble = math.floor(picked.rewardRubble * tierScale + 0.5),
 			title = picked.title,
 		})
 	end
@@ -92,7 +108,7 @@ function MetaSystem.applyRunToContracts(
 	local completions: { ContractCompletion } = {}
 	local remaining: { ContractState } = {}
 
-	local condemnMult = math.max(1.0, (profile.CondemnMultiplier :: number?) or 1.0)
+	local tierScale = MetaSystem.computeProgressionTierScale(profile)
 
 	for _, c in active do
 		local metric = c.metric
@@ -119,7 +135,7 @@ function MetaSystem.applyRunToContracts(
 		end
 
 		if c.progress >= c.target then
-			local payout = math.floor(c.rewardRubble * condemnMult + 0.5)
+			local payout = math.floor(c.rewardRubble * math.max(1.0, tierScale * 0.5 + 0.5) + 0.5)
 			profile.Rubble = math.floor((profile.Rubble or 0) + payout)
 			profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
 			profile.ContractsCompleted = math.floor((profile.ContractsCompleted or 0) + 1)

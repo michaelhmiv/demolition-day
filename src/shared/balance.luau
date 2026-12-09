@@ -101,7 +101,7 @@ balance.MATERIALS = {
 		impulseThreshold = 4,
 		baseHealth = 22,
 		rubblePerDamage = 1.0,
-		hullCostPerImpulse = 0.035, -- near-free hull cost
+		hullCostPerImpulse = 0.018, -- v2.2 Row 50: lower early glass hull penalty
 		minMassClass = 1,
 		brittleShatter = true,
 		breakDamping = 0.96,
@@ -115,7 +115,7 @@ balance.MATERIALS = {
 		impulseThreshold = 14,
 		baseHealth = 68,
 		rubblePerDamage = 1.35,
-		hullCostPerImpulse = 0.16,
+		hullCostPerImpulse = 0.10, -- v2.2 Row 50: lower early wood hull penalty for 45-90s starter runs
 		minMassClass = 1,
 		brittleShatter = false,
 		breakDamping = 0.86,
@@ -165,10 +165,10 @@ balance.FLIGHT = {
 	BASE_FUEL_BURN_PER_SEC = 3.25, -- tuned via anti-infinite Monte Carlo (§9C.10)
 	THROTTLE_BURN_EXPONENT = 1.35, -- faster throttle burns more fuel
 	SPEED_BURN_SCALE = 1.05, -- faster engines burn more fuel per meter (§4A.4)
-	AIR_BRAKE_SPEED_MULT = 0.45, -- noticeable deceleration for core shots (#45)
+	AIR_BRAKE_SPEED_MULT = 0.36, -- v2.2 Row 50: noticeably stronger precision-aim air-brake
 	AIR_BRAKE_FUEL_PER_SEC = 1.8,
 	SPUTTER_FUEL_RATIO = 0.15, -- BRIEF §6.6 unmistakable 15% sputter
-	FUEL_GRACE_GLIDE_SECONDS = 1.0, -- 1s sputtering glide-down at 0% fuel (#50)
+	FUEL_GRACE_GLIDE_SECONDS = 0.75, -- v2.2 Row 50: 0.75s engine-out glide for photo-finishes
 	PANEL_INVULN_SECONDS = 0.25, -- 0.25s post-impact invuln per panel (#20)
 	BASE_HULL_INTEGRITY = 100,
 	BASE_TURN_RATE = 32, -- lateral studs/s at full steer
@@ -201,7 +201,7 @@ balance.PAYOUT = {
 	DAMAGE_TO_RUBBLE_RATE = 0.14, -- Rubble per point of damage dealt
 	DISTANCE_RUBBLE_PER_METER = 0.012, -- minor distance stream
 	WEAK_POINT_MULTIPLIER = 1.5,
-	CORE_PRECISION_MULTIPLIER = 2.4,
+	CORE_PRECISION_MULTIPLIER = 1.55, -- v2.2 Row 49: scaled smoothly by band & chain (no early 21k exploit)
 	SCORE_PICKUP_BASE_RUBBLE = 28,
 	EXPLOSIVE_BLAST_RADIUS = 18,
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
@@ -263,7 +263,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 1200,
 		materialWeights = { glass = 0.52, wood = 0.36, stone = 0.12, steel = 0.00 },
 		densityTarget = 3.0,
-		coreValueMult = 1.0,
+		coreValueMult = 0.35, -- v2.2 Row 49: early stretch cores pay ~30-120 R, never 21,000 R
 		slotChance = 0.68,
 		slotWeights = { fuel = 0.22, shield = 0.16, score = 0.26, empty = 0.36 },
 		tankerChance = 0.07,
@@ -278,7 +278,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 3000,
 		materialWeights = { glass = 0.30, wood = 0.38, stone = 0.26, steel = 0.06 },
 		densityTarget = 3.8,
-		coreValueMult = 1.35,
+		coreValueMult = 0.85,
 		slotChance = 0.62,
 		slotWeights = { fuel = 0.18, shield = 0.14, score = 0.28, empty = 0.40 },
 		tankerChance = 0.06,
@@ -293,7 +293,7 @@ balance.DISTANCE_BANDS = {
 		maxDistance = 6000,
 		materialWeights = { glass = 0.18, wood = 0.30, stone = 0.34, steel = 0.18 },
 		densityTarget = 4.4,
-		coreValueMult = 1.85,
+		coreValueMult = 1.45,
 		slotChance = 0.56,
 		slotWeights = { fuel = 0.14, shield = 0.12, score = 0.28, empty = 0.46 },
 		tankerChance = 0.05,

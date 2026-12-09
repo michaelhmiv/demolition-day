@@ -38,9 +38,16 @@ export type PlayerSession = {
 }
 
 export type ServerCallout = {
-	kind: "core_shatter" | "server_record" | "frenzy_activated",
+	kind: "core_shatter" | "server_record" | "frenzy_activated" | "server_king" | "coop_frenzy",
 	message: string,
 	actorUserId: number,
+}
+
+export type GhostWaypoint = {
+	t: number,
+	x: number,
+	y: number,
+	z: number,
 }
 
 export type CoreState = {
@@ -48,6 +55,12 @@ export type CoreState = {
 	courseOwners: { [number]: number }, -- courseIndex -> userId
 	frenzy: Monetization.ServerFrenzyState,
 	serverBestDistance: number,
+	serverKingUserId: number?,
+	serverKingName: string,
+	coopDemolitionProgress: number,
+	coopDemolitionGoal: number,
+	cotdBestScoreToday: number,
+	cotdGhostWaypoints: { GhostWaypoint },
 	nextSeedCounter: number,
 	pendingCallouts: { ServerCallout },
 }
@@ -74,6 +87,12 @@ function GameCore.create(): CoreState
 		courseOwners = {},
 		frenzy = Monetization.createFrenzyState(),
 		serverBestDistance = 0,
+		serverKingUserId = nil,
+		serverKingName = "",
+		coopDemolitionProgress = 0,
+		coopDemolitionGoal = 50000,
+		cotdBestScoreToday = 0,
+		cotdGhostWaypoints = {},
 		nextSeedCounter = 1000,
 		pendingCallouts = {},
 	}
@@ -228,6 +247,10 @@ function GameCore.handleStartRun(
 		if isCotD then 4800 else nil
 	)
 
+	local activeGhost = if isCotD and #core.cotdGhostWaypoints > 0
+		then core.cotdGhostWaypoints
+		else nil
+
 	return true,
 		"ok",
 		{
@@ -240,6 +263,7 @@ function GameCore.handleStartRun(
 			maxFuel = run.maxFuel,
 			maxIntegrity = run.maxIntegrity,
 			gates = gates,
+			ghostWaypoints = activeGhost,
 			trackLevels = session.profile.TrackLevels,
 			equippedSkin = (session.profile.EquippedSkin :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
@@ -288,20 +312,8 @@ function GameCore.handleFlightIntent(
 		airBrake = payload.airBrake == true,
 	})
 
-	-- Server Callout for major core breaks discovered in swept step
-	for _, imp in run.stepEvents.impacts do
-		if imp.outcome.destroyedCore and imp.outcome.effectiveScoreDamage >= 500 then
-			table.insert(core.pendingCallouts, {
-				kind = "core_shatter",
-				message = string.format(
-					"%s shattered a Core for %d damage!",
-					session.name,
-					math.floor(imp.outcome.effectiveScoreDamage)
-				),
-				actorUserId = userId,
-			})
-		end
-	end
+	-- Note (v2.2 Row 1): Per-core shatter banners removed to prevent HUD spam.
+	-- ServerCallouts are reserved for rare milestones (Server Record, Server King, Frenzy, CONDEMN, Race Winner).
 
 	-- Live mid-run Demolition Contract completion toasts (#96)
 	local contractToasts: { { label: string, reward: number } } = {}
@@ -334,10 +346,20 @@ function GameCore.handleFlightIntent(
 				end
 				if target > 0 and (baseProg + delta) >= target then
 					session.notifiedContracts[c.id] = true
-					table.insert(contractToasts, {
-						label = tostring(c.label or "Contract"),
-						reward = if type(c.reward) == "number" then c.reward else 0,
-					})
+					local cTitle = if type(c.title) == "string" and c.title ~= ""
+						then c.title
+						elseif type(c.label) == "string" and c.label ~= "" then c.label
+						else ""
+					local cReward = if type(c.rewardRubble) == "number"
+						then c.rewardRubble
+						elseif type(c.reward) == "number" then c.reward
+						else 0
+					if cTitle ~= "" and cReward > 0 then
+						table.insert(contractToasts, {
+							label = cTitle,
+							reward = cReward,
+						})
+					end
 				end
 			end
 		end
@@ -360,6 +382,71 @@ function GameCore.handleFlightIntent(
 			+ 0.5
 	)
 
+	-- Record lightweight (~2.5 samples/sec) CotD ghost waypoints (Row 22)
+	if run.isCotD then
+		local pts = (run :: any).ghostRecording :: { GhostWaypoint }?
+		if pts == nil then
+			pts = {}
+			(run :: any).ghostRecording = pts
+		end
+		local list = pts :: { GhostWaypoint }
+		local lastT = if #list > 0 then list[#list].t else -1
+		if (run.elapsed - lastT) >= 0.4 and #list < 600 then
+			table.insert(list, {
+				t = math.floor(run.elapsed * 100) / 100,
+				x = math.floor(run.pos[1] * 10) / 10,
+				y = math.floor(run.pos[2] * 10) / 10,
+				z = math.floor(run.pos[3] * 10) / 10,
+			})
+		end
+	end
+
+	-- Live Rival Distance Tracker & mid-run Server King steal (Rows 20 & 21)
+	local nextRivalName: string? = nil
+	local nextRivalAhead: number? = nil
+	for uid, other in core.sessions do
+		if uid ~= userId then
+			local rec = if type(other.profile.BestDistance) == "number"
+				then other.profile.BestDistance
+				else 0
+			if rec > run.distance then
+				local diff = rec - run.distance
+				if nextRivalAhead == nil or diff < nextRivalAhead then
+					nextRivalAhead = diff
+					nextRivalName = other.name
+				end
+			end
+		end
+	end
+
+	if
+		not run.nonQualifying
+		and core.serverBestDistance > 0
+		and run.distance > core.serverBestDistance
+		and core.serverKingUserId ~= userId
+	then
+		local oldKing = core.serverKingName
+		core.serverBestDistance = run.distance
+		core.serverKingUserId = userId
+		core.serverKingName = session.name
+		table.insert(core.pendingCallouts, {
+			kind = "server_king",
+			message = if oldKing ~= ""
+				then string.format(
+					"👑 %s stole SERVER KING from %s at %dm!",
+					session.name,
+					oldKing,
+					math.floor(run.distance)
+				)
+				else string.format(
+					"👑 %s is the new SERVER KING (%dm)!",
+					session.name,
+					math.floor(run.distance)
+				),
+			actorUserId = userId,
+		})
+	end
+
 	return true,
 		"ok",
 		{
@@ -380,6 +467,9 @@ function GameCore.handleFlightIntent(
 			estimatedRubble = estimatedRubble,
 			themeId = themeId,
 			nearestFuelAhead = nearestFuelAhead,
+			nextRivalName = nextRivalName,
+			nextRivalAhead = nextRivalAhead,
+			serverKingUserId = core.serverKingUserId,
 			stepEvents = run.stepEvents,
 			contractToasts = contractToasts,
 			ended = run.ended,
@@ -431,18 +521,7 @@ function GameCore.handleReportImpact(
 		return false, "invalid_target", nil
 	end
 
-	-- Server Callout for major Downtown/Landmark Core breaks (BRIEF §6.9)
-	if outcome.destroyedCore and outcome.effectiveScoreDamage >= 500 then
-		table.insert(core.pendingCallouts, {
-			kind = "core_shatter",
-			message = string.format(
-				"%s shattered a Core for %d damage!",
-				session.name,
-				math.floor(outcome.effectiveScoreDamage)
-			),
-			actorUserId = userId,
-		})
-	end
+	-- Note (v2.2 Row 1): Per-core shatter server callout removed (rare milestones only).
 
 	return true,
 		"ok",
@@ -525,8 +604,34 @@ function GameCore.handleSettleRun(
 	session.lastRunSummary = summary
 	session.lastRunId = summary.runId
 
+	-- Co-op Server Demolition Meter (Row 23): all players' runs feed 50,000 -> FREE 5-min 2x Frenzy
+	if summary.damageDealt > 0 then
+		core.coopDemolitionProgress += math.floor(summary.damageDealt)
+		if core.coopDemolitionProgress >= core.coopDemolitionGoal then
+			core.coopDemolitionProgress = core.coopDemolitionProgress % core.coopDemolitionGoal
+			core.frenzy.activeUntil = math.max(os.time(), core.frenzy.activeUntil) + 300
+			table.insert(core.pendingCallouts, {
+				kind = "coop_frenzy",
+				message = "CO-OP DEMOLITION GOAL HIT! FREE 5-MIN 2x RUBBLE FRENZY ACTIVE!",
+				actorUserId = userId,
+			})
+		end
+	end
+
+	-- Save CotD #1 Golden Ghost waypoints (Row 22)
+	if summary.isCotD and not summary.nonQualifying then
+		local cotdScore = math.floor(summary.damageDealt + summary.distance * 2 + 0.5)
+		local recorded = (run :: any).ghostRecording :: { GhostWaypoint }?
+		if cotdScore > core.cotdBestScoreToday and recorded ~= nil and #recorded >= 2 then
+			core.cotdBestScoreToday = cotdScore
+			core.cotdGhostWaypoints = recorded
+		end
+	end
+
 	if not summary.nonQualifying and summary.distance > core.serverBestDistance then
 		core.serverBestDistance = summary.distance
+		core.serverKingUserId = userId
+		core.serverKingName = session.name
 		table.insert(core.pendingCallouts, {
 			kind = "server_record",
 			message = string.format(

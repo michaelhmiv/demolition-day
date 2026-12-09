@@ -197,7 +197,8 @@ local function makePart(
 	local mat = balance.MATERIALS[materialId] or balance.MATERIALS.wood
 	local volScale = math.clamp((size[1] * size[2] * size[3]) / 160, 0.65, 2.2)
 	local maxHp = math.floor(mat.baseHealth * volScale + 0.5)
-	local baseVal = math.floor(mat.baseHealth * (if isCore then 2.5 else 0.9) + 0.5)
+	local coreScale = if isCore then math.max(0.35, coreValueMult or 0.35) else 1.0
+	local baseVal = math.floor(mat.baseHealth * (if isCore then 1.25 * coreScale else 0.9) + 0.5)
 	return {
 		id = id,
 		kind = kind,

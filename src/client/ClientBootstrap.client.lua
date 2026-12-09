@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local LaneLayout = require(Shared:WaitForChild("LaneLayout"))
 local Version = require(Shared:WaitForChild("Version"))
 
 local AudioController = require(script.Parent.AudioController)
@@ -20,12 +21,15 @@ local settleRunEv = Remotes:WaitForChild("SettleRun") :: RemoteEvent
 local serverEvent = Remotes:WaitForChild("ServerEvent") :: RemoteEvent
 
 local activeRunId: number? = nil
+local activeCourseIndex = 1
 local activeRunIsCotD = false
+local activeRunIsRace = false
 
 AudioController.init()
 FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
+HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
 EffectsController.init(AudioController.playGateShatter)
 
 local function pullStateSnapshot()
@@ -51,7 +55,9 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		local runId = (payload.runId :: number?) or 1
 		local courseIdx = (payload.courseIndex :: number?) or 1
 		activeRunId = runId
+		activeCourseIndex = courseIdx
 		activeRunIsCotD = payload.isCotD == true
+		activeRunIsRace = payload.isRace == true
 		FlightController.onRunStarted(
 			runId,
 			courseIdx,
@@ -60,11 +66,23 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0
 		)
 		EffectsController.onRunStarted(courseIdx)
+		if type(payload.ghostWaypoints) == "table" and #payload.ghostWaypoints >= 2 then
+			EffectsController.startGoldenGhost(courseIdx, payload.ghostWaypoints)
+		else
+			EffectsController.clearGhost()
+		end
 		AudioController.setInFlight(true)
 		HudController.setInFlight(true)
 	elseif kind == "FlightTick" then
 		FlightController.onFlightTick(payload)
 		HudController.onFlightTick(payload)
+		HudController.updateRivalPin(
+			if type(payload.nextRivalName) == "string" then payload.nextRivalName else nil,
+			if type(payload.nextRivalAhead) == "number" then payload.nextRivalAhead else nil
+		)
+		if type(payload.raceStandings) == "table" then
+			HudController.updateRaceStandings(payload.raceStandings)
+		end
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
 			false,
@@ -81,12 +99,15 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			local finishedId = activeRunId
 			local awaitingContinue = payload.awaitingContinue == true
 			local wasCotD = activeRunIsCotD
+			local wasRace = activeRunIsRace
 			activeRunId = nil
+			activeRunIsRace = false
 			AudioController.setInFlight(false)
 			FlightController.onRunCrashBeat()
-			-- 0.5-second dramatic crash/engine-out beat before Run Complete / Refuel prompt (#35)
+			-- 0.5-second dramatic crash/engine-out beat before Run Complete / Refuel prompt
+			-- Strictly disable Emergency Refuel in CotD & all Races (Row 30)
 			task.delay(0.5, function()
-				if awaitingContinue and not wasCotD then
+				if awaitingContinue and not wasCotD and not wasRace then
 					HudController.showEmergencyRefuel(false, function()
 						settleRunEv:FireServer({ runId = finishedId })
 					end)
@@ -138,6 +159,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		HudController.triggerPickupFlash(pKind)
 		if type(payload.pos) == "table" then
 			EffectsController.spawnPickupPopup(payload.pos, pKind, applied)
+			local w = LaneLayout.toWorld(activeCourseIndex, payload.pos)
+			EffectsController.spawnRefillBurst(
+				Vector3.new(w[1], w[2], w[3]),
+				FlightController.getRocketWorldPosition(),
+				pKind
+			)
 		end
 	elseif kind == "WallBounce" then
 		if type(payload.pos) == "table" then
@@ -158,12 +185,15 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			)
 		end
 	elseif kind == "RunSettled" then
+		EffectsController.clearGhost()
 		HudController.onRunSettled(payload)
 	elseif kind == "SpectateChanged" then
 		HudController.onSpectateChanged(payload)
 	elseif kind == "SpectateTick" then
 		FlightController.onSpectateTick(payload)
 		HudController.onSpectateTick(payload)
+	elseif kind == "OpenHubDrawer" and type(payload.drawer) == "string" then
+		HudController.openHubDrawer(payload.drawer)
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then
 		HudController.showServerCallout(payload.message)
 	elseif kind == "ActionRejected" and type(payload.reason) == "string" then

@@ -43,13 +43,15 @@ local lastHapticRumbleAt = 0
 -- Smooth third-person rocket & camera interpolation state
 local targetRocketPos = Vector3.new(0, 22, 0)
 local renderRocketPos = Vector3.new(0, 22, 0)
+local latestLocalX = 0
+local latestLocalY = 22
 local latestSpeed = balance.FLIGHT.BASE_CRUISE_SPEED
 local latestHullRatio = 1.0
 local smoothedSteerX = 0
 local smoothedSteerY = 0
 local cameraLagOffset = Vector3.zero
 local launchSweepElapsed = 0
-local LAUNCH_SWEEP_DURATION = 1.5 -- #10
+local LAUNCH_SWEEP_DURATION = 1.0 -- 1-second launch ignition camera sweep (Row 38)
 
 local activeRig: RocketVisuals.RocketRig? = nil
 local spectateRig: RocketVisuals.RocketRig? = nil
@@ -143,14 +145,15 @@ function FlightController.init()
 			})
 		end
 
-		-- Subtle haptic rumble while holding THROTTLE (#52)
-		if
-			activeRunId ~= nil
-			and effectiveThrottle > 1.1
-			and (now - lastHapticRumbleAt) >= 0.22
-		then
-			lastHapticRumbleAt = now
-			pulseHaptic(0.18, 0.08)
+		-- Mobile haptics (Row 54): subtle throttle rumble + 15% fuel sputter pulse
+		if activeRunId ~= nil then
+			if sputterActive and (now - lastHapticRumbleAt) >= 0.42 then
+				lastHapticRumbleAt = now
+				pulseHaptic(0.45, 0.09)
+			elseif effectiveThrottle > 1.1 and (now - lastHapticRumbleAt) >= 0.22 then
+				lastHapticRumbleAt = now
+				pulseHaptic(0.18, 0.08)
+			end
 		end
 
 		local cam = Workspace.CurrentCamera
@@ -194,14 +197,15 @@ function FlightController.init()
 			0
 		)
 
-		-- Over-the-shoulder chase camera (#1) + 1.5s launch sweep (#10)
-		local pullBackZ = 14.5 + speedNorm * 4.0 + (if effectiveBrake then -2.0 else 0)
+		-- Refined third-person chase camera framing (Row 38):
+		-- Raised & pulled back slightly, rocket framed in lower third for maximum forward visibility
+		local pullBackZ = 17.5 + speedNorm * 4.5 + (if effectiveBrake then -2.2 else 0)
 		local chasePos = renderRocketPos
-			+ Vector3.new(0, 4.4, pullBackZ)
+			+ Vector3.new(0, 5.6, pullBackZ)
 			+ cameraLagOffset
 			+ shakeVec
 		local chaseLook = renderRocketPos
-			+ Vector3.new(smoothedSteerX * 4.5, 1.2 + smoothedSteerY * 3.0, -34)
+			+ Vector3.new(smoothedSteerX * 5.0, 3.4 + smoothedSteerY * 3.0, -42)
 
 		local camPos = chasePos
 		local camLook = chaseLook
@@ -209,23 +213,23 @@ function FlightController.init()
 			launchSweepElapsed = math.min(LAUNCH_SWEEP_DURATION, launchSweepElapsed + dt)
 			local t = launchSweepElapsed / LAUNCH_SWEEP_DURATION
 			local eased = 1 - ((1 - t) ^ 3)
-			local startPos = renderRocketPos + Vector3.new(10, 6.5, -10)
-			local startLook = renderRocketPos + Vector3.new(0, 1.0, -18)
+			local startPos = renderRocketPos + Vector3.new(9, 6.5, -9)
+			local startLook = renderRocketPos + Vector3.new(0, 2.0, -22)
 			camPos = startPos:Lerp(chasePos, eased)
 			camLook = startLook:Lerp(chaseLook, eased)
 		end
 
-		-- Subtle camera roll/banking of ~8.5 deg into turns (#3)
-		local bankRad = -smoothedSteerX * math.rad(8.5)
+		-- 5-8 deg camera banking (6.5 deg) & 25-35 deg rocket roll (30 deg) (Row 38)
+		local bankRad = -smoothedSteerX * math.rad(6.5)
 		local camCF = CFrame.lookAt(camPos, camLook) * CFrame.Angles(0, 0, bankRad)
 		cam.CameraType = Enum.CameraType.Scriptable
 		cam.CFrame = camCF
 
-		-- Update 3D rocket model (#4-#8, #43, #45, #81, #98)
+		-- Update 3D rocket model + localized reactive boundary shimmer (Row 32)
 		if activeRig ~= nil then
 			local pitchRad = smoothedSteerY * math.rad(16)
 			local yawRad = -smoothedSteerX * math.rad(12)
-			local rollRad = -smoothedSteerX * math.rad(28)
+			local rollRad = -smoothedSteerX * math.rad(30)
 			RocketVisuals.update(
 				activeRig,
 				dt,
@@ -239,6 +243,14 @@ function FlightController.init()
 				sputterActive,
 				latestSpeed,
 				camCF
+			)
+			RocketVisuals.updateBoundaryShimmer(
+				activeRig,
+				latestLocalX,
+				latestLocalY,
+				renderRocketPos,
+				balance.FLIGHT.CANYON_HALF_WIDTH,
+				balance.FLIGHT.CANYON_CEILING_Y
 			)
 		end
 	end)
@@ -384,6 +396,12 @@ function FlightController.onFlightTick(state: { [string]: any })
 		latestHullRatio = math.clamp(state.integrity / math.max(1, state.maxIntegrity), 0, 1)
 	end
 	if type(state.pos) == "table" then
+		if type(state.pos[1]) == "number" then
+			latestLocalX = state.pos[1]
+		end
+		if type(state.pos[2]) == "number" then
+			latestLocalY = state.pos[2]
+		end
 		local worldPos = LaneLayout.toWorld(activeCourseIndex, state.pos)
 		targetRocketPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
 	end

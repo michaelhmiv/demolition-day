@@ -20,6 +20,88 @@ local activeCourseIndex = 1
 local currentTheme = "suburbia"
 local shatteredGates: { [string]: boolean } = {}
 local onGateShatterCb: (() -> ())? = nil
+local lowGraphicsMode = false
+local activePopupCount = 0
+local popupSlotIndex = 0
+local MAX_CONCURRENT_POPUPS = 4
+
+-- Course of the Day Golden Ghost rocket/ribbon state (Row 22)
+local ghostWaypoints: { { t: number, x: number, y: number, z: number } }? = nil
+local ghostStartClock = 0
+local ghostModel: Part? = nil
+
+function EffectsController.setLowGraphicsMode(low: boolean)
+	lowGraphicsMode = low
+end
+
+function EffectsController.clearGhost()
+	ghostWaypoints = nil
+	if ghostModel ~= nil then
+		ghostModel:Destroy()
+		ghostModel = nil
+	end
+end
+
+function EffectsController.startGoldenGhost(
+	courseIndex: number,
+	waypoints: { { t: number, x: number, y: number, z: number } }?
+)
+	EffectsController.clearGhost()
+	if waypoints == nil or #waypoints < 2 then
+		return
+	end
+	activeCourseIndex = courseIndex
+	ghostWaypoints = waypoints
+	ghostStartClock = os.clock()
+
+	local ghost = Instance.new("Part")
+	ghost.Name = "CotDGoldenGhost"
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanQuery = false
+	ghost.CanTouch = false
+	ghost.CastShadow = false
+	ghost.Size = Vector3.new(2.2, 2.2, 6.4)
+	ghost.Color = Color3.fromRGB(252, 212, 44)
+	ghost.Material = Enum.Material.Neon
+	ghost.Transparency = 0.48
+	ghost.Parent = Workspace
+
+	local a0 = Instance.new("Attachment")
+	a0.Position = Vector3.new(0, 0.8, 2.8)
+	a0.Parent = ghost
+	local a1 = Instance.new("Attachment")
+	a1.Position = Vector3.new(0, -0.8, 2.8)
+	a1.Parent = ghost
+	local trail = Instance.new("Trail")
+	trail.Attachment0 = a0
+	trail.Attachment1 = a1
+	trail.Color = ColorSequence.new(Color3.fromRGB(252, 212, 44))
+	trail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	trail.Lifetime = 0.9
+	trail.LightEmission = 0.7
+	trail.Parent = ghost
+
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromOffset(140, 30)
+	bb.StudsOffset = Vector3.new(0, 3.2, 0)
+	bb.MaxDistance = 320
+	bb.Parent = ghost
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.FredokaOne
+	lbl.Text = "★ #1 GHOST"
+	lbl.TextColor3 = Color3.fromRGB(255, 236, 128)
+	lbl.TextStrokeTransparency = 0.2
+	lbl.TextScaled = true
+	lbl.Parent = bb
+
+	ghostModel = ghost
+end
 
 local THEME_LIGHTING: {
 	[string]: { clockTime: number, ambient: Color3, atmColor: Color3 },
@@ -66,41 +148,84 @@ local function makeFxHost(worldPos: Vector3, lifetime: number): Part
 	return p
 end
 
--- World-space floating damage/Rubble & pickup popups (#72, #93)
+-- World-space floating damage/Rubble & pickup popups capped & offset from dead-center (Row 41)
 function EffectsController.spawnPopup(
 	worldPos: Vector3,
 	text: string,
 	color: Color3,
 	scaleMult: number?
 )
+	if activePopupCount >= MAX_CONCURRENT_POPUPS then
+		return
+	end
+	activePopupCount += 1
+	popupSlotIndex = (popupSlotIndex % 4) + 1
 	local s = scaleMult or 1.0
-	local host = makeFxHost(worldPos + Vector3.new(0, 2.5, 0), 1.05)
+	local sideSign = if (popupSlotIndex % 2) == 0 then 1 else -1
+	local radialOff =
+		Vector3.new(sideSign * (3.2 + popupSlotIndex * 0.9), 2.8 + (popupSlotIndex % 2) * 1.8, 0)
+	local startPos = worldPos + radialOff
+	local host = makeFxHost(startPos, 0.95)
+	task.delay(0.95, function()
+		activePopupCount = math.max(0, activePopupCount - 1)
+	end)
 
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(math.floor(170 * s), math.floor(46 * s))
+	bb.Size = UDim2.fromOffset(math.floor(156 * s), math.floor(42 * s))
 	bb.AlwaysOnTop = true
 	bb.Parent = host
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.fromScale(1, 1)
 	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBold
+	lbl.Font = Enum.Font.FredokaOne
 	lbl.Text = text
 	lbl.TextColor3 = color
 	lbl.TextStrokeColor3 = Color3.fromRGB(10, 14, 24)
-	lbl.TextStrokeTransparency = 0.15
+	lbl.TextStrokeTransparency = 0.10
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
 	TweenService:Create(
 		host,
-		TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ CFrame = CFrame.new(worldPos + Vector3.new(0, 9.5, 0)) }
+		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ CFrame = CFrame.new(startPos + Vector3.new(sideSign * 1.4, 7.5, 0)) }
 	):Play()
 	TweenService:Create(
 		lbl,
-		TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 		{ TextTransparency = 1, TextStrokeTransparency = 1 }
+	):Play()
+end
+
+-- Visible refill burst flying into the rocket on fuel/shield pickup or tanker/depot break (Row 42)
+function EffectsController.spawnRefillBurst(
+	fromWorldPos: Vector3,
+	toWorldPos: Vector3,
+	kind: string
+)
+	local orbColor = if kind == "fuel"
+		then Color3.fromRGB(52, 232, 112)
+		elseif kind == "shield" then Color3.fromRGB(36, 198, 255)
+		else Color3.fromRGB(252, 212, 44)
+	local orb = Instance.new("Part")
+	orb.Name = "RefillBurstOrb"
+	orb.Anchored = true
+	orb.CanCollide = false
+	orb.CanQuery = false
+	orb.CanTouch = false
+	orb.CastShadow = false
+	orb.Shape = Enum.PartType.Ball
+	orb.Material = Enum.Material.Neon
+	orb.Color = orbColor
+	orb.Size = Vector3.new(2.2, 2.2, 2.2)
+	orb.CFrame = CFrame.new(fromWorldPos)
+	orb.Parent = Workspace
+	Debris:AddItem(orb, 0.35)
+	TweenService:Create(
+		orb,
+		TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		{ CFrame = CFrame.new(toWorldPos), Size = Vector3.new(0.4, 0.4, 0.4), Transparency = 0.6 }
 	):Play()
 end
 
@@ -123,38 +248,46 @@ function EffectsController.spawnImpactVfx(
 	pe.SpreadAngle = Vector2.new(180, 180)
 	pe.Parent = host
 
+	local emitScale = if lowGraphicsMode then 0.45 else 1.0
 	if isExplosive then
-		-- Orange fireball + expanding shockwave ring (#18, #94)
+		-- Toned-down fireball + crisp radial shockwave (no nose-front white-out, Row 39 & 44)
 		pe.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 140)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(249, 115, 22)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(70, 70, 78)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 210, 108)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(242, 104, 22)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(64, 66, 74)),
+		})
+		pe.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.35),
+			NumberSequenceKeypoint.new(1, 1.0),
 		})
 		pe.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 3.2),
-			NumberSequenceKeypoint.new(1, 7.5),
+			NumberSequenceKeypoint.new(0, 2.2),
+			NumberSequenceKeypoint.new(1, 5.2),
 		})
-		pe.Lifetime = NumberRange.new(0.45, 0.9)
-		pe.Speed = NumberRange.new(24, 52)
-		pe.LightEmission = 0.9
-		pe:Emit(42)
+		pe.Lifetime = NumberRange.new(0.35, 0.7)
+		pe.Speed = NumberRange.new(22, 46)
+		pe.LightEmission = 0.42
+		pe:Emit(math.floor(28 * emitScale))
 
 		local ring = Instance.new("Part")
 		ring.Name = "ShockwaveRing"
 		ring.Anchored = true
 		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.CastShadow = false
 		ring.Shape = Enum.PartType.Ball
 		ring.Material = Enum.Material.Neon
 		ring.Color = Color3.fromRGB(255, 140, 36)
-		ring.Transparency = 0.25
+		ring.Transparency = 0.55
 		ring.Size = Vector3.new(3, 3, 3)
 		ring.CFrame = CFrame.new(pos)
 		ring.Parent = Workspace
-		Debris:AddItem(ring, 0.45)
+		Debris:AddItem(ring, 0.42)
 		TweenService:Create(
 			ring,
-			TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-			{ Size = Vector3.new(34, 34, 34), Transparency = 1 }
+			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
 		):Play()
 	elseif isRicochet then
 		-- Spark shower on shallow stone/steel graze (#15)
@@ -200,23 +333,23 @@ function EffectsController.spawnImpactVfx(
 		pe:Emit(20)
 	end
 
-	-- Floating world-space damage/Rubble popup (#93)
+	-- Floating world-space comic-book starburst Shatter FX & Rubble popups (Row 47)
 	if isCore then
 		EffectsController.spawnPopup(
 			pos,
-			string.format("CORE SMASH! +%d R", rubbleGain),
-			Color3.fromRGB(250, 204, 21),
+			string.format("KABOOM! +%d R", rubbleGain),
+			Color3.fromRGB(252, 212, 44),
 			1.45
 		)
 	elseif isExplosive then
 		EffectsController.spawnPopup(
 			pos,
-			string.format("CHAIN BOOM! +%d R", rubbleGain),
+			string.format("BOOM! +%d R", rubbleGain),
 			Color3.fromRGB(255, 130, 48),
 			1.35
 		)
 	elseif isRicochet then
-		EffectsController.spawnPopup(pos, "RICOCHET!", Color3.fromRGB(255, 224, 120), 1.05)
+		EffectsController.spawnPopup(pos, "CRUNCH!", Color3.fromRGB(255, 224, 120), 1.05)
 	elseif rubbleGain > 0 then
 		local label = if chainMult > 1
 			then string.format("+%d R (%dx)", rubbleGain, chainMult)
@@ -322,8 +455,30 @@ function EffectsController.init(onGateShatter: () -> ())
 			return
 		end
 
+		-- Update translucent Golden Ghost rocket on Course of the Day (Row 22)
+		if ghostModel ~= nil and ghostWaypoints ~= nil and #ghostWaypoints >= 2 then
+			local elapsed = os.clock() - ghostStartClock
+			local wp = ghostWaypoints
+			local idx = 1
+			while idx < #wp and wp[idx + 1].t < elapsed do
+				idx += 1
+			end
+			local p0 = wp[idx]
+			local p1 = wp[math.min(#wp, idx + 1)]
+			local span = math.max(0.01, p1.t - p0.t)
+			local alpha = math.clamp((elapsed - p0.t) / span, 0, 1)
+			local lx = p0.x + (p1.x - p0.x) * alpha
+			local ly = p0.y + (p1.y - p0.y) * alpha
+			local lz = p0.z + (p1.z - p0.z) * alpha
+			local wPos = LaneLayout.toWorld(activeCourseIndex, { lx, ly, lz })
+			ghostModel.CFrame = CFrame.new(wPos[1], wPos[2], wPos[3])
+		end
+
 		local t = os.clock()
-		-- Bob & spin 3D pickups (#69)
+		local cam = Workspace.CurrentCamera
+		local camPos = if cam ~= nil then cam.CFrame.Position else nil
+
+		-- Bob & spin 3D pickups + fade exploding debris within 12 studs of camera lens (Row 39)
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
 				for _, child in seg:GetChildren() do
@@ -336,6 +491,13 @@ function EffectsController.init(onGateShatter: () -> ())
 							body.CFrame = CFrame.new(pos.X, bobY, pos.Z)
 								* CFrame.Angles(0, t * 2.4, 0)
 						end
+					elseif
+						camPos ~= nil
+						and child:IsA("BasePart")
+						and child:GetAttribute("IsDebris") == true
+					then
+						local d = (child.Position - camPos).Magnitude
+						child.LocalTransparencyModifier = if d <= 12 then 0.85 else 0
 					end
 				end
 			end

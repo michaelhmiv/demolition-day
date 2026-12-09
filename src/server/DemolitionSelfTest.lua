@@ -13,7 +13,9 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local GameCore = require(Shared:WaitForChild("GameCore"))
+local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
+local RaceCore = require(Shared:WaitForChild("RaceCore"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -489,12 +491,221 @@ local function checkTeachingStretch(): SelfTest.CheckResult
 	}
 end
 
+-- v2.2 Row 55.1: Shared Race SelfTest
+local function checkSharedRaceSelfTest(): SelfTest.CheckResult
+	local match = RaceCore.createMatch("st_race_1", "team_2v2", false, 7777, 1, {
+		{ userId = 4001, name = "Racer1" },
+		{ userId = 4002, name = "Racer2" },
+		{ userId = 4003, name = "Racer3" },
+		{ userId = 4004, name = "Racer4" },
+	}, 100)
+
+	local panelSegIdx = 1
+	local panelId: string? = nil
+	local fuelSegIdx = 1
+	local fuelId: string? = nil
+	for segIdx = 1, 10 do
+		local seg = match.segments[segIdx]
+		if seg ~= nil then
+			if panelId == nil and #seg.parts > 0 then
+				panelSegIdx = segIdx
+				panelId = seg.parts[1].id
+			end
+			if fuelId == nil then
+				for _, slot in seg.pickups do
+					if slot.kind == "fuel" then
+						fuelSegIdx = segIdx
+						fuelId = slot.id
+						break
+					end
+				end
+			end
+		end
+	end
+
+	if panelId == nil or fuelId == nil then
+		return {
+			name = "v2.2 Shared Race SelfTest",
+			passed = false,
+			detail = "could not locate Panel A or Fuel Slot 1 on seeded race course",
+		}
+	end
+
+	-- Player 1 breaks Panel A -> pays Player 1 once; Player 2 gets 0
+	local ok1, pts1, rub1 = RaceCore.claimPartBreak(match, 4001, panelSegIdx, panelId, 101)
+	local ok2, pts2, rub2 = RaceCore.claimPartBreak(match, 4002, panelSegIdx, panelId, 102)
+	if not ok1 or pts1 <= 0 or rub1 <= 0 or ok2 or pts2 ~= 0 or rub2 ~= 0 then
+		return {
+			name = "v2.2 Shared Race SelfTest",
+			passed = false,
+			detail = "first-hit shared destruction claim invariant failed",
+		}
+	end
+
+	-- Drain fuel slightly on both players, then Player 1 & Player 2 both grab Fuel Slot 1
+	match.racers[4001].run.fuel = 40
+	match.racers[4002].run.fuel = 40
+	local fOk1, fKind1, fApp1 = RaceCore.claimPickup(match, 4001, fuelSegIdx, fuelId)
+	local fOk2, fKind2, fApp2 = RaceCore.claimPickup(match, 4002, fuelSegIdx, fuelId)
+	if not fOk1 or fKind1 ~= "fuel" or fApp1 <= 0 or not fOk2 or fKind2 ~= "fuel" or fApp2 <= 0 then
+		return {
+			name = "v2.2 Shared Race SelfTest",
+			passed = false,
+			detail = "per-player instanced fuel pickup starved Player 2",
+		}
+	end
+
+	-- Emergency Refuel strictly rejected in Race mode
+	local refOk, refReason = RaceCore.requestEmergencyRefuel(match, 4001)
+	if refOk or refReason ~= "race_mode_disabled" then
+		return {
+			name = "v2.2 Shared Race SelfTest",
+			passed = false,
+			detail = "Emergency Refuel was not rejected in Race mode",
+		}
+	end
+
+	-- 2v2 team score sums cleanly (Racer1 + Racer3 = red team)
+	match.racers[4003].score = 125
+	local standings = RaceCore.getStandings(match)
+	local redScore = 0
+	for _, t in standings.teams do
+		if t.teamId == "red" then
+			redScore = t.score
+		end
+	end
+	if redScore ~= (pts1 + 125) then
+		return {
+			name = "v2.2 Shared Race SelfTest",
+			passed = false,
+			detail = string.format(
+				"2v2 team sum mismatch: got %d, expected %d",
+				redScore,
+				pts1 + 125
+			),
+		}
+	end
+
+	return {
+		name = "v2.2 Shared Race SelfTest",
+		passed = true,
+		detail = "first-hit claim, per-player fuel zero-starvation, refuel rejection, 2v2 team sum passed",
+	}
+end
+
+-- v2.2 Row 55.2: Landscape Performance Check
+local function checkLandscapePerformance(): SelfTest.CheckResult
+	local built = FieldBuilder.createCourseContainer(1, 5001, 2222)
+	if built == nil then
+		return {
+			name = "v2.2 Landscape Performance Check",
+			passed = false,
+			detail = "Course_1 container missing",
+		}
+	end
+
+	local maxCount = 0
+	for _, segIdx in { 1, 7, 13, 19 } do
+		local plan = CanyonGenerator.generateSegment(2222, segIdx, false)
+		FieldBuilder.buildSegment(built, plan)
+		local segFolder = built.segmentFolders[segIdx]
+		if segFolder == nil then
+			built.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return {
+				name = "v2.2 Landscape Performance Check",
+				passed = false,
+				detail = "segment folder missing for seg " .. tostring(segIdx),
+			}
+		end
+		local ok, cnt, reason = FieldBuilder.auditExteriorScenery(segFolder)
+		maxCount = math.max(maxCount, cnt)
+		if not ok then
+			built.destroyed = true
+			FieldBuilder.clearCourse(1)
+			return {
+				name = "v2.2 Landscape Performance Check",
+				passed = false,
+				detail = string.format("seg %d failed: %s (count=%d)", segIdx, reason, cnt),
+			}
+		end
+	end
+
+	built.destroyed = true
+	FieldBuilder.clearCourse(1)
+	return {
+		name = "v2.2 Landscape Performance Check",
+		passed = true,
+		detail = string.format(
+			"all themes Anchored=true CanCollide/Touch/Query/CastShadow=false; max exterior=%d <= %d",
+			maxCount,
+			FieldBuilder.MAX_EXTERIOR_INSTANCES_PER_SEGMENT
+		),
+	}
+end
+
+-- v2.2 Row 55.3: HUD Cleanliness Check
+local function checkHudCleanliness(): SelfTest.CheckResult
+	local core = GameCore.create()
+	local prof = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 6001, "HudTest", prof)
+	MetaSystem.ensureActiveContracts(prof, 42)
+	for _, c in prof.ActiveContracts do
+		if type(c.title) ~= "string" or c.title == "" or (c.rewardRubble or 0) <= 0 then
+			return {
+				name = "v2.2 HUD Cleanliness Check",
+				passed = false,
+				detail = "placeholder or zero-reward contract found",
+			}
+		end
+	end
+
+	GameCore.handleStartRun(core, 6001, { isCotD = false }, 10, "2026-12-08")
+	for _, callout in core.pendingCallouts do
+		if callout.kind == "core_shatter" then
+			return {
+				name = "v2.2 HUD Cleanliness Check",
+				passed = false,
+				detail = "core_shatter banner spam still active",
+			}
+		end
+	end
+
+	local sp = game:GetService("StarterPlayer")
+	local sps = sp:FindFirstChild("StarterPlayerScripts")
+	local client = if sps ~= nil then sps:FindFirstChild("Client") else nil
+	local ui = if client ~= nil then client:FindFirstChild("ui") else nil
+	if
+		client == nil
+		or ui == nil
+		or client:FindFirstChild("HudController") == nil
+		or ui:FindFirstChild("RunHudSurface") == nil
+		or ui:FindFirstChild("RunEndSurface") == nil
+		or ui:FindFirstChild("UiTheme") == nil
+	then
+		return {
+			name = "v2.2 HUD Cleanliness Check",
+			passed = false,
+			detail = "missing client HUD modules in StarterPlayerScripts",
+		}
+	end
+
+	return {
+		name = "v2.2 HUD Cleanliness Check",
+		passed = true,
+		detail = "zero placeholder contracts, zero core_shatter banner spam, v2.2 HUD modules verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
 	SelfTest.RegisterCheck(checkPayoutAndMonetizationIntegrity)
 	SelfTest.RegisterCheck(checkPhysicsBudget)
 	SelfTest.RegisterCheck(checkTeachingStretch)
+	SelfTest.RegisterCheck(checkSharedRaceSelfTest)
+	SelfTest.RegisterCheck(checkLandscapePerformance)
+	SelfTest.RegisterCheck(checkHudCleanliness)
 end
 
 return DemolitionSelfTest

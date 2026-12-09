@@ -1,17 +1,18 @@
 --!strict
 --[[
-	HudController — orchestrates all four owner-approved Demolition Day v2.1 UI surfaces
-	(§9D.13 mockups approved 2026-12-08):
-	1. RunHudSurface   (`renders/mockups/01_run_hud.png`)
-	2. RunEndSurface   (`renders/mockups/02_run_end.png`)
-	3. ShopSurface     (`renders/mockups/03_four_track_shop.png`)
-	4. HubSurface      (`renders/mockups/04_hub_pedestals_spectate.png`)
-	Plus top transient Server Callout / action toast banner.
+	HudController — v2.2 orchestrator for Demolition Day UI surfaces.
+
+	- Slim, non-blocking ServerCalloutBanner anchored below the top HUD (<=2.5s auto-dismiss,
+	  never covering Fuel, Hull, Score, or Run Complete) (Rows 1, 4).
+	- Compact Settings gear icon tucking MUSIC ON/OFF, INV-Y ON/OFF, and Low/High Graphics
+	  Quality (shadows & debris for older phones) into a clean popover (Row 15).
+	- Coordinates RunHudSurface, RunEndSurface, ShopSurface, HubSurface, and Modal Blur (Row 14).
 ]]
 
-local GuiService = game:GetService("GuiService")
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 local FlightController = require(script.Parent.FlightController)
 local HubSurface = require(script.Parent.ui.HubSurface)
@@ -21,6 +22,9 @@ local ShopSurface = require(script.Parent.ui.ShopSurface)
 local UiTheme = require(script.Parent.ui.UiTheme)
 
 local HudController = {}
+
+-- Exported for v2.2 HUD Cleanliness assertion (Row 55: <= 2.5s auto-dismiss)
+HudController.BANNER_DISMISS_SECONDS = 2.3
 
 local calloutBanner: Frame? = nil
 local calloutLabel: TextLabel? = nil
@@ -35,12 +39,22 @@ local latestState: { [string]: any }? = nil
 local isFlying = false
 local isSpectating = false
 local isRunEndVisible = false
+local lowGraphicsMode = false
 local onMusicMuteToggle: (() -> boolean)? = nil
 local onOdometerTickCb: (() -> ())? = nil
+local onGraphicsToggleCb: ((boolean) -> ())? = nil
 
 function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
 	onMusicMuteToggle = toggleMute
 	onOdometerTickCb = odometerTick
+end
+
+function HudController.setGraphicsHook(onToggle: (boolean) -> ())
+	onGraphicsToggleCb = onToggle
+end
+
+function HudController.isLowGraphicsMode(): boolean
+	return lowGraphicsMode
 end
 
 function HudController.showServerCallout(message: string)
@@ -49,14 +63,24 @@ function HudController.showServerCallout(message: string)
 	if banner == nil or label == nil then
 		return
 	end
-	local topInset = math.max(GuiService:GetGuiInset().Y, 56)
-	-- Anchor cleanly below topbar, and clear of Run Complete header when modal is open (#33)
-	banner.Position = UDim2.new(0.5, 0, 0, if isRunEndVisible then topInset + 64 else topInset + 6)
+	if isRunEndVisible then
+		-- Never cover Run Complete modal (Row 1)
+		return
+	end
+	local topInset = UiTheme.getSafeTopInset()
+	-- Slim non-blocking toast anchored strictly BELOW Fuel/Hull/Score capsules (topInset + 56)
+	local targetY = topInset + 56
+	banner.Position = UDim2.new(0.5, 0, 0, targetY - 10)
 	calloutNonce += 1
 	local myNonce = calloutNonce
 	label.Text = message
 	banner.Visible = true
-	task.delay(4.5, function()
+	TweenService:Create(
+		banner,
+		TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Position = UDim2.new(0.5, 0, 0, targetY) }
+	):Play()
+	task.delay(HudController.BANNER_DISMISS_SECONDS, function()
 		if calloutNonce == myNonce then
 			banner.Visible = false
 		end
@@ -82,37 +106,120 @@ function HudController.init()
 	local upgradeLineFn = remotes:WaitForChild("UpgradeLine") :: RemoteFunction
 	local selectLoadoutFn = remotes:WaitForChild("SelectLoadout") :: RemoteFunction
 	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
+	local redeemCodeFn = remotes:WaitForChild("RedeemCode") :: RemoteFunction
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 
-	-- Top transient Server Callout banner (anchored safely below topbar inset #33)
-	local topInset = math.max(GuiService:GetGuiInset().Y, 56)
+	-- Slim, non-blocking Server Callout toast anchored BELOW the HUD (Rows 1, 4)
+	local topInset = UiTheme.getSafeTopInset()
 	local C = UiTheme.COLORS
 	local banner = Instance.new("Frame")
 	banner.Name = "ServerCalloutBanner"
-	banner.Size = UDim2.new(0.68, 0, 0, 38)
+	banner.Size = UDim2.new(0.54, 0, 0, 30)
 	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.Position = UDim2.new(0.5, 0, 0, topInset + 6)
-	banner.BackgroundColor3 = Color3.fromRGB(122, 48, 16)
+	banner.Position = UDim2.new(0.5, 0, 0, topInset + 56)
+	banner.BackgroundColor3 = Color3.fromRGB(118, 46, 14)
+	banner.BackgroundTransparency = 0.10
 	banner.Visible = false
 	banner.ZIndex = 30
 	banner.Parent = screen
-	UiTheme.addCorner(banner, 10)
-	UiTheme.addStroke(banner, C.ORANGE, 2)
+	UiTheme.styleCard(banner, C.ORANGE, 10, 1.5)
 	calloutBanner = banner
 
 	local bannerText = Instance.new("TextLabel")
 	bannerText.Name = "Message"
-	bannerText.Size = UDim2.new(1, -24, 1, 0)
-	bannerText.Position = UDim2.fromOffset(12, 0)
+	bannerText.Size = UDim2.new(1, -20, 1, 0)
+	bannerText.Position = UDim2.fromOffset(10, 0)
 	bannerText.BackgroundTransparency = 1
-	bannerText.Font = UiTheme.FONT_BOLD
+	bannerText.Font = UiTheme.FONT_DISPLAY
 	bannerText.Text = ""
-	bannerText.TextColor3 = Color3.fromRGB(255, 226, 152)
-	bannerText.TextSize = 16
+	bannerText.TextColor3 = Color3.fromRGB(255, 234, 162)
+	bannerText.TextSize = 14
 	bannerText.TextScaled = true
 	bannerText.ZIndex = 31
 	bannerText.Parent = banner
+	UiTheme.addTextStroke(bannerText, 2)
 	calloutLabel = bannerText
+
+	-- Compact Settings Gear Icon + Popover (MUSIC ON/OFF, INV-Y, Graphics Quality — Row 15)
+	local settingsGearBtn = Instance.new("TextButton")
+	settingsGearBtn.Name = "SettingsGearButton"
+	settingsGearBtn.Size = UDim2.fromOffset(38, 38)
+	settingsGearBtn.Position = UDim2.new(1, -50, 0, topInset + 4)
+	settingsGearBtn.Font = UiTheme.FONT_DISPLAY
+	settingsGearBtn.Text = "⚙"
+	settingsGearBtn.TextColor3 = C.TEXT_WHITE
+	settingsGearBtn.TextSize = 20
+	settingsGearBtn.ZIndex = 26
+	settingsGearBtn.Parent = screen
+	UiTheme.styleButton(settingsGearBtn, C.PANEL_NAVY, C.BORDER_SUBTLE, 10)
+
+	local settingsPopover = Instance.new("Frame")
+	settingsPopover.Name = "SettingsPopover"
+	settingsPopover.Size = UDim2.fromOffset(196, 152)
+	settingsPopover.Position = UDim2.new(1, -208, 0, topInset + 48)
+	settingsPopover.BackgroundColor3 = C.PANEL_NAVY
+	settingsPopover.Visible = false
+	settingsPopover.ZIndex = 28
+	settingsPopover.Parent = screen
+	UiTheme.styleCard(settingsPopover, C.CYAN, 12, 2)
+
+	local popLayout = Instance.new("UIListLayout")
+	popLayout.Padding = UDim.new(0, 8)
+	popLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	popLayout.Parent = settingsPopover
+	UiTheme.addPadding(settingsPopover, 10, 10, 10, 10)
+
+	local function makeSettingToggle(
+		name: string,
+		order: number,
+		initialText: string,
+		onClick: (TextButton) -> ()
+	): TextButton
+		local btn = Instance.new("TextButton")
+		btn.Name = name
+		btn.LayoutOrder = order
+		btn.Size = UDim2.new(1, 0, 0, 38)
+		btn.Font = UiTheme.FONT_DISPLAY
+		btn.Text = initialText
+		btn.TextColor3 = C.TEXT_WHITE
+		btn.TextSize = 13
+		btn.ZIndex = 29
+		btn.Parent = settingsPopover
+		UiTheme.styleButton(btn, C.CARD_ROW, C.BORDER_SUBTLE, 8)
+		btn.Activated:Connect(function()
+			onClick(btn)
+		end)
+		return btn
+	end
+
+	makeSettingToggle("MusicToggle", 1, "MUSIC: ON", function(btn)
+		if onMusicMuteToggle ~= nil then
+			local muted = onMusicMuteToggle()
+			btn.Text = if muted then "MUSIC: OFF" else "MUSIC: ON"
+			btn.BackgroundColor3 = if muted then C.CARD_DARK else C.GREEN_DARK
+		end
+	end)
+
+	makeSettingToggle("InvertYToggle", 2, "INVERT-Y: OFF", function(btn)
+		local nextVal = not FlightController.getInvertY()
+		FlightController.setInvertY(nextVal)
+		btn.Text = if nextVal then "INVERT-Y: ON" else "INVERT-Y: OFF"
+		btn.BackgroundColor3 = if nextVal then C.ORANGE_DARK else C.CARD_ROW
+	end)
+
+	makeSettingToggle("GraphicsQualityToggle", 3, "GRAPHICS: HIGH", function(btn)
+		lowGraphicsMode = not lowGraphicsMode
+		Lighting.GlobalShadows = not lowGraphicsMode
+		btn.Text = if lowGraphicsMode then "GRAPHICS: LOW" else "GRAPHICS: HIGH"
+		btn.BackgroundColor3 = if lowGraphicsMode then C.CYAN_DARK else C.CARD_ROW
+		if onGraphicsToggleCb ~= nil then
+			onGraphicsToggleCb(lowGraphicsMode)
+		end
+	end)
+
+	settingsGearBtn.Activated:Connect(function()
+		settingsPopover.Visible = not settingsPopover.Visible
+	end)
 
 	-- Surface 1: Flight Run HUD + Phone Touch Controls
 	runHud = RunHudSurface.create(screen, {
@@ -177,18 +284,33 @@ function HudController.init()
 		end,
 	})
 
-	-- Surface 3: 4-Track Upgrade Shop with Live Morph Preview
+	-- Surface 3: 4-Track Upgrade Shop (with BUY 1x/MAX & LAUNCH FROM GARAGE — Row 46)
 	shop = ShopSurface.create(screen, {
-		onUpgradeLine = function(lineId: string)
+		onUpgradeLine = function(lineId: string, buyMax: boolean?)
 			task.spawn(function()
-				local ok, res = pcall(function()
-					return upgradeLineFn:InvokeServer({ lineId = lineId })
-				end)
-				if not ok or type(res) ~= "table" or not res.ok then
-					local reason = if type(res) == "table" then tostring(res.reason) else "failed"
-					HudController.showServerCallout("Upgrade failed: " .. reason)
+				local maxPurchases = if buyMax == true then 10 else 1
+				for i = 1, maxPurchases do
+					local ok, res = pcall(function()
+						return upgradeLineFn:InvokeServer({ lineId = lineId })
+					end)
+					if not ok or type(res) ~= "table" or not res.ok then
+						if i == 1 then
+							local reason = if type(res) == "table"
+								then tostring(res.reason)
+								else "failed"
+							HudController.showServerCallout("Upgrade failed: " .. reason)
+						end
+						break
+					end
+					if onOdometerTickCb ~= nil then
+						onOdometerTickCb()
+					end
 				end
 			end)
+		end,
+		onLaunchFromGarage = function()
+			UiTheme.setModalBlur(false)
+			startRunEv:FireServer({ isCotD = false })
 		end,
 		onSelectLoadout = function(slotIndex: number)
 			task.spawn(function()
@@ -205,6 +327,7 @@ function HudController.init()
 			end)
 		end,
 		onClose = function()
+			UiTheme.setModalBlur(false)
 			if hub ~= nil and not isFlying then
 				hub.setVisible(true)
 				if latestState ~= nil then
@@ -217,19 +340,23 @@ function HudController.init()
 		end,
 	})
 
-	-- Surface 4: 10-Player Hub with Pedestals, Contracts, CotD & 1-Tap Spectate
+	-- Surface 4: Hub Surface
 	hub = HubSurface.create(screen, {
 		onLaunchNormal = function()
+			settingsPopover.Visible = false
 			startRunEv:FireServer({ isCotD = false })
 		end,
 		onLaunchCotD = function()
+			settingsPopover.Visible = false
 			startRunEv:FireServer({ isCotD = true })
 		end,
 		onOpenShop = function()
+			settingsPopover.Visible = false
 			if hub ~= nil then
 				hub.setVisible(false)
 			end
 			if shop ~= nil then
+				UiTheme.setModalBlur(true, 10)
 				shop.setVisible(true)
 				if latestState ~= nil then
 					shop.refresh(latestState)
@@ -256,23 +383,46 @@ function HudController.init()
 			end)
 		end,
 		onSpectate = function(targetUserId: number)
+			settingsPopover.Visible = false
 			spectateTargetEv:FireServer({ targetUserId = targetUserId })
 		end,
-		onToggleInvertY = function(): boolean
-			local nextVal = not FlightController.getInvertY()
-			FlightController.setInvertY(nextVal)
-			return nextVal
+		onRedeemCode = function(code: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ code = code })
+				end)
+				if ok and type(res) == "table" and res.ok then
+					local grant = if type(res.data) == "table"
+						then tostring(res.data.rubbleGranted or 0)
+						else "0"
+					HudController.showServerCallout(
+						string.format("CODE REDEEMED! +%s RUBBLE!", grant)
+					)
+				else
+					local reason = if type(res) == "table" then tostring(res.reason) else "invalid"
+					HudController.showServerCallout("Code rejected: " .. reason)
+				end
+			end)
 		end,
-		onToggleMusicMute = function(): boolean
-			if onMusicMuteToggle ~= nil then
-				return onMusicMuteToggle()
-			end
-			return false
+		onQueueRace = function(mode: string, openBuilds: boolean)
+			settingsPopover.Visible = false
+			startRunEv:FireServer({
+				isCotD = false,
+				raceMode = mode,
+				openBuilds = openBuilds,
+			})
 		end,
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
 		end,
 	})
+end
+
+function HudController.openHubDrawer(drawerName: string)
+	if hub ~= nil and not isFlying then
+		hub.setVisible(true)
+		hub.openDrawer(drawerName)
+	end
 end
 
 function HudController.onStateSync(state: { [string]: any })
@@ -290,6 +440,7 @@ function HudController.setInFlight(inFlight: boolean)
 	if inFlight then
 		isSpectating = false
 		isRunEndVisible = false
+		UiTheme.setModalBlur(false)
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
@@ -348,9 +499,26 @@ function HudController.onFlightTick(state: { [string]: any })
 	end
 end
 
+function HudController.updateRivalPin(rivalName: string?, metersAhead: number?)
+	if runHud ~= nil then
+		runHud.updateRivalPin(rivalName, metersAhead)
+	end
+end
+
+function HudController.updateRaceStandings(
+	standings: { { name: string, score: number, rank: number } }?
+)
+	if runHud ~= nil then
+		runHud.updateRaceStandings(standings)
+	end
+end
+
 function HudController.onRunSettled(res: { [string]: any })
 	HudController.setInFlight(false)
 	isRunEndVisible = true
+	if calloutBanner ~= nil then
+		calloutBanner.Visible = false
+	end
 	if hub ~= nil then
 		hub.setVisible(false)
 	end
