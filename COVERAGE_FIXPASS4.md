@@ -1,0 +1,332 @@
+# Demolition Day — Fix Pass 4 (v2.4) Coverage
+
+Builder: Muse Ember 1.1 (Pydantic harness, OpenRouter). Supervisor: Jeff.
+Status key: (a) implemented + verified · (b) implemented with stated deviation · (c) blocked with evidence · OPEN = not yet closed.
+
+| # | Item (short title) | Status | Evidence / deviation |
+|---|---|---|---|
+| 1 | Eliminate the R abbreviation for Rubble immediately | OPEN | |
+| 2 | Design a distinct Rubble currency icon | OPEN | |
+| 3 | Use Roblox's official Robux hex-coin symbol for all paid items | OPEN | |
+| 4 | Fix the missing 1x EMERGENCY REFUEL / CONTINUE prompt on Hull 0% | OPEN | |
+| 5 | Fix the FLY AGAIN Daily Course trap | OPEN | |
+| 6 | Add a clear mode pill (DAILY COURSE • LOANER vs. NORMAL RUN) on the flight HUD and Run Complete screen, plus a | OPEN | |
+| 7 | Trigger 1x EMERGENCY REFUEL (25 Robux) on BOTH Fuel 0% and Hull 0% during every normal run, giving a clear 4-s | OPEN | |
+| 8 | Show exact value on the Emergency Refuel popup | OPEN | |
+| 9 | Fix 2x THIS RUN (25 Robux) inconsistency | OPEN | |
+| 10 | Lock 2x THIS RUN math to the final post-multiplier run total and only show the button once the odometer count- | OPEN | |
+| 11 | Make STARTER 59 R$ (bottom-left Hub, 0:00–0:24) visually pop | OPEN | |
+| 12 | Hide STARTER 59 R$ permanently once purchased (and only surface it after Run 2–3 for brand-new accounts so it  | OPEN | |
+| 13 | Wire every single Robux product and Game Pass ID in Creator Hub before publishing so zero buttons throw "Produ | OPEN | |
+| 14 | Build a dedicated GAME PASSES tab in the Shop (0:04) featuring 2x RUBBLE PASS (Launch Week 149 / Reg 249), VIP | OPEN | |
+| 15 | Build a dedicated RUBBLE PACKS tab in the Shop (0:04) with progression-scaled bundles (10x Avg Run, 30x Avg Ru | OPEN | |
+| 16 | Add a LAUNCH WEEK 40% OFF strikethrough badge on the 2x Rubble Pass (~~249~~ 149). | OPEN | |
+| 17 | Make 2x SERVER FRENZY (15 MIN • 129) clearly show what it does | OPEN | |
+| 18 | Allow stacking or extending 2x SERVER FRENZY when already active (at 1:32 it turns green 2x FRENZY ACTIVE! 10m | OPEN | |
+| 19 | Clarify +4 (119 R$) in the Rocket Garage (1:14–1:30) | OPEN | |
+| 20 | Add a GIFT option on Game Passes / Server Frenzy | OPEN | |
+| 21 | Add an unobtrusive "Need more Rubble?" prompt if a player taps an unaffordable upgrade in the Garage, linking  | OPEN | |
+| 22 | Never use purple for non-Robux buttons | OPEN | |
+| 23 | Show real-time Robux prices pulled via MarketplaceService:GetProductInfo() so any price tuning in Creator Hub  | OPEN | |
+| 24 | Add a clean receipt-processing spinner (Processing...) during Robux prompts so players don't double-tap button | OPEN | |
+| 25 | Fire a celebratory purchase VFX + chime (confetti/gold burst) when any Game Pass, Skin, or Rubble Pack complet | OPEN | |
+| 26 | Fix the "maxed out in 2 runs" economy collapse immediately | OPEN | |
+| 27 | Cut base early-run Rubble payouts by ~80–85% | OPEN | |
+| 28 | Implement exponential upgrade cost curves per track | OPEN | |
+| 29 | Fix the broken WARHEAD 30/50 and GUIDANCE 20/40 tab counters (1:26–1:30, 2:22, 2:40) | OPEN | |
+| 30 | Increase upgrade depth per line from 10 levels to 15–20 levels (or add Tier II / Mk.II prestige sub-tracks) so | OPEN | |
+| 31 | Fix the broken ALL TIERS UNLOCKED: THERMAL SURGE (12 / 12 ★) banner (1:14–1:30) | OPEN | |
+| 32 | Space Qualitative Tier Behaviors across the full track (e.g., unlock at Track Levels 8, 18, 30, 40) instead of | OPEN | |
+| 33 | Fix the 4x Contract payout discrepancy | OPEN | |
+| 34 | Scale Contract rewards cleanly with progression | OPEN | |
+| 35 | Fix Destroy 2 Fuel Tankers: 0/2 and Detonate 2 Propane Depots: 0/2 never incrementing (0:40, 0:48, 1:10, 2:18, | OPEN | |
+| 36 | Re-balance Hull damage vs. sustain | OPEN | |
+| 37 | Re-balance Fuel burn on Loaner / Maxed builds | OPEN | |
+| 38 | Fix 2x SERVER FRENZY double-applying or inflating Contract/Run totals | OPEN | |
+| 39 | Create genuine build trade-offs (Build Budget / Weight System) | OPEN | |
+| 40 | Add 4 selectable Rocket Specializations (1 active per Loadout) | OPEN | |
+| 41 | Verify CONDEMN threshold requires real progression | OPEN | |
+| 42 | Fix NEXT MILESTONE: 7,490m / 10,000m • Apex Legend (0:42, 0:48, 1:10, 2:18, 2:38) | OPEN | |
+| 43 | Award tangible milestone rewards (free Rubble bursts, exclusive Skins, Trails, and Roblox Badges) when crossin | OPEN | |
+| 44 | Add a DAILY COURSE participation threshold reward (e.g., "Beat 1,000m today for +500 RBL!") clearly tracked on | OPEN | |
+| 45 | Prevent Run Complete from showing + UPGRADE READY! when every upgrade is maxed (2:18, 2:38) | OPEN | |
+| 46 | Check GARAGE red notification badge count (1) | OPEN | |
+| 47 | Add a Rubble sink for maxed-out endgame players | OPEN | |
+| 48 | Balance Core payouts by distance band | OPEN | |
+| 49 | Balance Destruction Chain scaling | OPEN | |
+| 50 | Add a small Distance Bonus line that scales visibly | OPEN | |
+| 51 | Ensure Damage Dealt and Rubble Earned have a clean, intuitive ratio (e.g., 100 Damage = 1 RBL) so players can  | OPEN | |
+| 52 | Add a PLAY WITH FRIENDS (+15% RBL) live multiplier displayed in the Multipliers (CONDEMN / Social) row on Run  | OPEN | |
+| 53 | Add a FIRST WIN OF THE DAY bonus (+2x on your first Race win or Daily Course run each day) to boost D1/D7 rete | OPEN | |
+| 54 | Re-run the Lune Monte Carlo anti-infinite simulation on the new nerfed/rebalanced numbers and attach the pass  | OPEN | |
+| 55 | Wipe all inflated dev-test DataStore profiles (65,170 R, 7,490m PB, 176,915 Score) prior to flipping the exper | OPEN | |
+| 56 | Fix the fatal "empty race" bug | OPEN | |
+| 57 | Fix the fatal "track ends in empty sky void" bug in Races | OPEN | |
+| 58 | Fix the broken RACE COMPLETE | OPEN | |
+| 59 | Build a real Race Podium & Results table showing: FFA: 1st / 2nd / 3rd / 4th ranks, player avatars/names, Dama | OPEN | |
+| 60 | Fix the 1-frame stale HUD flash when launching a Race (1:44) | OPEN | |
+| 61 | Implement working AI Bot Racers for SOLO / BOT PRACTICE RACE and lobby backfill | OPEN | |
+| 62 | Show all racers' live scores in the top-right Standings Pill | OPEN | |
+| 63 | Render visible rival rockets + team-colored wingtip trails in the canyon (Red vs. Blue in 2v2; distinct bright | OPEN | |
+| 64 | Implement real First-Hit Shared Destruction feedback | OPEN | |
+| 65 | Verify Per-Player Instanced Fuel & Shield Pickups in Races | OPEN | |
+| 66 | Implement the 8-second Per-Player Refill Orb on destroyed Fuel Tankers / Shield Depots so trailing racers can  | OPEN | |
+| 67 | Add a clean RACE FINISH LINE or TIME / ALL-OUT end condition | OPEN | |
+| 68 | Add a crisp 3-2-1 synchronized countdown on a multi-lane starting grid so all 2–6 rockets blast off together s | OPEN | |
+| 69 | Add a live Party Lobby UI inside SHARED-COURSE MULTIPLAYER RACES (1:40, 2:26) | OPEN | |
+| 70 | Wire the physical 3D RACE PAD in the Hub (0:00, 0:14, 0:24) | OPEN | |
+| 71 | Fix the clipped text on the Hub RACE PAD sign (0 / 4 PLAYERS RE cut off at 0:14, 0:24). | OPEN | |
+| 72 | Add an AUTO-BACKFILL WITH BOTS toggle on Race queues so if only 2 real players queue for 2v2 or FFA, the match | OPEN | |
+| 73 | Make BUILD MODE: EQUALIZED LOANERS vs. OPEN BUILDS visually obvious with a colored toggle pill and 1-line expl | OPEN | |
+| 74 | Add a SPECTATE REMAINING RACERS state if you crash out early in a 2v2 or FFA race while others are still flyin | OPEN | |
+| 75 | Show a live GAP TO LEADER indicator (-420 pts behind 1st or +310 pts ahead) right under the Race Standings Pil | OPEN | |
+| 76 | Add a CORES STOLEN / FIRST HITS stat on the Race Podium screen to celebrate aggressive front-running. | OPEN | |
+| 77 | Add a SCAVENGER / SURVIVOR callout badge on the Race Podium for whoever flew the furthest or conserved fuel be | OPEN | |
+| 78 | Award RACE WINS leaderboard tracking in the Hub Plaza alongside Best Distance and Best Score. | OPEN | |
+| 79 | Add a 1-tap REMATCH (SAME LOBBY) flow that actually queues all consenting racers from the previous match into  | OPEN | |
+| 80 | Add a TEAM CHAT / QUICK EMOTE ping on the Race Podium (GG!, REMATCH!, NICE SHOT!) for mobile players. | OPEN | |
+| 81 | Ensure 2v2 assigns clear Red/Blue HUD accents (e.g., a subtle Red or Blue team badge next to your Score pill)  | OPEN | |
+| 82 | Disable Emergency Refuel and 2x This Run cleanly in Races without showing broken disabled boxes, and display a | OPEN | |
+| 83 | Add a RACE STREAK bonus (+10% Rubble per consecutive race played in the same lobby) to keep parties racing tog | OPEN | |
+| 84 | Prevent ABORT RUN -> HUB in Settings from leaving ghost racers stuck in a live match | OPEN | |
+| 85 | Add a MINIMAP / PROGRESS BAR strip at the top during Sprint Races showing tiny colored rocket pins for all rac | OPEN | |
+| 86 | Broadcast a slim Hub Toast when someone wins a multiplayer race ("@sportfolio won a 4-Player FFA Race!"). | OPEN | |
+| 87 | Add a DAILY RACE CONTRACT (e.g., "Finish 1 FFA or 2v2 Race") to funnel solo players into trying multiplayer. | OPEN | |
+| 88 | Ensure non-colliding rival rockets turn slightly translucent when within 10 studs of your nose so they never b | OPEN | |
+| 89 | Play a distinct trumpet/checkered-flag fanfare on 1st Place finish and a punchy upbeat chord on 2nd/3rd. | OPEN | |
+| 90 | Write a dedicated Stage 2 SelfTest for Race end-to-end asserting: 2+ racers spawn, track generates past 3,000m | OPEN | |
+| 91 | Fix +3% FUEL / +6% FUEL / +9% FUEL text smearing over the bottom of the FUEL bar (0:26–2:30) | OPEN | |
+| 92 | Fix +100% HULL / +10% HULL text smearing over the bottom of the HULL bar (1:46–1:52) with the exact same clean | OPEN | |
+| 93 | Fix the COSMETIC SHOP header colliding with the red CLOSE button (0:04–0:08) | OPEN | |
+| 94 | Fix TRAILS & FX colliding with PASSES in the Cosmetic Shop tab bar (0:04–0:06) | OPEN | |
+| 95 | Fix the Settings dropdown menu opening directly over THROTTLE and AIR-BRAKE while flight continues unpaused (2 | OPEN | |
+| 96 | Fix RUN COMPLETE auto-scrolling past the top stats (0:48, 1:10, 2:18, 2:38) | OPEN | |
+| 97 | Fix CONTRACT COMPLETE green toast overlapping ENTERING MAIN STREET | OPEN | |
+| 98 | Fix CONTRACT COMPLETE green toast overlapping the Score / 2x FRENZY pill (0:46, 1:02, 2:16) | OPEN | |
+| 99 | Fix SONIC BOOST! overlapping 1000m MILESTONE! dead-center on screen (2:10) | OPEN | |
+| 100 | Fix CRUNCH! getting buried behind flying wooden panels (0:36) and ensure all Shatter FX comic popups render in | OPEN | |
+| 101 | Fix the Hub SERVER DESTRUCTION: 0 / 50,000 top bar colliding with the 3D CO-OP SERVER DEMOLITION METER sign di | OPEN | |
+| 102 | Anchor the Hub Rubble balance pill (37,809 R) cleanly to the top-right or top-left safe area instead of floati | OPEN | |
+| 103 | Shrink the 6 left-side Hub menu buttons (GARAGE, SHOP, CONTRACTS, RACES, SPECTATE, STARTER at 0:00–0:24) | OPEN | |
+| 104 | Ensure zero overlap between LAUNCH!, DAILY COURSE, CONDEMN!, 2x FRENZY, and the mobile Jump button | OPEN | |
+| 105 | Fix 1.LOADOUT 1 / 2.LOADOUT 2 spacing in the Garage (1:14–1:30) | OPEN | |
+| 106 | Fix Drag to spin overlapping the bottom of the 3D rocket inside the Garage ViewportFrame (1:14–1:30, 2:22, 2:4 | OPEN | |
+| 107 | Fix the top-left IGNITION! text clipping behind the wooden archway (0:26, 0:44) | OPEN | |
+| 108 | Fix +1 R (3x) / +47 R (3x) floating damage popups overlapping the rocket or left edge (0:54, 1:48, 2:08) | OPEN | |
+| 109 | Add a subtle backdrop dim behind Settings dropdown (2:30) so buttons read crisply over bright streets. | OPEN | |
+| 110 | Add a BACK / ESC keybind and Android hardware back-button support to close any open modal cleanly. | OPEN | |
+| 111 | Standardize button corner radii (UICorner) and border stroke widths (UIStroke) across Hub, Garage, Shop, Races | OPEN | |
+| 112 | Add crisp pressed-state feedback (0.94 scale tween + click SFX) to every single Hub, Garage, Shop, and Flight  | OPEN | |
+| 113 | Fix THROTTLE orange fill bar (0:26–2:36) | OPEN | |
+| 114 | Add a visual active state to AIR-BRAKE | OPEN | |
+| 115 | Make the left STEER STICK semi-transparent when untouched and dynamically recenter wherever the left thumb tou | OPEN | |
+| 116 | Add a clean SFX: ON/OFF toggle separate from MUSIC: ON/OFF in the Settings menu (2:30). | OPEN | |
+| 117 | Add a SENSITIVITY slider (Low / Med / High) in Settings for mobile thumbstick steering preference. | OPEN | |
+| 118 | Add a MINIMAL HUD preview/clarity | OPEN | |
+| 119 | Fix 2x FRENZY mini-pill under Score during flight (0:44–2:36) | OPEN | |
+| 120 | Fix the dark empty gap on the right of the 3X CHAIN! / 5X CHAIN! badge | OPEN | |
+| 121 | Add a subtle pulsing red screen vignette when Fuel ≤ 20% OR Hull ≤ 25% so players feel low-meter danger periph | OPEN | |
+| 122 | Restore clamped off-screen FUEL CELL directional arrows when Fuel ≤ 35%, pointing cleanly along the left/right | OPEN | |
+| 123 | Add a live Rival Distance Pin (▲ @Alex | OPEN | |
+| 124 | Hide all floating world BillboardGuis (#1 GHOST, CORE) whenever RUN COMPLETE or SETTINGS is open. | OPEN | |
+| 125 | Test every screen on 4 mobile aspect ratios (iPhone SE 16:9, iPhone 15 19.5:9, Samsung S24 20:9, iPad 4:3) via | OPEN | |
+| 126 | Fix the empty #1 CHAMPION sportfolio 7489m Podium (0:12–0:20, 1:38, 2:24) | OPEN | |
+| 127 | Populate #2 RUNNER-UP and #3 RUNNER-UP podium spots with real leaderboard players (or clean stylized holograph | OPEN | |
+| 128 | Replace the blinding neon-yellow SERVER KING box covering the player's head (0:14, 0:20) | OPEN | |
+| 129 | Brighten and texture the 3D Hub floor (0:00–0:24, 1:32–1:38, 2:24) | OPEN | |
+| 130 | Eliminate all overlapping 3D Hub signs (0:00, 0:12–0:24, 1:38, 2:24) | OPEN | |
+| 131 | Fix clipped text on every 3D Hub SurfaceGui | OPEN | |
+| 132 | Fix the 2 empty Cosmetic Pedestals in the Hub (0:02, 0:10, 1:36, 2:24) | OPEN | |
+| 133 | Upgrade the Cosmetic Pedestal visuals | OPEN | |
+| 134 | Fix overlapping ProximityPrompts on the 4 Cosmetic Pedestals (0:10) | OPEN | |
+| 135 | Fix the tiny unreadable ROTATES IN 12:13:55 sign behind the pedestals (0:02, 0:10, 1:36) | OPEN | |
+| 136 | Render actual 3D player rockets standing upright on Launch Pads 1–10 | OPEN | |
+| 137 | Add clear numbered blast-pad decals and yellow gantry frames around Launch Pads 1–10 so the hub immediately sc | OPEN | |
+| 138 | Upgrade the COURSE OF THE DAY Archway (0:22–0:24, 1:32–1:34) | OPEN | |
+| 139 | Keep ProximityPrompt (Fly Daily Course) from firing accidentally if you just walk past the archway (1:32–1:34) | OPEN | |
+| 140 | Upgrade the DEMOLITION JUMBOTRON (0:12, 0:14, 1:38, 2:24) | OPEN | |
+| 141 | Remove the redundant floating CO-OP SERVER DEMOLITION METER billboard behind the top HUD bar (0:00, 0:14, 1:38 | OPEN | |
+| 142 | Add celebratory 3D Hub Fireworks + Golden Confetti whenever 2x SERVER FRENZY activates (1:32–1:38, 2:24). | OPEN | |
+| 143 | Build a dedicated 3D GARAGE HANGAR structure in the hub (with a glowing GARAGE neon sign and an open bay showi | OPEN | |
+| 144 | Add a scenic CANYON OVERLOOK viewing deck along the north edge of the hub with glass railings where players ca | OPEN | |
+| 145 | Add ambient non-colliding Hub props | OPEN | |
+| 146 | Add glowing painted floor guide-lines leading from Spawn to the Launch Pads, Garage Hangar, Leaderboard Plaza, | OPEN | |
+| 147 | Add a 3D DAILY REWARD Chest / Crate near spawn with a pulsing exclamation mark when the player's daily streak  | OPEN | |
+| 148 | Add a 3D CODES Terminal / Kiosk near the shop pedestals for players who look for code redemption in the world. | OPEN | |
+| 149 | Show a sleek LIVE red dot + player count on the SPECTATE button when at least 1 other player in the server is  | OPEN | |
+| 150 | Add a clear STOP SPECTATING / ◀ PREV / NEXT ▶ HUD bar during Hub Spectating showing the watched player's name, | OPEN | |
+| 151 | Give the CONDEMN! Hub button a distinct prestige purple-gold look with a tiny lock or % progress fill until th | OPEN | |
+| 152 | Add an animated 3D Rocket Takeoff background event in the hub whenever any player hits LAUNCH! (show their pad | OPEN | |
+| 153 | Add subtle hub ambient SFX | OPEN | |
+| 154 | Prevent players from falling off the edge of the Hub platform | OPEN | |
+| 155 | Position the Hub spawn camera facing the Podium + Canyon Overlook (with Launch Pads visible to the side) so th | OPEN | |
+| 156 | Add a floating YOU arrow or pad highlight pointing to your assigned Launch Pad in the hub. | OPEN | |
+| 157 | Show each player's CONDEMN LV badge and SERVER KING status cleanly above their head in the hub without bulky n | OPEN | |
+| 158 | Make the RACE PAD a real 4-slot glowing floor grid (SLOT 1, SLOT 2, SLOT 3, SLOT 4) with a big 3D RACE! hologr | OPEN | |
+| 159 | Add a SERVER FRENZY visual meter light-bar running up the Jumbotron pillars that fills physically as the serve | OPEN | |
+| 160 | Keep Hub part count lightweight (CanQuery=false, CastShadow=false on small props) so returning to the hub neve | OPEN | |
+| 161 | Fix the tiny, cropped 3D Rocket inside the Garage ViewportFrame (1:14–1:30, 2:22, 2:40) | OPEN | |
+| 162 | Add studio 3-point lighting + a rotating turntable disc inside the Garage ViewportFrame so metallic fins, nose | OPEN | |
+| 163 | Sync the Garage 3D model 1:1 with the In-Flight 3D rocket model | OPEN | |
+| 164 | Fix the frozen SPLASH: 0.0 stat pill (1:14–1:30, 2:22, 2:40) | OPEN | |
+| 165 | Show all 6 core rocket stats cleanly in the left panel (FUEL, HULL, SPEED, DAMAGE, TURN, MAGNET) using compact | OPEN | |
+| 166 | Add live green +delta stat previews (e.g., SPEED: 56 -> 64 (+8)) when tapping/selecting an upgrade card so pla | OPEN | |
+| 167 | Expose ALL upgrade lines in every track | OPEN | |
+| 168 | Add a visible scrollbar and subtle bottom fade gradient on the right-hand upgrade list so players know to scro | OPEN | |
+| 169 | Add an unmistakable bolt-on VFX flash + wrench/power-up chime inside the 3D ViewportFrame whenever you buy a l | OPEN | |
+| 170 | Make visual rocket morphing genuinely dramatic across all 4 tracks: Engine: Larger twin/quad thruster bells, s | OPEN | |
+| 171 | Fix TIER MILESTONE progress bar math | OPEN | |
+| 172 | Wire the ? info button on the TIER MILESTONE banner (1:14–1:30) to open a clean modal listing all 4 qualitativ | OPEN | |
+| 173 | Show a celebratory "NEW ABILITY UNLOCKED!" banner the moment you cross a qualitative tier threshold (AFTERBURN | OPEN | |
+| 174 | Add a SPECIALIZATION CORE selector slot in the Garage (pick 1 active build identity per Loadout: Endurance, Ra | OPEN | |
+| 175 | Make BUY 1x / BUY MAX clearly display the level jump (BUY +1 • 1,025, BUY +4 • 4,350) using the new Rubble bri | OPEN | |
+| 176 | Add a BUY +5 step or keep BUY 1x / BUY MAX snappy with a single server remote per click (zero rate_limited err | OPEN | |
+| 177 | Dim unaffordable BUY buttons cleanly (muted gray-red button + red price text) and allow tapping them to offer  | OPEN | |
+| 178 | Give MAXED cards a sleek gold shimmer frame and move maxed lines to the bottom of the scroll list (or collapse | OPEN | |
+| 179 | Add a Rocket Tier Evolution progress bar right under Apex Demolition ICBM (Tier 4) showing total levels needed | OPEN | |
+| 180 | Add a COSMETICS / EQUIP quick-toggle inside the Garage so players can swap their owned Skins, Trails, Shatter  | OPEN | |
+| 181 | Make Loadout Presets (BUILD 1, BUILD 2, +4 LOADOUTS) genuinely useful | OPEN | |
+| 182 | Add track completion indicators on the 4 top tabs | OPEN | |
+| 183 | Tint the right-side upgrade panel subtly to match the active track color (amber Engine, cyan Hull, crimson War | OPEN | |
+| 184 | Upgrade every upgrade card's left icon | OPEN | |
+| 185 | Add a small NEXT LEVEL EFFECT delta string on every card (e.g., 320 Fuel → 350 Fuel (+30) instead of just 320  | OPEN | |
+| 186 | Separate LAUNCH FROM GARAGE! clearly from the Loadout buttons with extra vertical padding so thumbs don't mis- | OPEN | |
+| 187 | Add a RESET / RESPEC option (free or small Rubble fee) if you implement a Build Budget system so players can f | OPEN | |
+| 188 | Keep the Garage Rubble counter animated (smoothly rolling down when you spend Rubble) with a subtle coin/rubbl | OPEN | |
+| 189 | Ensure BACK TO HUB smoothly transitions the camera back to your character without a jarring black flash. | OPEN | |
+| 190 | Remove the stray Roblox topbar overlap on ROCKET GARAGE across shorter mobile screens by applying GuiService:G | OPEN | |
+| 191 | Replace the tiny 2D placeholder circles/icons on every Shop row (0:04–0:06: HAZARD STRIPE SKIN, SOLID GOLD ROC | OPEN | |
+| 192 | Fix the broken zoomed-in 3D LIVE PREVIEW for HAZARD STRIPE SKIN (0:08) | OPEN | |
+| 193 | Build real animated previews for Trails, Shatter FX, and Audio inside 3D LIVE PREVIEW: Trails: Show the rocket | OPEN | |
+| 194 | Fix the COSMETIC SHOP 2-column or scrollable grid so FLAME TRAIL and lower items never clip and players see 4– | OPEN | |
+| 195 | Design at least 6 genuinely awesome Rocket Skins (Hazard Stripe, Solid Gold, Chrome Stealth, Magma Lava, Cyber | OPEN | |
+| 196 | Design at least 5 layered Rocket Trails (Flame Embers, Plasma Arcs, Rainbow Prism Ribbon, Golden Sparkles, Dar | OPEN | |
+| 197 | Design at least 4 Impact / Shatter FX packs (Comic BOOM!/KABOOM!, Neon Cyber Grid, Golden Shockwave, Party Con | OPEN | |
+| 198 | Design at least 4 Launch Horns / Thruster Audio packs (Jet Afterburner, Sci-Fi Plasma Hum, Airhorn Blast, Trai | OPEN | |
+| 199 | Add clear Rarity Tiers (RARE Blue, EPIC Purple, LEGENDARY Gold, MYTHIC Rainbow) with matching glowing card bor | OPEN | |
+| 200 | Add an EQUIPPED / OWNED filter & instant EQUIP button right inside the Shop so players can immediately equip w | OPEN | |
+| 201 | Split DAILY/CODES (0:04) into clean, prominent features | OPEN | |
+| 202 | Launch with 2–3 working starter Redeem Codes (e.g., LAUNCH, ROCKET, DEMOLISH) ready to post in the Roblox expe | OPEN | |
+| 203 | Add free unlockable Milestone Cosmetics (e.g., "1,000m Pilot Skin", "100 Cores Shatter FX", "Condemn Lv1 Aura" | OPEN | |
+| 204 | Ensure the CONTRACTS modal shows real, working progress bars for all 3 active contracts (Destroy 2 Fuel Tanker | OPEN | |
+| 205 | Add a 1x FREE DAILY REROLL button on each Contract card. | OPEN | |
+| 206 | Add a CONTRACT STREAK CRATE bar at the bottom of the Contracts modal (Complete 3 Contracts → Bonus +400 RBL!). | OPEN | |
+| 207 | Give DAILY COURSE its own dedicated pre-launch modal (don't cram it into Contracts) showing Today's Seed Name, | OPEN | |
+| 208 | Ensure the CONDEMN! modal has unmistakable CONDEMN NOW (+25% FOREVER) and CANCEL buttons, a 3D ViewportFrame o | OPEN | |
+| 209 | Add a BADGES / ACHIEVEMENTS tab tracking Roblox Badges (First Flight, 1,000m Club, 5,000m Legend, 5x Chain Mas | OPEN | |
+| 210 | Add a subtle LIMITED / FEATURED tag on 1 rotating cosmetic per week to create urgency. | OPEN | |
+| 211 | Add a TRY BEFORE YOU BUY 1-run free trial (optional, once per day) for a featured cosmetic pedestal in the hub | OPEN | |
+| 212 | Ensure all cosmetic prices sit cleanly in Roblox sweet spots (Horns 29–79, Trails/FX 49–199, Skins 49–299, Sta | OPEN | |
+| 213 | Add a "NEW!" badge on newly added Live-Ops cosmetics when you ship your pre-built Week 2 and Week 4 updates. | OPEN | |
+| 214 | Verify every cosmetic skin preserves all 4 tracks' morphed 3D fittings (armor, boosters, warhead fins, stabili | OPEN | |
+| 215 | Add a GIFT COSMETIC button inside the 3D Preview modal so friends in the hub can gift skins/trails to each oth | OPEN | |
+| 216 | Fix the awkward rear-tube camera angle (1:48–2:14, 2:30–2:36) | OPEN | |
+| 217 | Restore a gorgeous, volumetric thruster flame | OPEN | |
+| 218 | Redesign the wide, stiff cyan-winged rocket model (1:48–2:14) | OPEN | |
+| 219 | Remove the giant solid red circle on the ground under the rocket at IGNITION! (0:26) | OPEN | |
+| 220 | Fix #1 GHOST floating text blocking your forward aim (0:44, 0:54, 0:56, 1:00) | OPEN | |
+| 221 | Make the #1 GHOST rocket itself unmistakably readable | OPEN | |
+| 222 | Project a crisp, translucent 3D Aiming Reticle ~45 studs ahead of the rocket's nose | OPEN | |
+| 223 | Add spring-damped lateral & vertical camera lag so the rocket naturally shifts left/right/up/down in frame dur | OPEN | |
+| 224 | Add subtle camera banking (5–7° roll) paired with crisp 25–35° rocket roll when steering left/right. | OPEN | |
+| 225 | Add crisp rocket nose-pitch animation when climbing and diving so altitude changes feel like piloting a jet. | OPEN | |
+| 226 | Add dynamic FOV scaling (70° cruise → 84° full throttle → 64° air-brake) + subtle peripheral wind-streak speed | OPEN | |
+| 227 | Make THROTTLE feel noticeably punchier | OPEN | |
+| 228 | Make AIR-BRAKE feel noticeably sharper | OPEN | |
+| 229 | Add a 1.0-second cinematic launch pad takeoff when hitting LAUNCH! or FLY AGAIN (rocket blasts off the concret | OPEN | |
+| 230 | Add a 0.6-second dramatic crash / spin-out beat when Hull hits 0% or you auger into the ground (fiery wreck tu | OPEN | |
+| 231 | Add a 0.75-second sputtering "engine-out glide" when Fuel hits 0% (wobbling nose, coughing black exhaust puffs | OPEN | |
+| 232 | Make broken debris turn semi-transparent / ignore camera occlusion within 14 studs of the lens (fixes the gian | OPEN | |
+| 233 | Show progressive visual damage on the rocket in flight | OPEN | |
+| 234 | Add gentle auto-leveling when the player releases the left steer stick so the rocket stabilizes cleanly horizo | OPEN | |
+| 235 | Use an exponential steering response curve (fine precision near stick center, fast hard banking at outer edge) | OPEN | |
+| 236 | Add a crisp visual & tactile feedback pulse whenever a Tier Behavior fires | OPEN | |
+| 237 | Add a subtle ground-skim dust/spark wake when flying within 10 studs of the canyon road at high speed. | OPEN | |
+| 238 | Add a soft-deflection spark + gentle camera nudge when grazing the invisible left/right/top flight boundaries. | OPEN | |
+| 239 | Ensure rocket-mounted wingtip ribbons (2:16) stay sleek and tapered instead of stretching infinitely straight  | OPEN | |
+| 240 | Add a brief SONIC BOOM white vapor cone around the nose when crossing Mach 1+ with AFTERBURNER. | OPEN | |
+| 241 | Lock touch-drag camera rotation completely during flight so accidental right-thumb swipes never spin the chase | OPEN | |
+| 242 | Add keyboard (WASD / Arrows + Space Throttle + Shift Air-Brake) and Gamepad (Left Stick + RT/LT) parity for De | OPEN | |
+| 243 | Add a subtle rocket idle hover-bob during the 1-second launch ignition beat. | OPEN | |
+| 244 | Show a faint glowing CONDEMN AURA helix wrapping around the rocket fuselage for prestiged players. | OPEN | |
+| 245 | Verify exact swept-spherecast alignment with the 3D rocket nose and wings so every visual graze or direct hit  | OPEN | |
+| 246 | Replace the flat green grass box walls in Suburbia (0:26, 0:44, 0:50, 0:52, 1:48, 1:50, 2:30) | OPEN | |
+| 247 | Implement the localized reactive boundary shimmer | OPEN | |
+| 248 | Batch all exterior forest trees & hills into pooled low-poly MeshPart clusters (Anchored=true, CanCollide=fals | OPEN | |
+| 249 | Upgrade Downtown background skyscrapers (0:28, 0:32, 0:56, 0:58, 1:06, 1:56, 1:58, 2:12, 2:14) | OPEN | |
+| 250 | Replace the flat blue-gray concrete walls & repetitive yellow T-poles in Construction (1:00, 1:04, 2:00–2:10)  | OPEN | |
+| 251 | Add a stylized daytime cloud skybox with a bright sun and distant mountain/city horizon silhouettes instead of | OPEN | |
+| 252 | Tune Lighting Atmosphere haze & glare so the far end of the canyon blends smoothly into atmospheric perspectiv | OPEN | |
+| 253 | Add smooth scale/fog fade-in on newly generated far segments so buildings never pop into view abruptly. | OPEN | |
+| 254 | Shift sun angle and ambient lighting tint smoothly per theme stretch (bright morning Suburbia → warm midday Ma | OPEN | |
+| 255 | Upgrade destructible building architecture | OPEN | |
+| 256 | Replace the giant plain white spheres used as Landmark Cores (0:32, 1:04, 1:08, 2:06, 2:36) with recognizable  | OPEN | |
+| 257 | Eliminate awkward solid orange/yellow giant roof slabs (0:46, 0:50, 0:52, 2:30, 2:36) that fill half the scree | OPEN | |
+| 258 | Eliminate floating disconnected structural pieces (2:02, 2:06) | OPEN | |
+| 259 | Make Glass, Wood, Stone, and Steel unmistakably distinct at 110 m/s: Glass: Glossy cyan-tinted panes with cris | OPEN | |
+| 260 | Add non-colliding roadside dressing along the corridor curbs | OPEN | |
+| 261 | Upgrade the asphalt canyon road | OPEN | |
+| 262 | Build memorable Landmark Set-Pieces every ~400m | OPEN | |
+| 263 | Add intentional "breather" clearings between dense clusters so players can read upcoming fuel beacons and plan | OPEN | |
+| 264 | Increase verticality across stretches | OPEN | |
+| 265 | Design explicit risk-priced target pockets | OPEN | |
+| 266 | Prevent procedural building-to-building clipping (visible overlapping columns/slabs at 0:52, 1:06, 2:12). | OPEN | |
+| 267 | Keep the first 150m teaching stretch wide and inviting | OPEN | |
+| 268 | Use color/value contrast intentionally | OPEN | |
+| 269 | Add subtle zero-physics background animation | OPEN | |
+| 270 | Enable selective directional CastShadow on major foreground buildings (on High graphics) so the canyon road ha | OPEN | |
+| 271 | Ensure the endless generator NEVER stops spawning segments in Solo, Daily Course, or Races (fixing the 2:16 em | OPEN | |
+| 272 | Add theme-specific road transitions (quiet suburban asphalt → brick Main Street crosswalks → dusty concrete Co | OPEN | |
+| 273 | Add glowing yellow-and-black painted weak-point support beams on tall towers so players can visually spot wher | OPEN | |
+| 274 | Pool and recycle canyon road slabs and exterior scenery chunks rather than instantiating/destroying thousands  | OPEN | |
+| 275 | Verify Lighting.GlobalShadows and BloomEffect thresholds so white/yellow emissives glow cleanly without white- | OPEN | |
+| 276 | Replace the giant opaque yellow horizontal Distance Gate bar (0:50, 0:52, 1:46, 2:30) | OPEN | |
+| 277 | Replace flat 2D pickup icons (Star at 0:36/2:30, Shield at 1:46/2:30, Fuel at 1:58/2:06) with chunky, bobbing, | OPEN | |
+| 278 | Add a tall, thin vertical light-pillar beacon above every Fuel Cell (lime-orange) and Shield Cell (cyan) visib | OPEN | |
+| 279 | Add crisp, small distance-scaled floating icon badges above Fuel and Shield beacons (gas can / shield icon | OPEN | |
+| 280 | Model Destructible Fuel Tankers as unmistakable 3D cylindrical red-and-white hazard tanker trucks/barrels with | OPEN | |
+| 281 | Model Destructible Shield Depots as unmistakable 3D blue capacitor crates with a glowing core and shield decal | OPEN | |
+| 282 | Model Propane / Explosive Depots as unmistakable bright red hazard barrel clusters with flame decals and a fai | OPEN | |
+| 283 | Make Updrafts / Boost Columns unmistakably clear (currently faint white ribbons at 0:26, 0:44, 1:52–1:54, 2:06 | OPEN | |
+| 284 | Shrink and declutter floating red Bullseye Core icons | OPEN | |
+| 285 | Replace the tilted flat yellow KABOOM! +448 R rectangle (0:58) and clipped CRUNCH! text (0:36) with stylized c | OPEN | |
+| 286 | Replace crude black X crack textures with real stylized fracture decals | OPEN | |
+| 287 | Merge rapid simultaneous panel-hit popups into one punchy cumulative structure popup (+385 RBL (5x)) so number | OPEN | |
+| 288 | Add true cascading structural collapses | OPEN | |
+| 289 | Differentiate shatter VFX per material | OPEN | |
+| 290 | Add a punchy radial fireball + expanding shockwave ring on Propane Depot and Landmark Core detonations. | OPEN | |
+| 291 | Add 20–30ms client-side micro-hitstop on heavy Stone, Explosive, and Landmark Core breaks so big hits feel wei | OPEN | |
+| 292 | Add directional impulse-scaled camera shake (tiny rattle on glass, medium thump on wood, heavy punch on stone/ | OPEN | |
+| 293 | Animate pickup magnet pull | OPEN | |
+| 294 | Add a brief color-coded screen-edge micro-flash on pickup grab (lime/orange for Fuel, cyan for Shield, gold fo | OPEN | |
+| 295 | Add distinct musical pickup chimes (glug/power-up for Fuel, crystalline hum for Shield, bright chime for Score | OPEN | |
+| 296 | Add pitch-escalating musical shatter SFX tied to 1X → 5X CHAIN! (each consecutive hit steps up a pentatonic no | OPEN | |
+| 297 | Add distinct material impact audio (crystalline glass shatter, wood snap, sub-bass concrete crumble, metallic  | OPEN | |
+| 298 | Add dynamic thruster + rushing wind audio loops whose pitch tracks throttle speed and drops sharply on air-bra | OPEN | |
+| 299 | Add an unmistakable engine cough/sputter SFX at ≤15% fuel so players hear the danger without staring at the to | OPEN | |
+| 300 | Add mobile haptics (HapticService) | OPEN | |
+| 301 | Shrink debris smoothly to 0 scale over the final 0.4s of its 2s lifetime instead of abruptly vanishing in mid- | OPEN | |
+| 302 | Add occasional high-altitude "Sky Bonus Rings" above tall towers to reward players who ride Updrafts high into | OPEN | |
+| 303 | Add a subtle glowing cyan shield shimmer on the rocket's nose while ABLATIVE PLATING is charged and ready. | OPEN | |
+| 304 | Ensure pickup collection hitboxes have a forgiving +20% margin over visual size so high-speed fly-bys feel fai | OPEN | |
+| 305 | Add a LOW DEBRIS setting (tied to GRAPHICS: LOW) that halves particle counts and caps awake debris at 75 parts | OPEN | |
+| 306 | Wipe all dev/SelfTest DataStore profiles & leaderboards before flipping Public so 7,490m, 176,915 Score, and 6 | OPEN | |
+| 307 | Add a CI SelfTest asserting Contract progression | OPEN | |
+| 308 | Add a CI SelfTest asserting Race completeness | OPEN | |
+| 309 | Add a CI SelfTest asserting Emergency Refuel triggers on BOTH Fuel 0% and Hull 0% in Normal runs, and is stric | OPEN | |
+| 310 | Add a CI SelfTest asserting Economy pacing | OPEN | |
+| 311 | Add a CI SelfTest asserting WARHEAD and GUIDANCE tab denominators match the exact count of rendered upgrade ca | OPEN | |
+| 312 | Add a CI SelfTest asserting 5X CHAIN! timer decay resets cleanly to 1X after >3.0s without an impact. | OPEN | |
+| 313 | Add a CI SelfTest asserting Hull takes meaningful net damage on deep-band Stone/Steel strikes even with max Hu | OPEN | |
+| 314 | Add a CI SelfTest asserting zero currency string uses bare " R" (all Rubble labels use the new icon/abbreviati | OPEN | |
+| 315 | Add a CI SelfTest asserting exterior scenery performance flags (Anchored=true, CanCollide/CanTouch/CanQuery/Ca | OPEN | |
+| 316 | Add a CI SelfTest asserting UPGRADE READY! and the Garage red dot evaluate to false when all tracks are maxed. | OPEN | |
+| 317 | Verify all Creator Hub monetization items (Game Passes + Developer Products) are created, active, and priced i | OPEN | |
+| 318 | Complete the Roblox Content Maturity Questionnaire (Ages 9+ / Mild, comic bloodless destruction of empty struc | OPEN | |
+| 319 | Upload your final Discovery Assets | OPEN | |
+| 320 | Write a crisp, kid-friendly Roblox Experience Description highlighting Endless Rocket Runs, 4 Upgrade Tracks,  | OPEN | |
+| 321 | Verify TextService:FilterStringAsync on any user-entered text (e.g., Loadout names, Party names) and verify ze | OPEN | |
+| 322 | Run a 10-minute stress test on a mid/low-tier Android phone verifying locked 55–60 FPS across Suburbia → Main  | OPEN | |
+| 323 | Run a brand-new fresh-account blind playtest (Run 1 → Run 5) confirming zero confusion: teaching stretch works | OPEN | |
+| 324 | Verify all 5 AnalyticsService custom events (SessionStart, RunStart, RunEnd, Economy/Monetization, Breadcrumbs | OPEN | |
+| 325 | Pre-stage Update #1 and Update #2 (e.g., Week 2: New Volcano/Industrial Theme + 2 Skins; Week 4: Giant Boss La | OPEN | |
