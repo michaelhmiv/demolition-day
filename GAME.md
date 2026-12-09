@@ -562,3 +562,14 @@ Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.lu
 **CI:** Run 48230091438 on head 0816285: format/lint/persistence/sourcemap AND luau-lsp type check all PASS (the IsFriendsWithAsync fix cleared the last diagnostic). New failure, further down the pipeline: Lune unit tests — 26 passed, 1 failed: `tests/smoke.spec:9: expected 2.1.0, got 2.3.0`. Plain language: the game version was correctly bumped to 2.3.0 for this pass, but the old smoke test still asserts 2.1.0 — a stale test, not a code bug.
 **Supervisor fix (deterministic):** Updated tests/smoke.spec.lua expectation 2.1.0 → 2.3.0 (name + assert + message). Local StyLua/Selene re-verified clean before push.
 **Ship gate: NOT passed yet** — awaiting CI green, then merge → Rojo build → publish → published SelfTest failed=0. Place remains v10.
+
+## SHIP — 2026-12-08 ~23:52 ET (Fix Pass 3 v2.3 SHIPPED as place version 11)
+
+**Ship gate PASSED in full:**
+- Coverage: 250/250 rows closed — 247 (a) / 3 (b) / 0 (c). (b) rows: 239 (Creator Hub product IDs — Michael's step), 249 (device FPS — headless caveat), 250 (discovery renders via ror-render.yml Actions workflow).
+- Rows 247/248 assertions exist and pass — part of the published SelfTest suite (12 checks, up from 10 in v2.2).
+- CI green on the exact merged commit: PR #10 merged as 0da645d; main CI run 48230403987 SUCCESS (both jobs, incl. in-engine SelfTest). Final pre-merge head d503905, PR CI run 48230239074 SUCCESS.
+- Closing CI chain (supervisor): builder #6's types fix (8f963fb) cleared all 19 luau-lsp errors; one pre-existing deprecation (GameServer IsFriendsWith → IsFriendsWithAsync, 0816285) and one stale smoke-test version expectation (2.1.0 → 2.3.0, d503905) were the last two red items, both fixed deterministically by the supervisor with local StyLua/Selene gates clean.
+- Publish: Rojo build artifact from CI run 48230403987 (build-fixpass3.rbxl) published via the connector helper — HTTP 200, **place version 11**, Private universe 10781248815 / place 93527447120514. Game NOT flipped Public; pre-Public gates remain standing.
+- Published SelfTest (version-pinned to v11, task 901a3600-582d-4c36-aa7d-ee03d0cee388): **12 passed / 0 failed** — evidence in selftest-fixpass3-v11-published-result.json.
+- Delivery posted to the 🧱 Roblox room; watchdog roblox-demolition-v23-watchdog removed on completion.
