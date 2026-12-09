@@ -20,6 +20,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local UiTheme = require(script.Parent.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 
 local RunHudSurface = {}
 
@@ -28,6 +29,8 @@ export type RunHudCallbacks = {
 	onTouchThrottle: (boolean) -> (),
 	onTouchAirBrake: (boolean) -> (),
 	onExitSpectate: () -> (),
+	onSpectatePrev: (() -> ())?,
+	onSpectateNext: (() -> ())?,
 	onLeaveRaceSpectate: (() -> ())?,
 	onTapToLaunch: (() -> ())?,
 }
@@ -1115,7 +1118,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 
 	local specLabel = Instance.new("TextLabel")
 	specLabel.Name = "TargetLabel"
-	specLabel.Size = UDim2.new(1, -138, 1, 0)
+	specLabel.Size = UDim2.new(1, -252, 1, 0)
 	specLabel.Position = UDim2.fromOffset(14, 0)
 	specLabel.BackgroundTransparency = 1
 	specLabel.Font = UiTheme.FONT_DISPLAY
@@ -1127,12 +1130,46 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	specLabel.Parent = spectateBar
 	UiTheme.addTextStroke(specLabel, 2)
 
+	local specPrevBtn = Instance.new("TextButton")
+	specPrevBtn.Name = "SpectatePrevButton"
+	specPrevBtn.Size = UDim2.fromOffset(58, 34)
+	specPrevBtn.Position = UDim2.new(1, -244, 0.5, -17)
+	specPrevBtn.Font = UiTheme.FONT_DISPLAY
+	specPrevBtn.Text = "◀ PREV"
+	specPrevBtn.TextColor3 = C.TEXT_WHITE
+	specPrevBtn.TextSize = 12
+	specPrevBtn.ZIndex = 21
+	specPrevBtn.Parent = spectateBar
+	UiTheme.styleButton(specPrevBtn, C.CARD_ROW, C.CYAN, 8)
+	specPrevBtn.Activated:Connect(function()
+		if callbacks.onSpectatePrev ~= nil then
+			callbacks.onSpectatePrev()
+		end
+	end)
+
+	local specNextBtn = Instance.new("TextButton")
+	specNextBtn.Name = "SpectateNextButton"
+	specNextBtn.Size = UDim2.fromOffset(58, 34)
+	specNextBtn.Position = UDim2.new(1, -180, 0.5, -17)
+	specNextBtn.Font = UiTheme.FONT_DISPLAY
+	specNextBtn.Text = "NEXT ▶"
+	specNextBtn.TextColor3 = C.TEXT_WHITE
+	specNextBtn.TextSize = 12
+	specNextBtn.ZIndex = 21
+	specNextBtn.Parent = spectateBar
+	UiTheme.styleButton(specNextBtn, C.CARD_ROW, C.CYAN, 8)
+	specNextBtn.Activated:Connect(function()
+		if callbacks.onSpectateNext ~= nil then
+			callbacks.onSpectateNext()
+		end
+	end)
+
 	local exitSpecBtn = Instance.new("TextButton")
 	exitSpecBtn.Name = "ExitSpectate"
 	exitSpecBtn.Size = UDim2.fromOffset(118, 34)
 	exitSpecBtn.Position = UDim2.new(1, -126, 0.5, -17)
 	exitSpecBtn.Font = UiTheme.FONT_DISPLAY
-	exitSpecBtn.Text = "EXIT SPECTATE"
+	exitSpecBtn.Text = "STOP SPECTATING"
 	exitSpecBtn.TextColor3 = C.TEXT_WHITE
 	exitSpecBtn.TextSize = 13
 	exitSpecBtn.ZIndex = 21
@@ -1833,12 +1870,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local _ = minimalHudMode
 		end,
 		showSpectate = function(targetName: string, distance: number, chainMult: number)
-			specLabel.Text = string.format(
-				"SPECTATING %s — %dm (%dx)",
-				targetName,
-				math.floor(distance),
-				chainMult
-			)
+			specLabel.Text = HubLayout.spectateBarLabel(targetName, distance, chainMult)
 			spectateBar.Visible = true
 		end,
 		hideSpectate = function()

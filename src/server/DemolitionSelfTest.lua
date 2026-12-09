@@ -17,6 +17,7 @@ local GameCore = require(Shared:WaitForChild("GameCore"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
+local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -1468,6 +1469,67 @@ local function checkV24RaceOverhaul(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 5 (rows 126-160): hub layout separation, board fit, pedestal
+-- pricing/spacing, podium fallbacks, coop light-bar, condemn/spectate
+-- labels, guide dashes, takeoff curve, and the mobile part budget.
+local function checkV24HubPodiumSignage(): SelfTest.CheckResult
+	local name = "FP4 Hub Podium & Signage (rows 126-160)"
+	if not HubLayout.signZonesSeparated() then
+		return { name = name, passed = false, detail = "hub sign zones overlap in world space" }
+	end
+	if not HubLayout.signAnglesSeparated() then
+		return { name = name, passed = false, detail = "hub signs stack from the spawn first frame" }
+	end
+	for _, b in HubLayout.BOARDS do
+		if not HubLayout.boardTextFits(b.widthStuds, b.heightStuds, b.header, b.bodyLines) then
+			return {
+				name = name,
+				passed = false,
+				detail = "SurfaceGui board clips text: " .. b.name,
+			}
+		end
+	end
+	if HubLayout.pedestalDef(3).modelKind ~= "gold_rocket" then
+		return { name = name, passed = false, detail = "pedestal #3 is not the Solid Gold Rocket" }
+	end
+	if HubLayout.pedestalDef(4).modelKind ~= "flame_orb" then
+		return { name = name, passed = false, detail = "pedestal #4 is not the Flame Trail emitter" }
+	end
+	for _, ped in HubLayout.PEDESTALS do
+		local item = balance.MONETIZATION[ped.itemId]
+		if item == nil or item.priceRobux ~= ped.priceRobux then
+			return { name = name, passed = false, detail = "pedestal price drifted: " .. ped.itemId }
+		end
+	end
+	if HubLayout.podiumDisplayKind(1, 0) ~= "trophy" then
+		return { name = name, passed = false, detail = "empty podium rank lacks trophy fallback" }
+	end
+	if HubLayout.coopLitSegments(25000, 50000, false) ~= 5 then
+		return { name = name, passed = false, detail = "coop light-bar fill wrong at half goal" }
+	end
+	if HubLayout.condemnButtonLabel(false, 0.43) ~= "🔒 CONDEMN 43%" then
+		return { name = name, passed = false, detail = "condemn lock label drifted" }
+	end
+	if HubLayout.spectateStepTarget({ 10, 20, 30 }, 30, 1) ~= 10 then
+		return { name = name, passed = false, detail = "spectate next wrap failed" }
+	end
+	if HubLayout.totalGuideDashCount() == 0 then
+		return { name = name, passed = false, detail = "no guide-line dashes from spawn" }
+	end
+	if HubLayout.takeoffHeightAt(2) ~= HubLayout.TAKEOFF_MAX_HEIGHT_STUDS then
+		return { name = name, passed = false, detail = "takeoff curve does not clamp" }
+	end
+	local estimate = HubLayout.totalGuideDashCount() + HubLayout.fencePostCount() + 60 + 36 + 40
+	if estimate >= HubLayout.HUB_PART_BUDGET then
+		return { name = name, passed = false, detail = "hub part estimate over mobile budget" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "sign zones separated, all boards fit, pedestals populated/priced, trophy fallback, light-bar, condemn/spectate labels, guides, takeoff, budget",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1483,6 +1545,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24EconomyRebalance)
 	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
 	SelfTest.RegisterCheck(checkV24RaceOverhaul)
+	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
 end
 
 return DemolitionSelfTest

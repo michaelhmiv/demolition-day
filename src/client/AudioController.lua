@@ -36,6 +36,7 @@ local thrusterSound: Sound? = nil
 local windSound: Sound? = nil
 local sputterSound: Sound? = nil
 local bgmSound: Sound? = nil
+local hubHumSound: Sound? = nil
 local musicMuted = false
 -- Fix Pass 4 row 116: SFX mute is independent of the music mute. One-shots
 -- and the thruster/wind/sputter loops all honour it; BGM does not.
@@ -70,6 +71,11 @@ function AudioController.init()
 	windSound = makeSound("WindLoop", AudioController.SOUND_IDS.windLoop, true, 0)
 	sputterSound = makeSound("SputterLoop", AudioController.SOUND_IDS.sputter, true, 0)
 	bgmSound = makeSound("ArcadeBGM", AudioController.SOUND_IDS.bgmLoop, true, 0.22)
+	-- Row 153: low hydraulic hum under the hub ambience.
+	hubHumSound = makeSound("HubHumLoop", AudioController.SOUND_IDS.thrusterLoop, true, 0)
+	if hubHumSound ~= nil then
+		hubHumSound.PlaybackSpeed = 0.42
+	end
 
 	if bgmSound ~= nil and not musicMuted then
 		pcall(function()
@@ -82,6 +88,14 @@ function AudioController.init()
 		while true do
 			task.wait(11)
 			if not inFlight and not musicMuted and not sfxMuted then
+				if hubHumSound ~= nil then
+					hubHumSound.Volume = 0.035
+					if not hubHumSound.IsPlaying then
+						pcall(function()
+							hubHumSound:Play()
+						end)
+					end
+				end
 				if windSound ~= nil then
 					windSound.Volume = 0.04
 					windSound.PlaybackSpeed = 0.65
@@ -123,6 +137,9 @@ end
 function AudioController.toggleSfxMute(): boolean
 	sfxMuted = not sfxMuted
 	if sfxMuted then
+		if hubHumSound ~= nil then
+			hubHumSound.Volume = 0
+		end
 		if thrusterSound ~= nil then
 			thrusterSound.Volume = 0
 		end
@@ -133,6 +150,12 @@ function AudioController.toggleSfxMute(): boolean
 			sputterSound.Volume = 0
 		end
 	else
+		if not inFlight and hubHumSound ~= nil and not hubHumSound.IsPlaying then
+			hubHumSound.Volume = 0.035
+			pcall(function()
+				hubHumSound:Play()
+			end)
+		end
 		-- Unmuting restores the flight loops when a run is live.
 		if inFlight and thrusterSound ~= nil and not thrusterSound.IsPlaying then
 			thrusterSound.Volume = 0.28
@@ -167,6 +190,9 @@ end
 function AudioController.setInFlight(flying: boolean)
 	inFlight = flying
 	if flying then
+		if hubHumSound ~= nil then
+			hubHumSound.Volume = 0
+		end
 		if thrusterSound ~= nil and not sfxMuted then
 			thrusterSound.Volume = 0.28
 			thrusterSound.PlaybackSpeed = 1.0
@@ -186,6 +212,12 @@ function AudioController.setInFlight(flying: boolean)
 			end
 		end
 	else
+		if not sfxMuted and hubHumSound ~= nil and not hubHumSound.IsPlaying then
+			hubHumSound.Volume = 0.035
+			pcall(function()
+				hubHumSound:Play()
+			end)
+		end
 		if thrusterSound ~= nil then
 			thrusterSound.Volume = 0
 		end

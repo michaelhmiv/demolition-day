@@ -22,6 +22,7 @@ local CurrencyFormat = require(Shared:WaitForChild("CurrencyFormat"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local UiLayout = require(Shared:WaitForChild("UiLayout"))
+local HubLayout = require(Shared:WaitForChild("HubLayout"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -51,6 +52,7 @@ export type HubHandle = {
 	refresh: ({ [string]: any }) -> (),
 	openDrawer: (string) -> (),
 	openShopPacks: () -> (),
+	openCodes: () -> (),
 	isFrenzyOpen: () -> boolean,
 	isDrawerOpen: () -> boolean,
 	closeTopModal: () -> (),
@@ -299,6 +301,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		glyph.Parent = btn
 
 		local lbl = Instance.new("TextLabel")
+		lbl.Name = "NavLabel"
 		lbl.Size = UDim2.new(1, -4, 0, 14)
 		lbl.Position = UDim2.fromOffset(2, 28)
 		lbl.BackgroundTransparency = 1
@@ -348,9 +351,37 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	makeNavButton("RacesDrawerButton", 4, "🏁", "RACES", C.CRIMSON, function()
 		openDrawer("races")
 	end)
-	makeNavButton("SpectateDrawerButton", 5, "👁", "SPECTATE", C.CYAN_DARK, function()
-		openDrawer("spectate")
-	end)
+	local spectateBtn = makeNavButton(
+		"SpectateDrawerButton",
+		5,
+		"👁",
+		"SPECTATE",
+		C.CYAN_DARK,
+		function()
+			openDrawer("spectate")
+		end
+	)
+	-- Row 149: pulsing LIVE dot + flyer count on the spectate tile.
+	local spectateLiveDot = Instance.new("TextLabel")
+	spectateLiveDot.Name = "SpectateLiveDot"
+	spectateLiveDot.Size = UDim2.fromOffset(14, 14)
+	spectateLiveDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	spectateLiveDot.Position = UDim2.new(1, -2, 0, 2)
+	spectateLiveDot.BackgroundColor3 = C.CRIMSON
+	spectateLiveDot.Font = UiTheme.FONT_DISPLAY
+	spectateLiveDot.Text = "●"
+	spectateLiveDot.TextColor3 = C.TEXT_WHITE
+	spectateLiveDot.TextSize = 10
+	spectateLiveDot.Visible = false
+	spectateLiveDot.ZIndex = 10
+	spectateLiveDot.Parent = spectateBtn
+	UiTheme.addCorner(spectateLiveDot, 7)
+	UiTheme.addStroke(spectateLiveDot, C.GOLD, 1.5)
+	TweenService:Create(
+		spectateLiveDot,
+		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ BackgroundTransparency = 0.45 }
+	):Play()
 
 	-- Pulsing One-Time Starter Pack Hub HUD badge offered after Run 3-4 (Row 44)
 	local starterPackBtn = Instance.new("TextButton")
@@ -431,7 +462,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	condemnBtn.ClipsDescendants = true
 	condemnBtn.ZIndex = 8
 	condemnBtn.Parent = topActionRow
-	UiTheme.styleButton(condemnBtn, Color3.fromRGB(128, 24, 32), C.GOLD, 12)
+	UiTheme.styleButton(condemnBtn, Color3.fromRGB(96, 44, 150), C.GOLD, 12)
 
 	local condemnLbl = Instance.new("TextLabel")
 	condemnLbl.Size = UDim2.new(1, -8, 0, 24)
@@ -2644,6 +2675,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			selectedShopTab = "packs"
 			openDrawer("shop")
 		end,
+		openCodes = function()
+			selectedShopTab = "daily"
+			openDrawer("shop")
+		end,
 		isFrenzyOpen = function(): boolean
 			return frenzyModal.Visible
 		end,
@@ -2746,16 +2781,23 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			local lifetimeRuns = math.floor((profile.LifetimeRuns :: number?) or 0)
 			local dmgFrac = math.clamp(lifetimeDmg / reqDmg, 0, 1)
 			local runsFrac = math.clamp(lifetimeRuns / math.max(1, reqRuns), 0, 1)
-			condemnProgFill.Size = UDim2.fromScale(math.min(dmgFrac, runsFrac), 1)
+			local condemnFrac = math.min(dmgFrac, runsFrac)
+			condemnProgFill.Size = UDim2.fromScale(condemnFrac, 1)
+			condemnProgFill.BackgroundColor3 = C.GOLD
+			-- Row 151: prestige purple-gold; lock + % fill until the gate opens.
 			condemnBtn.BackgroundColor3 = if canCondemn
-				then Color3.fromRGB(168, 32, 42)
-				else Color3.fromRGB(84, 20, 28)
-			condemnLbl.Text = if canCondemn
-				then "★ CONDEMN!"
-				else string.format("★ CONDEMN Lv%d", condemnLv)
+				then Color3.fromRGB(168, 118, 24)
+				else Color3.fromRGB(96, 44, 150)
+			condemnLbl.Text = HubLayout.condemnButtonLabel(canCondemn, condemnFrac)
 
 			local flyers = if type(state.activeFlyers) == "table" then state.activeFlyers else {}
 			latestFlyers = flyers
+			-- Row 149: LIVE dot + count while anyone is airborne.
+			spectateLiveDot.Visible = HubLayout.spectateLiveVisible(#flyers)
+			local specNavLbl = spectateBtn:FindFirstChild("NavLabel")
+			if specNavLbl ~= nil and specNavLbl:IsA("TextLabel") then
+				specNavLbl.Text = HubLayout.spectateLiveText(#flyers)
+			end
 
 			if drawerBackdrop.Visible then
 				refreshDrawerContent()

@@ -52,10 +52,17 @@ local function flushCallouts(serverEvent: RemoteEvent)
 	if #core.pendingCallouts == 0 then
 		return
 	end
+	local frenzyFired = false
 	for _, callout in core.pendingCallouts do
 		serverEvent:FireAllClients("ServerCallout", callout)
+		if callout.kind == "frenzy_activated" or callout.kind == "coop_frenzy" then
+			frenzyFired = true
+		end
 	end
 	table.clear(core.pendingCallouts)
+	if frenzyFired then
+		HubBuilder.triggerFrenzyCelebration()
+	end
 end
 
 local function refreshHubRocketPad(userId: number)
@@ -74,6 +81,10 @@ local function refreshHubRocketPad(userId: number)
 	local old = pad:FindFirstChild("RocketDisplay")
 	if old ~= nil then
 		old:Destroy()
+	end
+	local holo = pad:FindFirstChild("HoloRocketDisplay")
+	if holo ~= nil then
+		holo:Destroy()
 	end
 	FieldBuilder.buildRocketMorphModel(
 		pad,
@@ -221,6 +232,27 @@ function GameServer.start()
 
 	FieldBuilder.ensureCollisionGroups()
 
+	local function hubCondemnMap(): { [number]: number }
+		local map: { [number]: number } = {}
+		for uidMap, sMap in core.sessions do
+			map[uidMap] = math.floor((sMap.profile.CondemnLevel :: number?) or 0)
+		end
+		return map
+	end
+
+	local function hubCotdTopDistance(): number
+		local top = 0
+		for _, sTop in core.sessions do
+			local d = if type(sTop.profile.CotDBestDistance) == "number"
+				then sTop.profile.CotDBestDistance
+				else 0
+			if d > top then
+				top = d
+			end
+		end
+		return top
+	end
+
 	local function refreshSocialHubVisuals()
 		local entries: { HubBuilder.PodiumEntry } = {}
 		local flyers: { { name: string, distance: number, chainMultiplier: number } } = {}
@@ -263,7 +295,16 @@ function GameServer.start()
 		end
 
 		HubBuilder.updateLeaderboardPlaza(entries)
-		HubBuilder.updateServerKingCrown(topKingUid)
+		HubBuilder.updateServerKingCrown(topKingUid, hubCondemnMap())
+		HubBuilder.updateCotDArchway(hubCotdTopDistance())
+		local dailyAny = false
+		for _, sDaily in core.sessions do
+			if sDaily.profile.LastDailyLoginDate ~= getUtcDate() then
+				dailyAny = true
+				break
+			end
+		end
+		HubBuilder.setDailyChestReady(dailyAny)
 		HubBuilder.updateCoopMeter(
 			core.coopDemolitionProgress,
 			core.coopDemolitionGoal,
@@ -295,6 +336,7 @@ function GameServer.start()
 		if ok and info ~= nil then
 			local s = core.sessions[plr.UserId]
 			if s ~= nil and s.activeRun ~= nil then
+				HubBuilder.triggerPadTakeoff(s.courseIndex)
 				local built =
 					FieldBuilder.createCourseContainer(s.courseIndex, plr.UserId, s.activeRun.seed)
 				if built ~= nil then
@@ -340,6 +382,7 @@ function GameServer.start()
 		if ok and info ~= nil then
 			local s = core.sessions[plr.UserId]
 			if s ~= nil and s.activeRun ~= nil then
+				HubBuilder.triggerPadTakeoff(s.courseIndex)
 				local built =
 					FieldBuilder.createCourseContainer(s.courseIndex, plr.UserId, s.activeRun.seed)
 				if built ~= nil then
@@ -351,6 +394,37 @@ function GameServer.start()
 				end
 			end
 			serverEvent:FireClient(plr, "RunStarted", info)
+		end
+	end, function(plr: Player)
+		-- Row 143: stepping into the hangar bay opens the Rocket Garage.
+		serverEvent:FireClient(plr, "OpenGarage", {})
+	end, function(plr: Player)
+		-- Row 148: the codes kiosk opens the redeem drawer.
+		serverEvent:FireClient(plr, "OpenCodes", {})
+	end, function(plr: Player)
+		-- Row 147: the daily chest claims the streak reward in place.
+		local okDaily, _reasonDaily, grantDaily =
+			GameCore.handleClaimDailyLogin(core, plr.UserId, os.clock(), getUtcDate())
+		if okDaily and grantDaily ~= nil then
+			local msg = string.format("DAILY REWARD! Day %d claimed!", grantDaily.day)
+			if grantDaily.cosmeticId ~= nil then
+				msg = "DAILY REWARD! APEX CARBON SKIN UNLOCKED!"
+			end
+			serverEvent:FireClient(
+				plr,
+				"ServerCallout",
+				{ message = msg, actorUserId = plr.UserId }
+			)
+			local snapDaily = makeStateSnapshot(plr.UserId)
+			if snapDaily ~= nil then
+				serverEvent:FireClient(plr, "StateSync", snapDaily)
+			end
+			HubBuilder.setDailyChestReady(false)
+		else
+			serverEvent:FireClient(plr, "ServerCallout", {
+				message = "Daily reward already claimed today!",
+				actorUserId = plr.UserId,
+			})
 		end
 	end)
 
@@ -376,6 +450,8 @@ function GameServer.start()
 				core.frenzy.activeUntil > os.time()
 			)
 			HubBuilder.updateRacePad(GameCore.getRacePadStatus(core, os.clock()))
+			HubBuilder.updateServerKingCrown(core.serverKingUserId, hubCondemnMap())
+			HubBuilder.updateCotDArchway(hubCotdTopDistance())
 			local lobbyStarts = GameCore.tickRaceLobbies(core, os.clock())
 			for _, entry in lobbyStarts do
 				local startedPlayer = playersById[entry.userId]
@@ -432,7 +508,11 @@ function GameServer.start()
 			FieldBuilder.clearCourse(built.courseIndex)
 			builtCourses[uid] = nil
 		end
+		local leavingSess = core.sessions[uid]
 		GameCore.removePlayer(core, uid)
+		if leavingSess ~= nil then
+			HubBuilder.clearPadRocket(leavingSess.courseIndex)
+		end
 		playersById[uid] = nil
 	end)
 
@@ -526,6 +606,7 @@ function GameServer.start()
 		end
 		local sess = core.sessions[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil then
+			HubBuilder.triggerPadTakeoff(sess.courseIndex)
 			local built = FieldBuilder.createCourseContainer(
 				sess.courseIndex,
 				player.UserId,
@@ -893,6 +974,7 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
+		refreshHubRocketPad(player.UserId)
 		refreshSocialHubVisuals()
 		local snap = makeStateSnapshot(player.UserId)
 		if snap ~= nil then
@@ -1090,9 +1172,7 @@ function GameServer.start()
 			GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
 		local buyer = playersById[userId]
 		if outcome.granted or outcome.reason == "already_processed" then
-			if outcome.triggeredFrenzy then
-				HubBuilder.triggerFrenzyCelebration()
-			end
+			-- Row 142: frenzy celebration fires once via flushCallouts below.
 			if buyer ~= nil and outcome.granted then
 				local grantedItem = balance.MONETIZATION[matchedItemId :: string]
 				serverEvent:FireClient(buyer, "PurchaseCompleted", {

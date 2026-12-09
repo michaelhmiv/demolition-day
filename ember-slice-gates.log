@@ -85,7 +85,15 @@ PASS FP4 rows 116/117/118: separate SFX toggle, sensitivity levels, minimal HUD 
 PASS FP4 rows 119/120/122: frenzy pill timer + chain drain; server tick gates fuel arrows at <=35% fuel
 PASS FP4 rows 121/122/123/124: low-meter vignette thresholds, clamped fuel arrows, rival pin, world-tag hiding
 PASS FP4 row 125: all four mobile aspect ratios pass every layout budget
-76 passed, 0 failed
+PASS FP4 rows 126/127/128: podium avatar+trophy fallback and crown hover
+PASS FP4 rows 129/130/131: floor zones separated and every SurfaceGui board fits
+PASS FP4 rows 132/133/134/135: all 4 pedestals populated, spaced 9, prompt 7, bold banner
+PASS FP4 rows 136/137/138/139: west pad row with gantry + decals, CotD truss arch prompt 6
+PASS FP4 rows 140/141/142/159: jumbotron slides, no coop sign, frenzy confetti, light-bar
+PASS FP4 rows 143/144/145/146/147/148: hangar, overlook, props, guide-lines, chest, codes
+PASS FP4 rows 149/150/151: spectate LIVE dot, prev/next bar, condemn lock progress
+PASS FP4 rows 152/153/154/155/156/157/158/160: takeoff, ambient hum, fence, spawn view, pad arrow, race grid, budgets
+84 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

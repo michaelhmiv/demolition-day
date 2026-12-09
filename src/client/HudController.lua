@@ -23,6 +23,8 @@ local RunHudSurface = require(script.Parent.ui.RunHudSurface)
 local ShopSurface = require(script.Parent.ui.ShopSurface)
 local UiTheme = require(script.Parent.ui.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local Workspace = game:GetService("Workspace")
 
 local HudController = {}
 
@@ -41,6 +43,11 @@ local hub: HubSurface.HubHandle? = nil
 local latestState: { [string]: any }? = nil
 local isFlying = false
 local isSpectating = false
+local currentSpectateUserId: number? = nil
+local spectateTargetEvRef: RemoteEvent? = nil
+local yourPadArrow: Part? = nil
+local yourPadTween: Tween? = nil
+local lastCourseIndex = 0
 local isRunEndVisible = false
 local lowGraphicsMode = false
 local minimalHudMode = false
@@ -168,6 +175,7 @@ function HudController.init()
 	local condemnFn = remotes:WaitForChild("Condemn") :: RemoteFunction
 	local redeemCodeFn = remotes:WaitForChild("RedeemCode") :: RemoteFunction
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
+	spectateTargetEvRef = spectateTargetEv
 
 	-- Slim, non-blocking Server Callout toast anchored BELOW the HUD (Rows 1, 4)
 	local topInset = UiTheme.getSafeTopInset()
@@ -439,8 +447,15 @@ function HudController.init()
 				onRaceLeaveCb()
 			end
 		end,
+		onSpectatePrev = function()
+			HudController.spectateStep(-1)
+		end,
+		onSpectateNext = function()
+			HudController.spectateStep(1)
+		end,
 		onExitSpectate = function()
 			isSpectating = false
+			currentSpectateUserId = nil
 			FlightController.stopSpectating()
 			spectateTargetEv:FireServer({ targetUserId = nil })
 			if runHud ~= nil then
@@ -800,6 +815,21 @@ end
 
 function HudController.onStateSync(state: { [string]: any })
 	latestState = state
+	if type(state.courseIndex) == "number" then
+		HudController.updateYourPadMarker(math.floor(state.courseIndex :: number))
+	end
+	-- Row 147: the shared-world chest "!" hides for players who already
+	-- claimed today (LocalTransparencyModifier is client-local).
+	local claimedToday = state.dailyLoginAvailable ~= true
+	local hubFolder = Workspace:FindFirstChild("Hub")
+	if hubFolder ~= nil then
+		for _, partName in { "DailyExclaimBar", "DailyExclaimDot" } do
+			local exclaim = hubFolder:FindFirstChild(partName, true)
+			if exclaim ~= nil and exclaim:IsA("BasePart") then
+				(exclaim :: BasePart).LocalTransparencyModifier = if claimedToday then 1 else 0
+			end
+		end
+	end
 	if hub ~= nil then
 		hub.refresh(state)
 	end
@@ -817,6 +847,16 @@ function HudController.setInFlight(
 )
 	isFlying = inFlight
 	currentIsRace = inFlight and isRace == true
+	if inFlight then
+		if yourPadTween ~= nil then
+			yourPadTween:Cancel()
+		end
+		if yourPadArrow ~= nil then
+			yourPadArrow.Transparency = 1
+		end
+	elseif lastCourseIndex > 0 then
+		HudController.updateYourPadMarker(lastCourseIndex)
+	end
 	if inFlight then
 		isSpectating = false
 		isRunEndVisible = false
@@ -1024,6 +1064,7 @@ end
 function HudController.onSpectateChanged(payload: { [string]: any })
 	if payload.targetUserId == nil then
 		isSpectating = false
+		currentSpectateUserId = nil
 		FlightController.stopSpectating()
 		if runHud ~= nil then
 			runHud.hideSpectate()
@@ -1033,6 +1074,9 @@ function HudController.onSpectateChanged(payload: { [string]: any })
 		end
 	else
 		isSpectating = true
+		if type(payload.targetUserId) == "number" then
+			currentSpectateUserId = math.floor(payload.targetUserId :: number)
+		end
 		if hub ~= nil then
 			hub.setVisible(false)
 		end
@@ -1056,6 +1100,97 @@ function HudController.onSpectateTick(payload: { [string]: any })
 			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1
 		)
 	end
+end
+
+-- FP4 row 150: PREV/NEXT stepping through the live flyer list.
+function HudController.spectateStep(direction: number)
+	local ids: { number } = {}
+	if latestState ~= nil and type(latestState.activeFlyers) == "table" then
+		for _, f in latestState.activeFlyers do
+			if type(f) == "table" and type(f.userId) == "number" then
+				table.insert(ids, f.userId)
+			end
+		end
+	end
+	local target = HubLayout.spectateStepTarget(ids, currentSpectateUserId, direction)
+	if target == nil then
+		HudController.showServerCallout("No other flyers to spectate right now.")
+		return
+	end
+	if spectateTargetEvRef ~= nil then
+		spectateTargetEvRef:FireServer({ targetUserId = target })
+	end
+end
+
+-- FP4 row 143: hangar bay prompt opens the Rocket Garage surface.
+function HudController.openGarage()
+	if shop == nil or isFlying then
+		return
+	end
+	setSettingsOpen(false)
+	updateSettingsVisibility(false)
+	if hub ~= nil then
+		hub.setVisible(false)
+	end
+	UiTheme.setModalBlur(true, 10)
+	shop.setVisible(true)
+	if latestState ~= nil then
+		shop.refresh(latestState)
+	end
+end
+
+-- FP4 row 148: codes kiosk opens the shop drawer on DAILY/CODES.
+function HudController.openCodesDrawer()
+	if hub == nil or isFlying then
+		return
+	end
+	hub.setVisible(true)
+	if hub.openCodes ~= nil then
+		hub.openCodes()
+	end
+end
+
+-- FP4 row 156: floating YOU arrow bobbing over your assigned launch pad.
+function HudController.updateYourPadMarker(courseIndex: number)
+	lastCourseIndex = courseIndex
+	if isFlying then
+		return
+	end
+	local hubFolder = Workspace:FindFirstChild("Hub")
+	local pads = if hubFolder ~= nil then hubFolder:FindFirstChild("RocketPads") else nil
+	local pad = if pads ~= nil then pads:FindFirstChild("Pad_" .. tostring(courseIndex)) else nil
+	if pad == nil or not pad:IsA("BasePart") then
+		return
+	end
+	local padPart = pad :: BasePart
+	if yourPadArrow == nil or yourPadArrow.Parent == nil then
+		local arrow = Instance.new("Part")
+		arrow.Name = "YourPadArrow"
+		arrow.Anchored = true
+		arrow.CanCollide = false
+		arrow.CanQuery = false
+		arrow.CanTouch = false
+		arrow.CastShadow = false
+		arrow.Size = Vector3.new(2.2, 2.2, 2.2)
+		arrow.Material = Enum.Material.Neon
+		arrow.Color = Color3.fromRGB(255, 205, 60)
+		arrow.Parent = Workspace
+		yourPadArrow = arrow
+	end
+	local arrow = yourPadArrow :: Part
+	arrow.Transparency = 0
+	local basePos = padPart.Position + Vector3.new(0, 15, 0)
+	arrow.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(45))
+	if yourPadTween ~= nil then
+		yourPadTween:Cancel()
+	end
+	local bobTween = TweenService:Create(
+		arrow,
+		TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Position = basePos + Vector3.new(0, 2.2, 0) }
+	)
+	yourPadTween = bobTween
+	bobTween:Play()
 end
 
 return HudController

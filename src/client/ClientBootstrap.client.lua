@@ -337,6 +337,10 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		pullStateSnapshot()
 	elseif kind == "OpenHubDrawer" and type(payload.drawer) == "string" then
 		HudController.openHubDrawer(payload.drawer)
+	elseif kind == "OpenGarage" then
+		HudController.openGarage()
+	elseif kind == "OpenCodes" then
+		HudController.openCodesDrawer()
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then
 		HudController.showServerCallout(payload.message)
 	elseif kind == "ActionRejected" and type(payload.reason) == "string" then
