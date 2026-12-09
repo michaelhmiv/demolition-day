@@ -16,6 +16,7 @@ local UserInputService = game:GetService("UserInputService")
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
+local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 
 local UiTheme = {}
 
@@ -170,6 +171,14 @@ function UiTheme.addShadow(parent: GuiObject, cornerRadius: number?): Frame
 	return shadow
 end
 
+-- Fix Pass 4 row 112: global click-SFX hook (registered by ClientBootstrap
+-- with AudioController.playUiClick) fired by every press-bounce button.
+local buttonClickHook: (() -> ())? = nil
+
+function UiTheme.setButtonClickHook(hook: () -> ())
+	buttonClickHook = hook
+end
+
 function UiTheme.attachPressBounce(btn: GuiButton): UIScale
 	local existing = btn:FindFirstChildOfClass("UIScale")
 	local uiScale = existing or Instance.new("UIScale")
@@ -183,8 +192,11 @@ function UiTheme.attachPressBounce(btn: GuiButton): UIScale
 			TweenService:Create(
 				uiScale,
 				TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ Scale = 0.94 }
+				{ Scale = UiLayout.PRESS_SCALE }
 			):Play()
+			if buttonClickHook ~= nil then
+				buttonClickHook()
+			end
 		end
 	end)
 
@@ -210,10 +222,15 @@ function UiTheme.styleCard(
 	cornerRadius: number?,
 	strokeThickness: number?
 )
-	local r = cornerRadius or 12
+	-- Fix Pass 4 row 111: standardized card tokens (UiLayout).
+	local r = cornerRadius or UiLayout.CARD_CORNER_RADIUS
 	UiTheme.addCorner(frame, r)
 	UiTheme.addSheen(frame, 0.10, 0.16)
-	UiTheme.addStroke(frame, borderColor or UiTheme.COLORS.BORDER_SUBTLE, strokeThickness or 2)
+	UiTheme.addStroke(
+		frame,
+		borderColor or UiTheme.COLORS.BORDER_SUBTLE,
+		strokeThickness or UiLayout.CARD_STROKE_THICKNESS
+	)
 end
 
 function UiTheme.styleButton(
@@ -222,7 +239,8 @@ function UiTheme.styleButton(
 	strokeColor: Color3?,
 	cornerRadius: number?
 ): UIScale
-	local r = cornerRadius or 12
+	-- Fix Pass 4 row 111: standardized button tokens (UiLayout).
+	local r = cornerRadius or UiLayout.BUTTON_CORNER_RADIUS
 	btn.BackgroundColor3 = baseColor
 	btn.AutoButtonColor = false
 	UiTheme.addCorner(btn, r)
@@ -236,7 +254,7 @@ function UiTheme.styleButton(
 				math.min(1, baseColor.G + 0.35),
 				math.min(1, baseColor.B + 0.35)
 			),
-		2
+		UiLayout.BUTTON_STROKE_THICKNESS
 	)
 	return UiTheme.attachPressBounce(btn)
 end
@@ -573,7 +591,7 @@ function UiTheme.styleRobuxButton(btn: GuiButton, cornerRadius: number?): UIScal
 		btn,
 		UiTheme.COLORS.ROBUX,
 		UiTheme.COLORS.ROBUX_STROKE,
-		cornerRadius or 12
+		cornerRadius or UiLayout.BUTTON_CORNER_RADIUS
 	)
 end
 

@@ -1,4 +1,66 @@
 == stylua ==
+Diff in src/shared/UiLayout.lua:
+131 131  | 	return 0
+132 132  | end
+133 133  | 
+134      |-function UiLayout.laneSlotsOverlap(aOffset: number, aHeight: number, bOffset: number, bHeight: number): boolean
+    134  |+function UiLayout.laneSlotsOverlap(
+    135  |+	aOffset: number,
+    136  |+	aHeight: number,
+    137  |+	bOffset: number,
+    138  |+	bHeight: number
+    139  |+): boolean
+135 140  | 	return aOffset < bOffset + bHeight and bOffset < aOffset + aHeight
+136 141  | end
+137 142  | 
+--------------------------------------------------------------------------------
+212 217  | end
+213 218  | 
+214 219  | function UiLayout.runEndModalHeight(screenHeight: number): number
+215      |-	local h = if screenHeight > 0 then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE) else 0
+    220  |+	local h = if screenHeight > 0
+    221  |+		then math.floor(screenHeight * UiLayout.RUN_END.MODAL_HEIGHT_SCALE)
+    222  |+		else 0
+216 223  | 	return math.clamp(h, UiLayout.RUN_END.MODAL_MIN_HEIGHT, UiLayout.RUN_END.MODAL_MAX_HEIGHT)
+217 224  | end
+218 225  | 
+--------------------------------------------------------------------------------
+277 284  | function UiLayout.popupOffset(slot: number, localX: number, isCore: boolean): PopupOffset
+278 285  | 	local sign = towardCenterSign(localX, slot)
+279 286  | 	local mag = if isCore then 7.5 else 5 + (slot % 4) * 0.9
+280      |-	local x = math.clamp(localX + sign * mag, -UiLayout.POPUP_LANE_HALF_WIDTH, UiLayout.POPUP_LANE_HALF_WIDTH)
+    287  |+	local x = math.clamp(
+    288  |+		localX + sign * mag,
+    289  |+		-UiLayout.POPUP_LANE_HALF_WIDTH,
+    290  |+		UiLayout.POPUP_LANE_HALF_WIDTH
+    291  |+	)
+281 292  | 	local y = (if isCore then 6 else 4) + (slot % 2) * 1.5
+282 293  | 	return {
+283 294  | 		x = x,
+--------------------------------------------------------------------------------
+511 522  | 		return { visible = false, side = "hidden", xScale = 0, yScale = 0, text = "" }
+512 523  | 	end
+513 524  | 	if dxToFuel < -4 then
+514      |-		return { visible = true, side = "left", xScale = 0.09, yScale = 0.50, text = "◀ FUEL CELL" }
+    525  |+		return {
+    526  |+			visible = true,
+    527  |+			side = "left",
+    528  |+			xScale = 0.09,
+    529  |+			yScale = 0.50,
+    530  |+			text = "◀ FUEL CELL",
+    531  |+		}
+515 532  | 	elseif dxToFuel > 4 then
+516      |-		return { visible = true, side = "right", xScale = 0.91, yScale = 0.50, text = "FUEL CELL ▶" }
+    533  |+		return {
+    534  |+			visible = true,
+    535  |+			side = "right",
+    536  |+			xScale = 0.91,
+    537  |+			yScale = 0.50,
+    538  |+			text = "FUEL CELL ▶",
+    539  |+		}
+517 540  | 	end
+518 541  | 	return { visible = true, side = "ahead", xScale = 0.50, yScale = 0.22, text = "▲ FUEL AHEAD" }
+519 542  | end
 == selene ==
 Results:
 0 errors

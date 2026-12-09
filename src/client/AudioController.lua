@@ -37,6 +37,9 @@ local windSound: Sound? = nil
 local sputterSound: Sound? = nil
 local bgmSound: Sound? = nil
 local musicMuted = false
+-- Fix Pass 4 row 116: SFX mute is independent of the music mute. One-shots
+-- and the thruster/wind/sputter loops all honour it; BGM does not.
+local sfxMuted = false
 local duckUntil = 0
 local inFlight = false
 
@@ -116,10 +119,31 @@ function AudioController.toggleMusicMute(): boolean
 	return musicMuted
 end
 
+-- Fix Pass 4 row 116: SEPARATE SFX toggle (settings menu).
+function AudioController.toggleSfxMute(): boolean
+	sfxMuted = not sfxMuted
+	if sfxMuted then
+		if thrusterSound ~= nil then
+			thrusterSound.Volume = 0
+		end
+		if windSound ~= nil then
+			windSound.Volume = 0
+		end
+		if sputterSound ~= nil then
+			sputterSound.Volume = 0
+		end
+	end
+	return sfxMuted
+end
+
+function AudioController.isSfxMuted(): boolean
+	return sfxMuted
+end
+
 function AudioController.setInFlight(flying: boolean)
 	inFlight = flying
 	if flying then
-		if thrusterSound ~= nil then
+		if thrusterSound ~= nil and not sfxMuted then
 			thrusterSound.Volume = 0.28
 			thrusterSound.PlaybackSpeed = 1.0
 			if not thrusterSound.IsPlaying then
@@ -128,7 +152,7 @@ function AudioController.setInFlight(flying: boolean)
 				end)
 			end
 		end
-		if windSound ~= nil then
+		if windSound ~= nil and not sfxMuted then
 			windSound.Volume = 0.14
 			windSound.PlaybackSpeed = 0.9
 			if not windSound.IsPlaying then
@@ -157,7 +181,7 @@ function AudioController.updateFlight(
 	sputterActive: boolean,
 	chainMult: number
 )
-	if not inFlight then
+	if not inFlight or sfxMuted then
 		return
 	end
 	local speedNorm = math.clamp((speed - 25) / 85, 0, 1.3)
@@ -200,6 +224,9 @@ function AudioController.updateFlight(
 end
 
 local function playOneShot(id: string, volume: number, pitch: number)
+	if sfxMuted then
+		return
+	end
 	local s = makeSound("OneShot", id, false, volume)
 	s.PlaybackSpeed = pitch
 	pcall(function()
@@ -213,6 +240,14 @@ local function playOneShot(id: string, volume: number, pitch: number)
 			s:Destroy()
 		end
 	end)
+end
+
+-- Fix Pass 4 row 112: crisp UI click fired by UiTheme's press-bounce hook.
+function AudioController.playUiClick()
+	if sfxMuted then
+		return
+	end
+	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.3, 1.25)
 end
 
 -- Material-specific impact SFX (#87) + pentatonic chain pitch escalation (#88)
