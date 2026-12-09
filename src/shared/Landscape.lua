@@ -262,9 +262,10 @@ Landscape.EXTERIOR_PLANS = {
 		craneMast = 2,
 		craneJib = 2,
 		beacon = 2,
-		latticePost = 2,
-		latticeBeam = 2,
+		latticePost = 1,
+		latticeBeam = 1,
 		overpass = 2,
+		overpassPier = 2,
 	},
 	urban = {
 		nearTower = 2,
