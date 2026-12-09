@@ -573,3 +573,8 @@ Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.lu
 - Publish: Rojo build artifact from CI run 48230403987 (build-fixpass3.rbxl) published via the connector helper — HTTP 200, **place version 11**, Private universe 10781248815 / place 93527447120514. Game NOT flipped Public; pre-Public gates remain standing.
 - Published SelfTest (version-pinned to v11, task 901a3600-582d-4c36-aa7d-ee03d0cee388): **12 passed / 0 failed** — evidence in selftest-fixpass3-v11-published-result.json.
 - Delivery posted to the 🧱 Roblox room; watchdog roblox-demolition-v23-watchdog removed on completion.
+
+## Listing assets — Michael's picks (2026-12-09)
+- **Cover / thumbnail #1:** Michael-supplied header ("ENDLESS ROCKET RUN!" lockup) — `renders/discovery/final/thumbnail-1-cover.png` (1920x1080 export; source 1888x1062 kept alongside).
+- **Game icon:** Michael-supplied square art (logo lockup + rocket smashing brick building, 5X CHAIN!) — `renders/discovery/final/icon-512.png` (512x512 export; source 1706x1706). Supersedes the generated rocket-burst icon candidate.
+- Thumbnails #2-4: generated candidates A/C/B in `renders/discovery/candidates/` — Michael has not yet ruled on these.
