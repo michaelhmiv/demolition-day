@@ -38,7 +38,7 @@ export type PlayerSession = {
 }
 
 export type ServerCallout = {
-	kind: "core_shatter" | "server_record" | "frenzy_activated",
+	kind: "core_shatter" | "server_record" | "frenzy_activated" | "server_king" | "coop_frenzy",
 	message: string,
 	actorUserId: number,
 }

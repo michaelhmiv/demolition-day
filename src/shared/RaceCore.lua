@@ -12,10 +12,11 @@
 	- Placement Bonuses + strict Emergency Refuel (Continue) rejection in all Races (Row 30).
 ]]
 
-local balance = require(script.Parent.balance)
-local CanyonGenerator = require(script.Parent.CanyonGenerator)
-local RunCore = require(script.Parent.RunCore)
-local TrackSystem = require(script.Parent.TrackSystem)
+local balance = require("./balance")
+local CanyonGenerator = require("./CanyonGenerator")
+local DamageModel = require("./DamageModel")
+local RunCore = require("./RunCore")
+local TrackSystem = require("./TrackSystem")
 
 local RaceCore = {}
 
@@ -156,7 +157,7 @@ function RaceCore.createMatch(
 		match.segments[segIdx] = CanyonGenerator.generateSegment(seed, segIdx, false)
 	end
 
-	local loanerLevels = TrackSystem.cotdLoanerLevels()
+	local loanerLevels = TrackSystem.getPresetBuild("cotd_loaner")
 	for idx, p in players do
 		local teamId = if mode == "team_2v2"
 			then (if (idx % 2) == 1 then "red" else "blue")
@@ -164,20 +165,10 @@ function RaceCore.createMatch(
 		local trailColor = if mode == "team_2v2"
 			then TEAM_COLORS[teamId]
 			else FFA_COLORS[((idx - 1) % #FFA_COLORS) + 1]
+		local useLoaner = not openBuilds or p.levels == nil
 		local effectiveLevels = if openBuilds and p.levels ~= nil then p.levels else loanerLevels
 
-		local run = RunCore.create({
-			runId = idx,
-			seed = seed,
-			levels = effectiveLevels,
-			isFirstRun = false,
-			isCotD = false,
-			isLoaner = not openBuilds,
-			condemnMultiplier = 1.0,
-			owns2xPass = false,
-			frenzyActive = false,
-			contractBonusRubble = 0,
-		})
+		local run = RunCore.createRun(idx, seed, effectiveLevels, false, useLoaner)
 		-- Share the exact same authoritative segments map
 		run.segments = match.segments
 
@@ -223,7 +214,7 @@ function RaceCore.claimPartBreak(
 		match.segments[segmentIndex] = seg
 	end
 
-	local targetPart: CanyonGenerator.PartSpec? = nil
+	local targetPart: DamageModel.FieldPartSpec? = nil
 	for _, p in seg.parts do
 		if p.id == partId then
 			targetPart = p
@@ -236,8 +227,6 @@ function RaceCore.claimPartBreak(
 
 	-- Authoritatively mark broken & claimed
 	match.claimedParts[key] = userId
-	targetPart.destroyed = true
-	targetPart.health = 0
 
 	local basePts = if targetPart.isCore
 		then 250
@@ -285,7 +274,7 @@ function RaceCore.claimPickup(
 	if seg == nil then
 		return false, "no_segment", 0
 	end
-	local slot: CanyonGenerator.PickupSlot? = nil
+	local slot: CanyonGenerator.PickupSlotSpec? = nil
 	for _, s in seg.pickups do
 		if s.id == pickupId and s.kind ~= "empty" then
 			slot = s
@@ -312,18 +301,14 @@ function RaceCore.claimPickup(
 	local applied = 0
 	if slot.kind == "fuel" then
 		local before = run.fuel
-		run.fuel =
-			math.min(run.maxFuel, run.fuel + run.maxFuel * balance.PICKUPS.FUEL_REFILL_FRACTION)
+		run.fuel = math.min(run.maxFuel, run.fuel + slot.value)
 		applied = run.fuel - before
 	elseif slot.kind == "shield" then
 		local before = run.integrity
-		run.integrity = math.min(
-			run.maxIntegrity,
-			run.integrity + run.maxIntegrity * balance.PICKUPS.SHIELD_REFILL_FRACTION
-		)
+		run.integrity = math.min(run.maxIntegrity, run.integrity + slot.value)
 		applied = run.integrity - before
 	else
-		applied = balance.PICKUPS.SCORE_BONUS_RUBBLE
+		applied = slot.value
 		racer.score += applied * 4
 		racer.rubbleEarned += applied
 	end

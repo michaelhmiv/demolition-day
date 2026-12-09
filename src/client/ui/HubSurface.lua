@@ -585,7 +585,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			redeemBtn.Parent = perksRow
 			UiTheme.styleButton(redeemBtn, C.GREEN, nil, 10)
 			redeemBtn.Activated:Connect(function()
-				local code = string.upper(string.gsub(codeInput.Text, "%s+", ""))
+				local code = string.upper((string.gsub(codeInput.Text, "%s+", "")))
 				if code ~= "" and callbacks.onRedeemCode ~= nil then
 					callbacks.onRedeemCode(code)
 					codeInput.Text = ""
