@@ -739,6 +739,10 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		-- Row 250: open dusty hillsides, silhouetted tower cranes with
 		-- animated jibs (row 269), mast beacons, steel lattice girders and
 		-- elevated highway overpasses outside the lane.
+		-- FP4 budget reconciliation (row 248): the lattice girder stands
+		-- on one alternating side per segment, keeping the built total
+		-- at the 14-part plan while every element stays in the theme.
+		local latticeSide = if plan.segmentIndex % 2 == 0 then 1 else -1
 		for _, side in { -1, 1 } do
 			acquireExteriorPart(
 				"hill_dirt",
@@ -783,24 +787,27 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			)
 			mastBeacon:SetAttribute("BlinkingBeacon", true)
 			-- Steel lattice girder silhouette: post + long top beam
-			acquireExteriorPart(
-				"lattice_post",
-				if side < 0 then "LatticePostL" else "LatticePostR",
-				Vector3.new(2.4, 34, 2.4),
-				CFrame.new(fx + side * 52, 17, fz + 18),
-				Color3.fromRGB(74, 80, 92),
-				Enum.Material.Metal,
-				extFolder
-			)
-			acquireExteriorPart(
-				"lattice_beam",
-				if side < 0 then "LatticeBeamL" else "LatticeBeamR",
-				Vector3.new(2.2, 2.2, segLen * 0.7),
-				CFrame.new(fx + side * 52, 33, fz + 18),
-				Color3.fromRGB(74, 80, 92),
-				Enum.Material.Metal,
-				extFolder
-			)
+			-- (one alternating side per segment — see latticeSide above)
+			if side == latticeSide then
+				acquireExteriorPart(
+					"lattice_post",
+					if side < 0 then "LatticePostL" else "LatticePostR",
+					Vector3.new(2.4, 34, 2.4),
+					CFrame.new(fx + side * 52, 17, fz + 18),
+					Color3.fromRGB(74, 80, 92),
+					Enum.Material.Metal,
+					extFolder
+				)
+				acquireExteriorPart(
+					"lattice_beam",
+					if side < 0 then "LatticeBeamL" else "LatticeBeamR",
+					Vector3.new(2.2, 2.2, segLen * 0.7),
+					CFrame.new(fx + side * 52, 33, fz + 18),
+					Color3.fromRGB(74, 80, 92),
+					Enum.Material.Metal,
+					extFolder
+				)
+			end
 		end
 		acquireExteriorPart(
 			"overpass",
@@ -821,17 +828,19 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			extFolder
 		)
 		-- Row 258: overpass decks rest on grounded piers, never float.
+		-- FP4 budget reconciliation (rows 248/258): one elongated pier
+		-- wall per side (2 parts total) instead of four point piers, so
+		-- the built construction segment stays inside the 15-part
+		-- exterior budget while the decks remain visibly supported.
 		for _, pierSide in { -1, 1 } do
-			for _, pierZ in { -segLen * 0.3, segLen * 0.3 } do
-				makeDecorPart(
-					"HighwayOverpassPier",
-					Vector3.new(4, 20.25, 4),
-					CFrame.new(fx + pierSide * 66, 10.1, fz + pierZ),
-					rgbColor(Landscape.EXTERIOR_PALETTES.overpass),
-					Enum.Material.Concrete,
-					extFolder
-				)
-			end
+			makeDecorPart(
+				"HighwayOverpassPier",
+				Vector3.new(5, 20.25, segLen * 0.55),
+				CFrame.new(fx + pierSide * 66, 10.1, fz),
+				rgbColor(Landscape.EXTERIOR_PALETTES.overpass),
+				Enum.Material.Concrete,
+				extFolder
+			)
 		end
 	else
 		-- Row 249: Downtown/Main-Street/Landmark skyline — varied heights,
