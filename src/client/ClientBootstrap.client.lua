@@ -33,6 +33,8 @@ AudioController.init()
 FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
+-- FP4 row 169: Garage bolt-on purchases ring the power-up purchase chime.
+HudController.setBoltOnHook(AudioController.playPurchaseChime)
 -- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
 HudController.setSfxHook(AudioController.toggleSfxMute)
 UiTheme.setButtonClickHook(AudioController.playUiClick)

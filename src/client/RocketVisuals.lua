@@ -242,6 +242,74 @@ function RocketVisuals.buildModularChassis(
 		Enum.PartType.Ball
 	)
 
+	-- FP4 row 170 (Warhead): payload fins, glowing core bands, shockwave
+	-- emitters at the fin tips, and a spiked ramming prow on heavy builds.
+	local payloadFinCount = math.floor(morph.warheadPayloadFins)
+	if payloadFinCount > 0 then
+		for i = 1, payloadFinCount do
+			local ang = (i - 1) * (math.pi * 2 / payloadFinCount)
+			addChild(
+				"PayloadFin_" .. tostring(i),
+				Vector3.new(0.14, 0.95, 1.5),
+				if morph.warheadGlowIntensity > 0.5
+					then Color3.fromRGB(255, 136, 36)
+					else Color3.fromRGB(220, 72, 48),
+				Enum.Material.Neon,
+				CFrame.new(
+					math.cos(ang) * fuseDiam * 0.62,
+					math.sin(ang) * fuseDiam * 0.62,
+					-fuseLen * 0.22
+				) * CFrame.Angles(0, 0, ang)
+			)
+		end
+	end
+	if morph.warheadGlowIntensity > 0.25 then
+		for i, zOff in { -1.9, 0.7 } do
+			addChild(
+				"PayloadCoreBand_" .. tostring(i),
+				Vector3.new(0.3, fuseDiam + 0.16, fuseDiam + 0.16),
+				Color3.fromRGB(255, 170, 60),
+				Enum.Material.Neon,
+				CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if payloadFinCount >= 4 then
+		for i = 1, payloadFinCount do
+			local ang = (i - 1) * (math.pi * 2 / payloadFinCount)
+			addChild(
+				"ShockwaveEmitter_" .. tostring(i),
+				Vector3.new(0.42, 0.42, 0.42),
+				Color3.fromRGB(255, 200, 90),
+				Enum.Material.Neon,
+				CFrame.new(
+					math.cos(ang) * fuseDiam * 0.98,
+					math.sin(ang) * fuseDiam * 0.98,
+					-fuseLen * 0.22
+				),
+				Enum.PartType.Ball
+			)
+		end
+	end
+	if morph.warheadTipScale >= 1.30 then
+		for i = 1, 4 do
+			local ang = (i - 1) * (math.pi / 2) + math.pi / 4
+			addChild(
+				"ProwSpike_" .. tostring(i),
+				Vector3.new(0.8, 0.2, 0.2),
+				Color3.fromRGB(255, 136, 36),
+				Enum.Material.Metal,
+				CFrame.new(
+					math.cos(ang) * noseRad * 0.55,
+					math.sin(ang) * noseRad * 0.55,
+					-(fuseLen * 0.5 + 1.45)
+				) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+
 	-- Bolted-on Hull Armor Plates (Row 54)
 	for i = 1, morph.hullArmorPlates do
 		local zOff = -1.6 + (i - 1) * 1.4
@@ -251,6 +319,43 @@ function RocketVisuals.buildModularChassis(
 			Color3.fromRGB(78, 92, 114),
 			Enum.Material.DiamondPlate,
 			CFrame.new(0, 0, zOff) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+
+	-- FP4 row 170 (Hull): welded fuselage ribs between the armor plates,
+	-- glowing ablative shield plates on the flanks, and a riveted nose-armor
+	-- collar once the nose is reinforced.
+	for i = 1, morph.hullArmorPlates + 1 do
+		if morph.hullArmorPlates > 0 then
+			addChild(
+				"HullRib_" .. tostring(i),
+				Vector3.new(0.26, fuseDiam + 0.30, fuseDiam + 0.30),
+				Color3.fromRGB(58, 70, 88),
+				Enum.Material.Metal,
+				CFrame.new(0, 0, -2.3 + (i - 1) * 1.4) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if morph.hullArmorPlates >= 2 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "AblativeShieldPlateL" else "AblativeShieldPlateR",
+				Vector3.new(0.18, fuseDiam * 0.62, 2.4),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.ForceField,
+				CFrame.new(side * (fuseDiam * 0.56), 0, 0.2)
+			)
+		end
+	end
+	if morph.hullNoseReinforced then
+		addChild(
+			"NoseArmorCollar",
+			Vector3.new(0.7, noseRad + 0.34, noseRad + 0.34),
+			Color3.fromRGB(72, 82, 98),
+			Enum.Material.DiamondPlate,
+			CFrame.new(0, 0, -(fuseLen * 0.5 + 0.15)) * CFrame.Angles(0, math.rad(90), 0),
 			Enum.PartType.Cylinder
 		)
 	end
@@ -283,8 +388,34 @@ function RocketVisuals.buildModularChassis(
 		end
 	end
 
+	-- FP4 row 170 (Engine): rear booster pod pair at 3+ nozzles and glowing
+	-- intake vents beside the fuselage once twin nozzles are bolted on.
+	if nozzleCount >= 3 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "RearBoosterL" else "RearBoosterR",
+				Vector3.new(2.4, 0.6, 0.6),
+				Color3.fromRGB(56, 70, 92),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.72), -0.35, 2.3) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+	if nozzleCount >= 2 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "GlowIntakeVentL" else "GlowIntakeVentR",
+				Vector3.new(0.5, 0.22, 1.6),
+				Color3.fromRGB(255, 166, 60),
+				Enum.Material.Neon,
+				CFrame.new(side * (fuseDiam * 0.60), fuseDiam * 0.34, -0.9)
+			)
+		end
+	end
+
 	-- Main Thruster Bell Nozzle
-	local bellDiam = 1.05 + nozzleCount * 0.16
+	local bellDiam = 1.05 + nozzleCount * 0.22
 	addChild(
 		"MainNozzle",
 		Vector3.new(1.1, bellDiam, bellDiam),
@@ -327,6 +458,33 @@ function RocketVisuals.buildModularChassis(
 				Color3.fromRGB(56, 224, 255),
 				Enum.Material.Metal,
 				CFrame.new(side * (fuseDiam * 0.5 + 0.42), 0, -fuseLen * 0.28)
+					* CFrame.Angles(0, -side * math.rad(18), 0)
+			)
+		end
+	end
+
+	-- FP4 row 170 (Guidance): vectoring flaps at the wingtips and a second
+	-- canard pair on full stabilizer builds.
+	if morph.guidanceVectorVanes then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "VectorFlapL" else "VectorFlapR",
+				Vector3.new(0.7, 0.12, 0.9),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.5 + wingSpan * 0.92), -0.08, fuseLen * 0.32 + 0.8)
+					* CFrame.Angles(0, -side * math.rad(35), side * math.rad(18))
+			)
+		end
+	end
+	if morph.guidanceStabilizers >= 4 then
+		for _, side in { -1, 1 } do
+			addChild(
+				if side < 0 then "CanardL2" else "CanardR2",
+				Vector3.new(0.8, 0.12, 0.65),
+				Color3.fromRGB(56, 224, 255),
+				Enum.Material.Metal,
+				CFrame.new(side * (fuseDiam * 0.5 + 0.3), 0, -fuseLen * 0.38)
 					* CFrame.Angles(0, -side * math.rad(18), 0)
 			)
 		end

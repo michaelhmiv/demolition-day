@@ -71,6 +71,7 @@ local function updateWorldTagsHidden()
 	FlightController.setWorldTagsHidden(hidden)
 end
 local onOdometerTickCb: (() -> ())? = nil
+local onBoltOnChimeCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
 local onAbortRunCb: (() -> ())? = nil
 local onPurchaseHookCb: ((string) -> ())? = nil
@@ -110,6 +111,11 @@ end
 function HudController.setAudioHooks(toggleMute: () -> boolean, odometerTick: () -> ())
 	onMusicMuteToggle = toggleMute
 	onOdometerTickCb = odometerTick
+end
+
+-- FP4 row 169: bolt-on power-up chime fired on a successful Garage purchase.
+function HudController.setBoltOnHook(onChime: () -> ())
+	onBoltOnChimeCb = onChime
 end
 
 function HudController.setGraphicsHook(onToggle: (boolean) -> ())
@@ -528,7 +534,7 @@ function HudController.init()
 
 	-- Surface 3: 4-Track Upgrade Shop (v2.3 Row 7/25: single-call BuyMax + silent debounce, zero rate_limited banner)
 	shop = ShopSurface.create(screen, {
-		onUpgradeLine = function(lineId: string, buyMax: boolean?)
+		onUpgradeLine = function(lineId: string, buyMax: boolean?, buyCount: number?)
 			if upgradeInFlight then
 				return
 			end
@@ -538,6 +544,7 @@ function HudController.init()
 					return upgradeLineFn:InvokeServer({
 						lineId = lineId,
 						buyMax = buyMax == true,
+						buyCount = buyCount,
 					})
 				end)
 				upgradeInFlight = false
@@ -550,8 +557,97 @@ function HudController.init()
 					end
 					return
 				end
-				if onOdometerTickCb ~= nil then
+				-- FP4 row 169: celebratory bolt-on chime on a confirmed purchase.
+				if onBoltOnChimeCb ~= nil then
+					onBoltOnChimeCb()
+				elseif onOdometerTickCb ~= nil then
 					onOdometerTickCb()
+				end
+			end)
+		end,
+		-- FP4 row 174: SPECIALIZATION CORE selector (one active core/loadout).
+		onSelectSpecialization = function(specializationId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "select_specialization",
+						specializationId = specializationId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Specialization Core updated!")
+				else
+					HudController.showServerCallout("Could not change Specialization Core.")
+				end
+			end)
+		end,
+		-- FP4 row 180: in-Garage COSMETICS / EQUIP quick-toggle.
+		onEquipCosmetic = function(slot: string, cosmeticId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "equip_cosmetic",
+						slot = slot,
+						cosmeticId = cosmeticId,
+					})
+				end)
+				if not (ok and type(res) == "table" and res.ok) then
+					HudController.showServerCallout("Could not equip that cosmetic.")
+				end
+			end)
+		end,
+		-- FP4 row 181: SAVE / RENAME / ICON for Build Loadout presets.
+		onSaveLoadout = function(slotIndex: number?)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "save_loadout",
+						slotIndex = slotIndex,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Build saved to loadout!")
+				else
+					HudController.showServerCallout("Could not save build.")
+				end
+			end)
+		end,
+		onRenameLoadout = function(slotIndex: number?, name: string?, icon: string?)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					local payload: { [string]: any } = {
+						action = "rename_loadout",
+						slotIndex = slotIndex,
+					}
+					if name ~= nil then
+						payload.name = name
+					end
+					if icon ~= nil then
+						payload.icon = icon
+					end
+					return redeemCodeFn:InvokeServer(payload)
+				end)
+				if not (ok and type(res) == "table" and res.ok) then
+					HudController.showServerCallout("Could not rename loadout.")
+				end
+			end)
+		end,
+		-- FP4 row 187: Garage RESET / RESPEC (two-tap confirm lives in ShopSurface).
+		onRespecTracks = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "respec_tracks" })
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					local refund = math.floor((res.data.refund :: number?) or 0)
+					local fee = math.floor((res.data.fee :: number?) or 0)
+					HudController.showServerCallout(
+						string.format("RESPEC! +%d RBL refunded (fee %d RBL)", refund, fee)
+					)
+				else
+					HudController.showServerCallout(
+						"RESPEC needs more Rubble for the fee — fly a run first!"
+					)
 				end
 			end)
 		end,
@@ -589,7 +685,8 @@ function HudController.init()
 			end)
 		end,
 		onClose = function()
-			UiTheme.setModalBlur(false)
+			-- FP4 row 189: ease the backdrop blur away (no black flash).
+			UiTheme.setModalBlurAnimated(false)
 			updateSettingsVisibility(true)
 			if hub ~= nil and not isFlying then
 				hub.setVisible(true)

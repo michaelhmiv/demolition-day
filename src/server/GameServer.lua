@@ -1077,6 +1077,44 @@ function GameServer.start()
 				end
 			end
 			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "save_loadout" then
+			-- FP4 row 181: snapshot the live build into a loadout preset.
+			local ok, reason, res =
+				GameCore.handleSaveLoadout(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "rename_loadout" then
+			-- FP4 row 181: 1-tap loadout RENAME / ICON picker.
+			local ok, reason, res =
+				GameCore.handleRenameLoadout(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "respec_tracks" then
+			-- FP4 row 187: Garage RESET / RESPEC (refund minus small fee).
+			local ok, reason, res = GameCore.handleRespecTracks(core, player.UserId, os.clock())
+			if ok then
+				Telemetry.logEconomyEvent(
+					player,
+					"respec_tracks",
+					"garage",
+					if type(res) == "table" then (res.refund :: number?) or 0 else 0
+				)
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "race_ready" then
 			local ok, reason, res =
 				GameCore.handleRaceReady(core, player.UserId, payload, os.clock())

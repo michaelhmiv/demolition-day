@@ -25,6 +25,16 @@ export type Loadout = {
 	-- FP4 rows 39/40: exactly one active Specialization Core per loadout
 	-- ("" = none selected yet).
 	specializationId: string?,
+	-- FP4 row 181: a saved build preset also carries its equipped cosmetics
+	-- and picker icon. savedLevels flips true only on an explicit SAVE (or
+	-- the auto-save when switching away), so tapping a fresh BUILD slot can
+	-- never wipe the live build back to level 0.
+	savedLevels: boolean?,
+	icon: string?,
+	equippedSkin: string?,
+	equippedTrail: string?,
+	equippedShatterFX: string?,
+	equippedAudioFX: string?,
 }
 
 export type RocketStats = {
@@ -394,40 +404,57 @@ function TrackSystem.computeStats(
 	}
 end
 
+-- FP4 row 179: chassis-tier thresholds (total track levels). Exported so
+-- the Garage Tier Evolution bar and computeMorph can never drift apart.
+TrackSystem.TIER_THRESHOLDS = {
+	{ tier = 1, total = 12 },
+	{ tier = 2, total = 48 },
+	{ tier = 3, total = 110 },
+	{ tier = 4, total = 190 },
+}
+
+function TrackSystem.chassisTierForTotal(totalLevel: number): number
+	local tier = 0
+	for _, entry in TrackSystem.TIER_THRESHOLDS do
+		if totalLevel >= entry.total then
+			tier = entry.tier
+		end
+	end
+	return tier
+end
+
 -- Maps four-track levels to visible rocket morph fittings (BRIEF §6.7).
+-- FP4 row 170: fitting thresholds are granular (every ~12-15 track levels
+-- bolts something new on) so Engine/Hull/Warhead/Guidance investment each
+-- visibly transforms the shared Garage/flight model early and often.
 function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
 	local clean = TrackSystem.cloneLevels(levels)
 	local sums = TrackSystem.getTrackSums(clean)
 	local total = sums.engine + sums.hull + sums.warhead + sums.guidance
 
-	local chassisTier = 0
+	local chassisTier = TrackSystem.chassisTierForTotal(total)
 	local chassisName = "Cardboard Bottle Rocket"
-	-- FP4 row 30: thresholds rescaled for 20-level depth (360 max total).
-	if total >= 190 then
-		chassisTier = 4
+	if chassisTier >= 4 then
 		chassisName = "Apex Demolition ICBM"
-	elseif total >= 110 then
-		chassisTier = 3
+	elseif chassisTier == 3 then
 		chassisName = "Heavy Aero-Breaker"
-	elseif total >= 48 then
-		chassisTier = 2
+	elseif chassisTier == 2 then
 		chassisName = "Alloy Thruster Mk.II"
-	elseif total >= 12 then
-		chassisTier = 1
+	elseif chassisTier == 1 then
 		chassisName = "Riveted Tin Rocket"
 	end
 
 	return {
 		chassisTier = chassisTier,
 		chassisName = chassisName,
-		engineNozzleCount = 1 + math.min(3, math.floor(sums.engine / 20)),
+		engineNozzleCount = 1 + math.min(3, math.floor(sums.engine / 15)),
 		engineTankScale = 1.0 + math.min(0.65, sums.engine * 0.008),
-		hullArmorPlates = math.min(3, math.floor(sums.hull / 18)),
+		hullArmorPlates = math.min(3, math.floor(sums.hull / 15)),
 		hullNoseReinforced = sums.hull >= 10,
 		warheadTipScale = 1.0 + math.min(0.55, sums.warhead * 0.006),
-		warheadPayloadFins = if sums.warhead >= 30 then 4 elseif sums.warhead >= 10 then 2 else 0,
+		warheadPayloadFins = if sums.warhead >= 24 then 4 elseif sums.warhead >= 10 then 2 else 0,
 		warheadGlowIntensity = math.min(1.0, sums.warhead / 70),
-		guidanceStabilizers = if sums.guidance >= 25 then 4 elseif sums.guidance >= 8 then 2 else 0,
+		guidanceStabilizers = if sums.guidance >= 22 then 4 elseif sums.guidance >= 8 then 2 else 0,
 		guidanceVectorVanes = sums.guidance >= 10,
 	}
 end
@@ -529,6 +556,127 @@ function TrackSystem.tryUpgradeLineMax(
 	profile.Rubble = math.max(0, math.floor(rubble - preview.totalCost))
 	profile.TrackLevels[lineId] = preview.targetLevel
 	return true, "ok", preview.totalCost, preview.levelsToBuy
+end
+
+-- FP4 row 176: BUY +5 preview — same atomic semantics as BUY MAX (buys as
+-- many of the next levels as Rubble covers, up to the step cap) priced
+-- exactly per level, so the button label and the charge always agree.
+function TrackSystem.computeBuyCountPreview(
+	profile: { [string]: any },
+	lineId: string,
+	count: number
+): {
+	levelsToBuy: number,
+	totalCost: number,
+	targetLevel: number,
+}
+	local line = balance.UPGRADE_LINES_BY_ID[lineId]
+	if line == nil then
+		return { levelsToBuy = 0, totalCost = 0, targetLevel = 0 }
+	end
+	local step = math.clamp(math.floor(count), 1, 5)
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local effectiveMax = TrackSystem.getEffectiveLineMaxLevel(lineId, condemnLevel)
+	local currentLvl = 0
+	if type(profile.TrackLevels) == "table" then
+		currentLvl =
+			math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, effectiveMax)
+	end
+	local rubble = if type(profile.Rubble) == "number" and profile.Rubble == profile.Rubble
+		then math.max(0, math.floor(profile.Rubble))
+		else 0
+	local simLvl = currentLvl
+	local totalCost = 0
+	local bought = 0
+	while bought < step and simLvl < effectiveMax do
+		local nextCost = TrackSystem.getUpgradeCost(lineId, simLvl, condemnLevel)
+		if nextCost == nil or (totalCost + nextCost) > rubble then
+			break
+		end
+		totalCost += nextCost
+		simLvl += 1
+		bought += 1
+	end
+	return {
+		levelsToBuy = bought,
+		totalCost = totalCost,
+		targetLevel = simLvl,
+	}
+end
+
+-- Atomic single-call stepped buy (BUY +5), one remote per click (row 176).
+function TrackSystem.tryUpgradeLineCount(
+	profile: { [string]: any },
+	lineId: string,
+	count: number
+): (boolean, string, number, number)
+	local line = balance.UPGRADE_LINES_BY_ID[lineId]
+	if line == nil then
+		return false, "invalid_line", 0, 0
+	end
+	if type(profile.TrackLevels) ~= "table" then
+		profile.TrackLevels = TrackSystem.defaultLevels()
+	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local effectiveMax = TrackSystem.getEffectiveLineMaxLevel(lineId, condemnLevel)
+	local currentLvl =
+		math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, effectiveMax)
+	if currentLvl >= effectiveMax then
+		return false, "max_level", 0, 0
+	end
+	local preview = TrackSystem.computeBuyCountPreview(profile, lineId, count)
+	if preview.levelsToBuy <= 0 then
+		local singleCost = TrackSystem.getUpgradeCost(lineId, currentLvl, condemnLevel) or 0
+		return false, "insufficient_rubble", singleCost, 0
+	end
+	local rubble = (profile.Rubble :: number?) or 0
+	profile.Rubble = math.max(0, math.floor(rubble - preview.totalCost))
+	profile.TrackLevels[lineId] = preview.targetLevel
+	return true, "ok", preview.totalCost, preview.levelsToBuy
+end
+
+-- FP4 row 187: total Rubble invested in the live tracks (priced at the
+-- profile's current CONDEMN caps) and the atomic RESPEC that refunds it
+-- minus the balance.GARAGE_RESPEC fee. Nothing mutates when the fee
+-- cannot be paid or nothing is invested.
+function TrackSystem.investedRubble(profile: { [string]: any }): number
+	if type(profile.TrackLevels) ~= "table" then
+		return 0
+	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local clean = TrackSystem.cloneLevels(profile.TrackLevels, condemnLevel)
+	local invested = 0
+	for _, line in balance.UPGRADE_LINES do
+		for lvl = 1, clean[line.id] do
+			local c = TrackSystem.getUpgradeCost(line.id, lvl - 1, condemnLevel)
+			if c ~= nil then
+				invested += c
+			end
+		end
+	end
+	return invested
+end
+
+function TrackSystem.tryRespec(
+	profile: { [string]: any }
+): (boolean, string, number, number, number)
+	local invested = TrackSystem.investedRubble(profile)
+	if invested <= 0 then
+		return false, "nothing_to_respec", 0, 0, 0
+	end
+	local rubble = profile.Rubble
+	if type(rubble) ~= "number" or rubble ~= rubble or rubble < 0 then
+		return false, "insufficient_rubble", 0, 0, invested
+	end
+	local feeFraction = balance.GARAGE_RESPEC.FEE_FRACTION
+	local fee = math.floor(invested * feeFraction + 0.5)
+	if rubble < fee then
+		return false, "insufficient_rubble", 0, fee, invested
+	end
+	local refund = invested - fee
+	profile.Rubble = math.floor(rubble - fee + refund)
+	profile.TrackLevels = TrackSystem.defaultLevels()
+	return true, "ok", refund, fee, invested
 end
 
 function TrackSystem.getMaxLoadoutSlots(ownsExtraPass: boolean): number

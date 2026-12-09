@@ -275,6 +275,19 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 			end
 			lo.levels = loLevels
 			lo.specializationId = normalizeSpecializationId(lo.specializationId)
+			-- FP4 row 181: saved-preset cosmetics/icon survive the round-trip.
+			-- Only strings persist; ownership is re-checked at apply time.
+			lo.savedLevels = lo.savedLevels == true
+			if type(lo.icon) ~= "string" then
+				lo.icon = ""
+			end
+			for _, field in
+				{ "equippedSkin", "equippedTrail", "equippedShatterFX", "equippedAudioFX" }
+			do
+				if type(lo[field]) ~= "string" then
+					lo[field] = nil
+				end
+			end
 		end
 	end
 	data.ActiveSpecialization = normalizeSpecializationId(data.ActiveSpecialization)

@@ -12,6 +12,7 @@
 local balance = require("./balance")
 local CurrencyFormat = require("./CurrencyFormat")
 local CanyonGenerator = require("./CanyonGenerator")
+local GarageLayout = require("./GarageLayout")
 local MetaSystem = require("./MetaSystem")
 local Monetization = require("./Monetization")
 local RaceCore = require("./RaceCore")
@@ -122,6 +123,8 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	RaceInvite = 0.25,
 	BuyRubbleSink = 0.15,
 	SaveLoadout = 0.15,
+	RenameLoadout = 0.15,
+	RespecTracks = 0.5,
 	Condemn = 0.5,
 	RedeemCode = 0.25,
 	EquipCosmetic = 0.08,
@@ -1967,6 +1970,20 @@ function GameCore.handleUpgradeLine(
 		return false, "rate_limited", nil
 	end
 
+	-- FP4 row 176: BUY +5 arrives as buyCount (1..5, finite int). A malformed
+	-- buyCount is rejected outright; BUY MAX (buyMax) still wins when set.
+	local buyCount: number? = nil
+	if payload.buyCount ~= nil then
+		if not isFiniteNumber(payload.buyCount) then
+			return false, "wrong_type", nil
+		end
+		local bc = math.floor(payload.buyCount :: number)
+		if bc < 1 or bc > GarageLayout.BUY_STEP then
+			return false, "invalid_buy_count", nil
+		end
+		buyCount = bc
+	end
+
 	session.inFlightOp = true
 	local ok: boolean
 	local reason: string
@@ -1975,6 +1992,9 @@ function GameCore.handleUpgradeLine(
 	if payload.buyMax == true then
 		ok, reason, cost, levelsBought =
 			TrackSystem.tryUpgradeLineMax(session.profile, payload.lineId)
+	elseif buyCount ~= nil then
+		ok, reason, cost, levelsBought =
+			TrackSystem.tryUpgradeLineCount(session.profile, payload.lineId, buyCount :: number)
 	else
 		ok, reason, cost = TrackSystem.tryUpgradeLine(session.profile, payload.lineId)
 	end
@@ -2002,6 +2022,81 @@ function GameCore.handleUpgradeLine(
 		}
 end
 
+-- FP4 row 181: snapshot the live build (track levels + active core +
+-- equipped cosmetics) into a loadout record. Only an explicit snapshot
+-- (SAVE, or the auto-save when switching away) sets savedLevels, so a
+-- fresh BUILD slot never wipes the live build when tapped.
+local function snapshotBuildIntoLoadout(profile: { [string]: any }, lo: { [string]: any })
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	if type(profile.TrackLevels) == "table" then
+		lo.levels = TrackSystem.cloneLevels(profile.TrackLevels, condemnLevel)
+	end
+	lo.specializationId =
+		TrackSystem.normalizeSpecializationId(profile.ActiveSpecialization :: string?)
+	local skin = profile.EquippedSkin
+	if type(skin) == "string" then
+		lo.equippedSkin = skin
+	end
+	local trail = profile.EquippedTrail
+	if type(trail) == "string" then
+		lo.equippedTrail = trail
+	end
+	local fx = profile.EquippedShatterFX
+	if type(fx) == "string" then
+		lo.equippedShatterFX = fx
+	end
+	local audio = profile.EquippedAudioFX
+	if type(audio) == "string" then
+		lo.equippedAudioFX = audio
+	end
+	lo.savedLevels = true
+end
+
+local function ensureLoadoutSlot(profile: { [string]: any }, slot: number): { [string]: any }?
+	if type(profile.BuildLoadouts) ~= "table" then
+		profile.BuildLoadouts = {}
+	end
+	local list = profile.BuildLoadouts :: { { [string]: any } }
+	while #list < slot do
+		table.insert(list, {
+			name = "Loadout " .. tostring(#list + 1),
+			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
+		})
+	end
+	local lo = list[slot]
+	if type(lo) ~= "table" then
+		lo = {
+			name = "Loadout " .. tostring(slot),
+			levels = TrackSystem.defaultLevels(),
+			specializationId = "",
+		}
+		list[slot] = lo
+	end
+	return lo
+end
+
+-- FP4 row 181: apply a saved loadout's equipped cosmetics — only ids the
+-- player actually owns (or "" for stock) are ever applied; a loadout can
+-- never mint cosmetics the profile does not have.
+local function applyLoadoutCosmetics(profile: { [string]: any }, lo: { [string]: any })
+	local pairsToApply: { { string } } = {
+		{ "equippedSkin", "EquippedSkin", "OwnedSkins" },
+		{ "equippedTrail", "EquippedTrail", "OwnedTrails" },
+		{ "equippedShatterFX", "EquippedShatterFX", "OwnedShatterFX" },
+		{ "equippedAudioFX", "EquippedAudioFX", "OwnedAudioFX" },
+	}
+	for _, triple in pairsToApply do
+		local v = lo[triple[1]]
+		if type(v) == "string" then
+			local owned = profile[triple[3]]
+			if v == "" or (type(owned) == "table" and owned[v] == true) then
+				profile[triple[2]] = v
+			end
+		end
+	end
+end
+
 function GameCore.handleSelectLoadout(
 	core: CoreState,
 	userId: number,
@@ -2023,25 +2118,209 @@ function GameCore.handleSelectLoadout(
 	if slot < 1 or slot > maxSlots then
 		return false, "invalid_slot", nil
 	end
-	if type(session.profile.BuildLoadouts) ~= "table" then
-		session.profile.BuildLoadouts = {}
+	local profile = session.profile
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local outgoing = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if outgoing < 1 or outgoing > maxSlots then
+		outgoing = 1
 	end
-	while #session.profile.BuildLoadouts < slot do
-		table.insert(session.profile.BuildLoadouts, {
-			name = "Loadout " .. tostring(#session.profile.BuildLoadouts + 1),
-			levels = TrackSystem.defaultLevels(),
-			specializationId = "", -- FP4 rows 39/40: one core per loadout
-		})
+	-- FP4 row 181: switching away first auto-saves the live build into the
+	-- outgoing slot, so per-loadout track presets round-trip losslessly.
+	if slot ~= outgoing then
+		local outgoingLo = ensureLoadoutSlot(profile, outgoing)
+		if outgoingLo ~= nil then
+			snapshotBuildIntoLoadout(profile, outgoingLo)
+		end
 	end
-	session.profile.ActiveLoadoutIndex = slot
+	profile.ActiveLoadoutIndex = slot
+	local chosen = ensureLoadoutSlot(profile, slot)
+	if chosen == nil then
+		return false, "invalid_slot", nil
+	end
+	-- FP4 row 181: a SAVED preset applies its track levels + core + cosmetics.
+	local chosenLo = chosen :: { [string]: any }
+	if chosenLo.savedLevels == true and type(chosenLo.levels) == "table" then
+		profile.TrackLevels = TrackSystem.cloneLevels(chosenLo.levels, condemnLevel)
+	end
 	-- FP4 rows 39/40: selecting a loadout also activates ITS specialization.
-	local chosen = session.profile.BuildLoadouts[slot]
-	local chosenSpec = ""
-	if type(chosen) == "table" then
-		chosenSpec = TrackSystem.normalizeSpecializationId(chosen.specializationId :: string?)
+	local chosenSpec = TrackSystem.normalizeSpecializationId(chosenLo.specializationId :: string?)
+	profile.ActiveSpecialization = chosenSpec
+	applyLoadoutCosmetics(profile, chosenLo)
+	return true,
+		"ok",
+		{
+			activeSlot = slot,
+			specializationId = chosenSpec,
+			loadout = chosenLo,
+			morph = TrackSystem.computeMorph(
+				if type(profile.TrackLevels) == "table"
+					then profile.TrackLevels
+					else TrackSystem.defaultLevels()
+			),
+			stats = TrackSystem.computeStats(
+				if type(profile.TrackLevels) == "table"
+					then profile.TrackLevels
+					else TrackSystem.defaultLevels(),
+				chosenSpec,
+				condemnLevel
+			),
+		}
+end
+
+-- FP4 row 181: SAVE BUILD — snapshot the live levels/core/cosmetics into
+-- the chosen (default: active) loadout slot.
+function GameCore.handleSaveLoadout(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
 	end
-	session.profile.ActiveSpecialization = chosenSpec
-	return true, "ok", { activeSlot = slot, specializationId = chosenSpec }
+	if payload ~= nil and type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SaveLoadout", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local maxSlots = TrackSystem.getMaxLoadoutSlots(profile.OwnsExtraLoadouts == true)
+	local slot = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if type(payload) == "table" and payload.slotIndex ~= nil then
+		if not isFiniteNumber(payload.slotIndex) then
+			return false, "wrong_type", nil
+		end
+		slot = math.floor(payload.slotIndex :: number)
+	end
+	if slot < 1 or slot > maxSlots then
+		return false, "invalid_slot", nil
+	end
+	local lo = ensureLoadoutSlot(profile, slot)
+	if lo == nil then
+		return false, "invalid_slot", nil
+	end
+	snapshotBuildIntoLoadout(profile, lo)
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	local levels = if type(profile.TrackLevels) == "table"
+		then profile.TrackLevels
+		else TrackSystem.defaultLevels()
+	return true,
+		"ok",
+		{
+			activeSlot = slot,
+			loadout = lo,
+			morph = TrackSystem.computeMorph(levels),
+			stats = TrackSystem.computeStats(
+				levels,
+				profile.ActiveSpecialization :: string?,
+				condemnLevel
+			),
+		}
+end
+
+-- FP4 row 181: 1-tap RENAME / ICON picker. Names pass the filter-safe
+-- GarageLayout sanitizer (charset + 18-char cap); icons must come from
+-- the shared picker list.
+function GameCore.handleRenameLoadout(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RenameLoadout", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local maxSlots = TrackSystem.getMaxLoadoutSlots(profile.OwnsExtraLoadouts == true)
+	local slot = math.floor((profile.ActiveLoadoutIndex :: number?) or 1)
+	if payload.slotIndex ~= nil then
+		if not isFiniteNumber(payload.slotIndex) then
+			return false, "wrong_type", nil
+		end
+		slot = math.floor(payload.slotIndex :: number)
+	end
+	if slot < 1 or slot > maxSlots then
+		return false, "invalid_slot", nil
+	end
+	local hasName = payload.name ~= nil
+	local hasIcon = payload.icon ~= nil
+	if not hasName and not hasIcon then
+		return false, "nothing_to_rename", nil
+	end
+	local cleanName = ""
+	if hasName then
+		cleanName = GarageLayout.sanitizeLoadoutName(payload.name)
+		if cleanName == "" then
+			return false, "invalid_name", nil
+		end
+	end
+	if hasIcon and not GarageLayout.isValidLoadoutIcon(payload.icon) then
+		return false, "invalid_icon", nil
+	end
+	local lo = ensureLoadoutSlot(profile, slot)
+	if lo == nil then
+		return false, "invalid_slot", nil
+	end
+	if hasName then
+		lo.name = cleanName
+	end
+	if hasIcon then
+		lo.icon = payload.icon
+	end
+	return true, "ok", { activeSlot = slot, loadout = lo }
+end
+
+-- FP4 row 187: Garage RESET / RESPEC — refund invested Rubble minus the
+-- small GARAGE_RESPEC fee and zero the four tracks atomically.
+function GameCore.handleRespecTracks(
+	core: CoreState,
+	userId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RespecTracks", now) then
+		return false, "rate_limited", nil
+	end
+	local profile = session.profile
+	local ok, reason, refund, fee, invested = TrackSystem.tryRespec(profile)
+	if not ok then
+		return false, reason, { refund = refund, fee = fee, invested = invested }
+	end
+	if type(profile.BuildLoadouts) == "table" then
+		for _, lo in profile.BuildLoadouts do
+			if type(lo) == "table" then
+				lo.levels = TrackSystem.defaultLevels()
+				lo.savedLevels = false
+			end
+		end
+	end
+	local condemnLevel = math.max(0, math.floor((profile.CondemnLevel :: number?) or 0))
+	return true,
+		"ok",
+		{
+			refund = refund,
+			fee = fee,
+			invested = invested,
+			rubble = profile.Rubble,
+			morph = TrackSystem.computeMorph(profile.TrackLevels),
+			stats = TrackSystem.computeStats(
+				profile.TrackLevels,
+				profile.ActiveSpecialization :: string?,
+				condemnLevel
+			),
+		}
 end
 
 -- FP4 rows 39/40: select the ONE active Rocket Specialization Core for the
@@ -2226,6 +2505,21 @@ function GameCore.handleEquipCosmetic(
 		return false, "not_owned", nil
 	end
 	session.profile[equipKey] = cosmeticId
+	-- FP4 row 181: the equipped cosmetic also lands on the active loadout
+	-- preset, so BUILD slots remember their Skin/Trail/FX/Horn picks.
+	local loField = if slot == "skin"
+		then "equippedSkin"
+		elseif slot == "trail" then "equippedTrail"
+		elseif slot == "shatter_fx" then "equippedShatterFX"
+		elseif slot == "audio_fx" then "equippedAudioFX"
+		else nil
+	if loField ~= nil and type(session.profile.BuildLoadouts) == "table" then
+		local activeIdx = math.floor((session.profile.ActiveLoadoutIndex :: number?) or 1)
+		local activeLo = session.profile.BuildLoadouts[activeIdx]
+		if type(activeLo) == "table" then
+			activeLo[loField] = cosmeticId
+		end
+	end
 	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
 end
 

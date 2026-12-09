@@ -719,6 +719,14 @@ balance.LOADOUTS = {
 	EXTRA_PASS_SLOTS = 4, -- Total 6 with Extra Build Loadout Slots pass
 }
 
+-- FP4 row 187: Garage RESET / RESPEC. Respeccing refunds the Rubble invested
+-- in the four tracks minus a small fee (10% of invested value), so players
+-- can freely experiment with Ram vs. Ricochet vs. Speed builds. The fee is
+-- charged from current Rubble; nothing is mutated when it cannot be paid.
+balance.GARAGE_RESPEC = {
+	FEE_FRACTION = 0.10,
+}
+
 --------------------------------------------------------------------------------
 -- Meta: Demolition Contracts, CONDEMN, Course of the Day (BRIEF §6.10)
 --------------------------------------------------------------------------------

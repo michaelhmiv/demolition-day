@@ -24,6 +24,7 @@ local specs = {
 	require("./v24_races.spec"),
 	require("./v24_ui_layout.spec"),
 	require("./v24_hub.spec"),
+	require("./v24_garage.spec"),
 }
 
 local passed = 0

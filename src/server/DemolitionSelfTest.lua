@@ -18,6 +18,7 @@ local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
+local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -1530,6 +1531,98 @@ local function checkV24HubPodiumSignage(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 6 (rows 161-190): Rocket Garage & Visual Morphing — camera
+-- fill/studio rig, shared morph thresholds, six live stat pills with delta
+-- previews, sorted lines, tier milestones/behaviors, BUY +5 atomicity,
+-- RESPEC refund-minus-fee, and loadout save/apply/rename round-trips.
+local function checkV24GarageMorphing(): SelfTest.CheckResult
+	local name = "FP4 Rocket Garage & Morphing (rows 161-190)"
+	if GarageLayout.VIEWPORT_FOV ~= 40 then
+		return { name = name, passed = false, detail = "garage camera FOV drifted from 40deg" }
+	end
+	for tier = 0, 4 do
+		local spec = GarageLayout.garageCamera(tier)
+		local fill = GarageLayout.viewportFillFraction(spec.heightStuds, spec.distance, spec.fov)
+		if math.abs(fill - 0.75) > 0.001 then
+			return {
+				name = name,
+				passed = false,
+				detail = "garage camera fill drifted at tier " .. tier,
+			}
+		end
+	end
+	if #GarageLayout.STUDIO_LIGHTS ~= 3 then
+		return { name = name, passed = false, detail = "studio rig is not 3-point" }
+	end
+	local stockStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	if GarageLayout.formatStatPill("damage", stockStats) ~= "DAMAGE: 1.0" then
+		return { name = name, passed = false, detail = "DAMAGE pill frozen or drifted (row 164)" }
+	end
+	local tankNext = TrackSystem.cloneLevels(TrackSystem.defaultLevels())
+	tankNext.tank_capacity = 1
+	local tankStats = TrackSystem.computeStats(tankNext)
+	if GarageLayout.formatStatDelta("fuel", stockStats, tankStats) ~= "FUEL: 100 → 112 (+12)" then
+		return { name = name, passed = false, detail = "fuel +delta preview broken (row 166)" }
+	end
+	local morph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("cotd_loaner"))
+	if
+		morph.engineNozzleCount ~= 4
+		or morph.warheadPayloadFins ~= 4
+		or morph.guidanceStabilizers ~= 4
+	then
+		return { name = name, passed = false, detail = "maxed morph fittings incomplete (row 170)" }
+	end
+	if #GarageLayout.tierBehaviorLines("engine", 0) ~= 4 then
+		return {
+			name = name,
+			passed = false,
+			detail = "tier modal does not list 4 behaviors (row 172)",
+		}
+	end
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	profile.Rubble = 1000000
+	GameCore.addPlayer(core, 9101, "GarageSelfTest", profile)
+	local okBuy, _, buyRes =
+		GameCore.handleUpgradeLine(core, 9101, { lineId = "tank_capacity", buyCount = 5 }, 500.0)
+	if not okBuy or buyRes == nil or buyRes.levelsBought ~= 5 then
+		return { name = name, passed = false, detail = "BUY +5 single-remote failed (row 176)" }
+	end
+	local okBad =
+		GameCore.handleUpgradeLine(core, 9101, { lineId = "tank_capacity", buyCount = 9 }, 501.0)
+	if okBad then
+		return { name = name, passed = false, detail = "BUY +9 slipped past validation (row 176)" }
+	end
+	profile.OwnedSkins.chrome = true
+	profile.EquippedSkin = "chrome"
+	local okSave = GameCore.handleSaveLoadout(core, 9101, { slotIndex = 1 }, 502.0)
+	if not okSave then
+		return { name = name, passed = false, detail = "SAVE BUILD failed (row 181)" }
+	end
+	local okRename = GameCore.handleRenameLoadout(
+		core,
+		9101,
+		{ slotIndex = 1, name = "ram bot", icon = "🚀" },
+		503.0
+	)
+	if not okRename or profile.BuildLoadouts[1].name ~= "RAM BOT" then
+		return { name = name, passed = false, detail = "loadout rename failed (row 181)" }
+	end
+	local invested = TrackSystem.investedRubble(profile)
+	local okRespec, _, respecRes = GameCore.handleRespecTracks(core, 9101, 504.0)
+	if not okRespec or respecRes == nil or respecRes.refund ~= invested - respecRes.fee then
+		return { name = name, passed = false, detail = "RESPEC refund math broken (row 187)" }
+	end
+	if profile.TrackLevels.tank_capacity ~= 0 then
+		return { name = name, passed = false, detail = "RESPEC did not zero the tracks (row 187)" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "75% camera fill all tiers, 3-point studio rig, live DAMAGE/delta pills, maxed morph fittings, 4-behavior modal lines, BUY +5 atomic + validated, SAVE/RENAME round-trip, RESPEC refund-minus-fee",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1546,6 +1639,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
 	SelfTest.RegisterCheck(checkV24RaceOverhaul)
 	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
+	SelfTest.RegisterCheck(checkV24GarageMorphing)
 end
 
 return DemolitionSelfTest
