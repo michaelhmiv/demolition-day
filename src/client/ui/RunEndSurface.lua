@@ -30,7 +30,7 @@ export type RunEndCallbacks = {
 export type RunEndHandle = {
 	root: Frame,
 	show: ({ [string]: any }, { [string]: any }?) -> (),
-	showEmergencyRefuel: (boolean, () -> ()) -> (),
+	showEmergencyRefuel: (boolean, () -> (), number?, number?) -> (),
 	hide: () -> (),
 }
 
@@ -292,8 +292,47 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	local _, distRight = makeRow(1, "Distance Flown")
 	local dmgLeft, dmgRight = makeRow(2, "Damage Dealt (Max Chain 1x)")
-	local _, pickupsRight = makeRow(3, "Score Pickups Banked")
-	local _, multRight = makeRow(4, "CONDEMN Multiplier")
+	local _, coresRight = makeRow(3, "Cores Smashed / Pickups")
+	local _, multRight = makeRow(4, "Multipliers (CONDEMN / Social)")
+
+	-- Next Milestone progress bar (v2.3 Row 243)
+	local milestoneBox = Instance.new("Frame")
+	milestoneBox.Name = "NextMilestoneBox"
+	milestoneBox.LayoutOrder = 5
+	milestoneBox.Size = UDim2.new(1, 0, 0, 38)
+	milestoneBox.BackgroundColor3 = C.CARD_DARK
+	milestoneBox.ZIndex = 12
+	milestoneBox.Parent = bodyScroll
+	UiTheme.styleCard(milestoneBox, C.CYAN, 8, 1.5)
+
+	local milestoneLbl = Instance.new("TextLabel")
+	milestoneLbl.Size = UDim2.new(1, -16, 0, 16)
+	milestoneLbl.Position = UDim2.fromOffset(8, 4)
+	milestoneLbl.BackgroundTransparency = 1
+	milestoneLbl.Font = UiTheme.FONT_BOLD
+	milestoneLbl.Text = "NEXT MILESTONE: 0m / 1,000m"
+	milestoneLbl.TextColor3 = C.CYAN
+	milestoneLbl.TextSize = 11
+	milestoneLbl.TextXAlignment = Enum.TextXAlignment.Left
+	milestoneLbl.ZIndex = 13
+	milestoneLbl.Parent = milestoneBox
+
+	local milestoneBarBg = Instance.new("Frame")
+	milestoneBarBg.Size = UDim2.new(1, -16, 0, 8)
+	milestoneBarBg.Position = UDim2.fromOffset(8, 24)
+	milestoneBarBg.BackgroundColor3 = C.PANEL_NAVY
+	milestoneBarBg.ClipsDescendants = true
+	milestoneBarBg.ZIndex = 13
+	milestoneBarBg.Parent = milestoneBox
+	UiTheme.addCorner(milestoneBarBg, 4)
+
+	local milestoneBarFill = Instance.new("Frame")
+	milestoneBarFill.Size = UDim2.fromScale(0, 1)
+	milestoneBarFill.BackgroundColor3 = C.CYAN
+	milestoneBarFill.BorderSizePixel = 0
+	milestoneBarFill.ZIndex = 14
+	milestoneBarFill.Parent = milestoneBarBg
+	UiTheme.addCorner(milestoneBarFill, 4)
 
 	-- Total Rubble Row + inline 2x THIS RUN (25 R$) button
 	local totalRow = Instance.new("Frame")
@@ -479,7 +518,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		callbacks.onGoHubUpgrades()
 	end)
 
-	local function populateContracts(profile: { [string]: any }?, completions: any)
+	local function populateContracts(
+		profile: { [string]: any }?,
+		completions: any,
+		overrideActive: any
+	)
 		for _, child in contractsBox:GetChildren() do
 			if child:IsA("Frame") then
 				child:Destroy()
@@ -534,9 +577,12 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			txt.Parent = doneLabel
 		end
 
-		-- Collect valid active contracts, sort closest-to-completion, cap to 2 (Rows 2 & 3)
+		-- Collect valid active contracts, sort closest-to-completion, cap to 2 (v2.3 Row 18)
 		local validActive: { { title: string, prog: number, target: number, ratio: number } } = {}
-		local contracts = if profile ~= nil and type(profile.ActiveContracts) == "table"
+		local contracts = if type(overrideActive) == "table" and #overrideActive > 0
+			then overrideActive
+			elseif
+				profile ~= nil and type(profile.ActiveContracts) == "table"
 			then profile.ActiveContracts
 			else {}
 		for _, c in contracts do
@@ -613,7 +659,12 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 	return {
 		root = backdrop,
-		showEmergencyRefuel = function(isCotD: boolean, onDone: () -> ())
+		showEmergencyRefuel = function(
+			isCotD: boolean,
+			onDone: () -> (),
+			curDist: number?,
+			bestDist: number?
+		)
 			if isCotD then
 				onDone()
 				return
@@ -621,6 +672,27 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			refuelNonce += 1
 			local myNonce = refuelNonce
 			modal.Visible = false
+			-- v2.3 Row 120: show proximity to next PB or milestone
+			local d = curDist or 0
+			local pb = bestDist or 0
+			if pb > d and (pb - d) <= 800 then
+				refuelSub.Text = string.format(
+					"Only %sm from your PB (%sm)! +55%% Fuel & +50%% Hull",
+					UiTheme.formatNumber(pb - d),
+					UiTheme.formatNumber(pb)
+				)
+			else
+				local nextMile = if d < 1000
+					then 1000
+					elseif d < 2500 then 2500
+					elseif d < 5000 then 5000
+					else (math.floor(d / 2500) + 1) * 2500
+				refuelSub.Text = string.format(
+					"Only %sm from %sm! +55%% Fuel & +50%% Hull",
+					UiTheme.formatNumber(math.max(10, nextMile - d)),
+					UiTheme.formatNumber(nextMile)
+				)
+			end
 			refuelOverlay.Visible = true
 			backdrop.Visible = true
 			UiTheme.setModalBlur(true, 14)
@@ -690,10 +762,33 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				then summary.finalRubble
 				else 0
 
-			if res.isNewPB == true then
+			if type(res.racePlacementBonus) == "number" and res.racePlacementBonus > 0 then
+				headerTitle.Text = "RACE COMPLETE — PODIUM RESULTS!"
+				highlightBadge.Visible = true
+				highlightBadge.BackgroundColor3 = C.GOLD
+				highlightBadge.Text = string.format(
+					"🏆 RACE PLACEMENT BONUS: +%s RUBBLE!",
+					UiTheme.formatNumber(res.racePlacementBonus)
+				)
+				flyTitle.Text = "REMATCH"
+			elseif res.isNewPB == true then
+				flyTitle.Text = "FLY AGAIN"
 				highlightBadge.Visible = true
 				highlightBadge.BackgroundColor3 = C.GREEN
-				highlightBadge.Text = "★ NEW PERSONAL BEST! " .. UiTheme.formatNumber(dist) .. "m"
+				local pbDelta = if type(res.pbDistanceDelta) == "number"
+					then res.pbDistanceDelta
+					else 0
+				if pbDelta > 0 then
+					highlightBadge.Text = string.format(
+						"★ NEW PERSONAL BEST! %sm (+%sm vs. prev PB!)",
+						UiTheme.formatNumber(dist),
+						UiTheme.formatNumber(pbDelta)
+					)
+				else
+					highlightBadge.Text = "★ NEW PERSONAL BEST! "
+						.. UiTheme.formatNumber(dist)
+						.. "m"
+				end
 			elseif maxChain >= 3 then
 				highlightBadge.Visible = true
 				highlightBadge.BackgroundColor3 = C.GOLD
@@ -711,6 +806,9 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 			local distRubble = math.floor(dist * balance.PAYOUT.DISTANCE_RUBBLE_PER_METER + 0.5)
 			local dmgRubble = math.floor(dmg * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5)
+			local coresSmashed = if type(summary.coresDestroyed) == "number"
+				then summary.coresDestroyed
+				else 0
 			distRight.Text = string.format(
 				"%sm  (+%s R)",
 				UiTheme.formatNumber(dist),
@@ -722,13 +820,32 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				UiTheme.formatNumber(dmg),
 				UiTheme.formatNumber(dmgRubble)
 			)
-			pickupsRight.Text = string.format("+%s R", UiTheme.formatNumber(pickups))
+			coresRight.Text =
+				string.format("%d Cores • +%s R", coresSmashed, UiTheme.formatNumber(pickups))
 
 			local condMult = if profile ~= nil
 					and type(profile.CondemnMultiplier) == "number"
 				then profile.CondemnMultiplier
 				else 1.0
-			multRight.Text = string.format("%.2fx", condMult)
+			local friendTag = if res.friendBonusActive == true then " +10% FRIEND" else ""
+			multRight.Text = string.format("%.2fx%s", condMult, friendTag)
+
+			-- Next Milestone bar (v2.3 Row 243)
+			local bestD = if profile ~= nil and type(profile.BestDistance) == "number"
+				then math.max(dist, profile.BestDistance)
+				else dist
+			local nextGoal = if bestD < 1000 then 1000 elseif bestD < 5000 then 5000 else 10000
+			local rewardName = if nextGoal == 1000
+				then "+150 R Badge"
+				elseif nextGoal == 5000 then "Neon Trail"
+				else "Apex Legend"
+			milestoneLbl.Text = string.format(
+				"NEXT MILESTONE: %sm / %sm → %s",
+				UiTheme.formatNumber(bestD),
+				UiTheme.formatNumber(nextGoal),
+				rewardName
+			)
+			milestoneBarFill.Size = UDim2.fromScale(math.clamp(bestD / nextGoal, 0, 1), 1)
 
 			-- 2x THIS RUN shown ONLY on genuinely standout runs (new PB after Run 1 or >1.5x recent avg, Row 52)
 			local show2x = res.offer2xThisRun == true and finalRubble > 0
@@ -741,10 +858,12 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				totalBox.Size = UDim2.fromScale(1, 1)
 			end
 
-			populateContracts(profile, res.contractCompletions)
+			populateContracts(profile, res.contractCompletions, res.activeContracts)
 
 			local canUpgrade = res.hasAffordableUpgrade == true
-			upgradePill.Visible = canUpgrade
+			local isFirstEnd = summary.isFirstRun == true
+			upgradePill.Visible = canUpgrade or isFirstEnd
+			upgradePill.Text = if isFirstEnd then "▼ TAP TO UPGRADE!" else "● UPGRADE READY!"
 			hubSub.Text = if canUpgrade then "Upgrade Ready in Garage!" else "Rocket Garage & Hub"
 
 			refuelOverlay.Visible = false

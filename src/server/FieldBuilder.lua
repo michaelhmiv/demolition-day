@@ -59,18 +59,18 @@ function FieldBuilder.ensureWorldLightingAndHub()
 	Lighting.GlobalShadows = true
 	Lighting.Ambient = Color3.fromRGB(92, 102, 122)
 	Lighting.OutdoorAmbient = Color3.fromRGB(132, 146, 168)
-	Lighting.FogEnd = 420
-	Lighting.FogStart = 180
+	Lighting.FogEnd = 680
+	Lighting.FogStart = 240
 
 	if Lighting:FindFirstChild("CanyonAtmosphere") == nil then
 		local atm = Instance.new("Atmosphere")
 		atm.Name = "CanyonAtmosphere"
-		atm.Density = 0.34
-		atm.Offset = 0.20
+		atm.Density = 0.28
+		atm.Offset = 0.24
 		atm.Color = Color3.fromRGB(192, 220, 248)
 		atm.Decay = Color3.fromRGB(146, 174, 212)
-		atm.Glare = 0.28
-		atm.Haze = 2.0
+		atm.Glare = 0.30
+		atm.Haze = 2.4
 		atm.Parent = Lighting
 	end
 
@@ -121,37 +121,7 @@ function FieldBuilder.ensureWorldLightingAndHub()
 		rays.Parent = Lighting
 	end
 
-	-- Glowing Course of the Day launch pad in the Hub (#99)
-	local hub = Workspace:FindFirstChild("Hub")
-	if hub ~= nil and hub:FindFirstChild("CotDLaunchPad") == nil then
-		local pad = Instance.new("Part")
-		pad.Name = "CotDLaunchPad"
-		pad.Anchored = true
-		pad.CanCollide = true
-		pad.Shape = Enum.PartType.Cylinder
-		pad.Size = Vector3.new(1.4, 14, 14)
-		pad.Color = Color3.fromRGB(249, 115, 22)
-		pad.Material = Enum.Material.Neon
-		pad.CFrame = CFrame.new(-22, 1.2, -16) * CFrame.Angles(0, 0, math.rad(90))
-		pad.Parent = hub
-
-		local bb = Instance.new("BillboardGui")
-		bb.Name = "CotDPadSign"
-		bb.Size = UDim2.fromOffset(220, 64)
-		bb.StudsOffset = Vector3.new(0, 6.5, 0)
-		bb.AlwaysOnTop = true
-		bb.Parent = pad
-
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.fromScale(1, 1)
-		lbl.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
-		lbl.BackgroundTransparency = 0.2
-		lbl.Font = Enum.Font.GothamBold
-		lbl.Text = "COURSE OF THE DAY\nDaily Top: 4,800m"
-		lbl.TextColor3 = Color3.fromRGB(255, 212, 110)
-		lbl.TextScaled = true
-		lbl.Parent = bb
-	end
+	-- Legacy CotDLaunchPad with AlwaysOnTop BillboardGui removed (v2.3 Row 27/248: HubBuilder owns all Hub signage)
 end
 
 function FieldBuilder.ensureCollisionGroups()
@@ -354,14 +324,14 @@ function FieldBuilder.auditExteriorScenery(segFolder: Folder): (boolean, number,
 	return true, count, "ok"
 end
 
--- Tiny clean bullseye icon fading in within 180 studs for Landmark Cores (Row 41)
+-- Compact bullseye icon fading in within 160 studs for Landmark Cores (v2.3 Row 201: 50% smaller, no AlwaysOnTop stacking)
 local function addCoreBullseye(parent: BasePart)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "CoreBullseye"
-	bb.Size = UDim2.fromOffset(38, 38)
+	bb.Size = UDim2.fromOffset(22, 22)
 	bb.StudsOffset = Vector3.new(0, 0, 0)
-	bb.MaxDistance = 180
-	bb.AlwaysOnTop = true
+	bb.MaxDistance = 160
+	bb.AlwaysOnTop = false
 	bb.Parent = parent
 
 	local outer = Instance.new("Frame")
@@ -424,8 +394,8 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	local floorWorld = LaneLayout.toWorld(courseIndex, { 0, 0.05, zMid })
 	local fx, fy, fz = floorWorld[1], floorWorld[2], floorWorld[3]
 
-	-- Asphalt street, concrete sidewalks, dashed lane markings, crosswalks, streetlights, parked cars (Row 36)
-	makeDecorPart(
+	-- Asphalt street, concrete sidewalks, shoulder rumble strips, tarmac distance markers (v2.3 Rows 188, 189)
+	local road = makeDecorPart(
 		"RoadAsphalt",
 		Vector3.new(56, 0.3, segLen),
 		CFrame.new(fx, fy, fz),
@@ -433,7 +403,36 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		Enum.Material.Asphalt,
 		segFolder
 	)
+	-- Paint tarmac distance marker every 500m (v2.3 Row 189)
+	local markDist = math.floor(plan.distanceEnd / 500) * 500
+	if markDist >= 500 and plan.distanceStart < markDist and plan.distanceEnd >= markDist then
+		local roadGui = Instance.new("SurfaceGui")
+		roadGui.Name = "TarmacDistanceMark"
+		roadGui.Face = Enum.NormalId.Top
+		roadGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		roadGui.PixelsPerStud = 10
+		roadGui.Parent = road
+		local rLbl = Instance.new("TextLabel")
+		rLbl.Size = UDim2.fromScale(0.7, 0.25)
+		rLbl.Position = UDim2.fromScale(0.15, 0.38)
+		rLbl.BackgroundTransparency = 1
+		rLbl.Font = Enum.Font.FredokaOne
+		rLbl.Text = string.format("%dm", markDist)
+		rLbl.TextColor3 = Color3.fromRGB(238, 240, 246)
+		rLbl.TextTransparency = 0.25
+		rLbl.TextScaled = true
+		rLbl.Parent = roadGui
+	end
 	for _, side in { -1, 1 } do
+		-- Shoulder rumble strip along road edge (v2.3 Row 189)
+		makeDecorPart(
+			if side < 0 then "RumbleStripL" else "RumbleStripR",
+			Vector3.new(1.1, 0.34, segLen),
+			CFrame.new(fx + side * 27.2, fy + 0.04, fz),
+			Color3.fromRGB(236, 196, 62),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
 		makeDecorPart(
 			if side < 0 then "SidewalkL" else "SidewalkR",
 			Vector3.new(16, 0.5, segLen),
@@ -516,14 +515,14 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	extFolder.Parent = segFolder
 
 	if plan.themeId == "suburbia" then
-		-- Rolling green hills (2), white fences (2), batched 2.5D stylized forest clusters (4) = 8 parts
+		-- Open-air desaturated rolling green hills + dense stylized pine/oak forest tree line (v2.3 Rows 176, 180, 196: 8 pooled parts)
 		for _, side in { -1, 1 } do
 			acquireExteriorPart(
 				"hill",
 				if side < 0 then "GreenHillL" else "GreenHillR",
-				Vector3.new(54, 14 + (plan.segmentIndex % 3) * 4, segLen + 4),
-				CFrame.new(fx + side * 74, 5, fz),
-				Color3.fromRGB(76, 166, 78),
+				Vector3.new(62, 14 + (plan.segmentIndex % 3) * 4, segLen + 4),
+				CFrame.new(fx + side * 78, 5, fz),
+				Color3.fromRGB(88, 152, 92),
 				Enum.Material.Grass,
 				extFolder
 			)
@@ -532,39 +531,39 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 				if side < 0 then "WhiteFenceL" else "WhiteFenceR",
 				Vector3.new(1.2, 3.6, segLen - 4),
 				CFrame.new(fx + side * 46, 2.0, fz),
-				Color3.fromRGB(242, 246, 250),
+				Color3.fromRGB(232, 236, 240),
 				Enum.Material.SmoothPlastic,
 				extFolder
 			)
-			-- Batched multi-tree layered forest strips (2 per side = 4 total)
+			-- Batched multi-tree layered pine/oak forest strips (2 per side = 4 total)
 			acquireExteriorPart(
 				"forest_strip",
 				if side < 0 then "ForestStripNearL" else "ForestStripNearR",
-				Vector3.new(14, 18, segLen * 0.85),
-				CFrame.new(fx + side * 56, 12, fz),
-				Color3.fromRGB(54, 134, 62),
+				Vector3.new(16, 18, segLen * 0.88),
+				CFrame.new(fx + side * 58, 12, fz),
+				Color3.fromRGB(64, 124, 72),
 				Enum.Material.Grass,
 				extFolder
 			)
 			acquireExteriorPart(
 				"forest_strip",
 				if side < 0 then "ForestStripFarL" else "ForestStripFarR",
-				Vector3.new(20, 26, segLen * 0.92),
-				CFrame.new(fx + side * 78, 18, fz),
-				Color3.fromRGB(40, 108, 52),
+				Vector3.new(22, 28, segLen * 0.94),
+				CFrame.new(fx + side * 82, 19, fz),
+				Color3.fromRGB(52, 102, 62),
 				Enum.Material.Grass,
 				extFolder
 			)
 		end
 	elseif plan.themeId == "construction" then
-		-- Distant hillsides (2), silhouetted tower cranes (4), highway overpass (4) = 10 parts
+		-- Open distant hillsides (2), silhouetted tower cranes with rotating boom tag (4), steel girders + highway overpass (4) = 10 parts (v2.3 Rows 178, 199)
 		for _, side in { -1, 1 } do
 			acquireExteriorPart(
 				"hill_dirt",
 				if side < 0 then "DistantHillL" else "DistantHillR",
-				Vector3.new(52, 18, segLen + 4),
-				CFrame.new(fx + side * 80, 8, fz),
-				Color3.fromRGB(132, 114, 92),
+				Vector3.new(58, 18, segLen + 4),
+				CFrame.new(fx + side * 84, 8, fz),
+				Color3.fromRGB(132, 118, 98),
 				Enum.Material.Sandstone,
 				extFolder
 			)
@@ -572,28 +571,29 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 				"crane_mast",
 				if side < 0 then "TowerCraneMastL" else "TowerCraneMastR",
 				Vector3.new(3.6, 56, 3.6),
-				CFrame.new(fx + side * 58, 28, fz - side * 12),
-				Color3.fromRGB(234, 179, 8),
+				CFrame.new(fx + side * 60, 28, fz - side * 12),
+				Color3.fromRGB(204, 162, 34),
 				Enum.Material.Metal,
 				extFolder
 			)
-			acquireExteriorPart(
+			local jib = acquireExteriorPart(
 				"crane_jib",
 				if side < 0 then "TowerCraneJibL" else "TowerCraneJibR",
-				Vector3.new(32, 2.8, 3.2),
-				CFrame.new(fx + side * 50, 56, fz - side * 12),
-				Color3.fromRGB(234, 179, 8),
+				Vector3.new(34, 2.6, 3.0),
+				CFrame.new(fx + side * 52, 56, fz - side * 12),
+				Color3.fromRGB(204, 162, 34),
 				Enum.Material.Metal,
 				extFolder
 			)
+			jib:SetAttribute("RotatingCraneBoom", true)
 		end
-		-- Distant highway overpass silhouette outside corridor
+		-- Distant highway overpass & steel girder silhouette outside corridor
 		acquireExteriorPart(
 			"overpass",
 			"HighwayOverpassL",
 			Vector3.new(18, 3.5, segLen + 2),
-			CFrame.new(fx - 64, 22, fz),
-			Color3.fromRGB(108, 112, 120),
+			CFrame.new(fx - 66, 22, fz),
+			Color3.fromRGB(104, 110, 120),
 			Enum.Material.Concrete,
 			extFolder
 		)
@@ -601,50 +601,78 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"overpass",
 			"HighwayOverpassR",
 			Vector3.new(18, 3.5, segLen + 2),
-			CFrame.new(fx + 64, 22, fz),
-			Color3.fromRGB(108, 112, 120),
+			CFrame.new(fx + 66, 22, fz),
+			Color3.fromRGB(104, 110, 120),
 			Enum.Material.Concrete,
 			extFolder
 		)
 	else
-		-- Main Street / Downtown / Landmark: Tall low-poly city skyline silhouettes + window strips (8 parts)
+		-- Main Street / Downtown / Landmark: Dark architectural skyscrapers + painted SurfaceGui window grids + blinking rooftop beacons (v2.3 Rows 177, 199: 8 pooled parts, ZERO blinding white Neon slabs)
 		for _, side in { -1, 1 } do
-			local h1 = 54 + ((plan.segmentIndex * 13) % 34)
-			local h2 = 72 + ((plan.segmentIndex * 19) % 42)
-			acquireExteriorPart(
+			local h1 = 56 + ((plan.segmentIndex * 13) % 34)
+			local h2 = 76 + ((plan.segmentIndex * 19) % 42)
+			local nearTower = acquireExteriorPart(
 				"skyline",
 				if side < 0 then "SkylineTowerNearL" else "SkylineTowerNearR",
 				Vector3.new(22, h1, 28),
 				CFrame.new(fx + side * 62, h1 * 0.5, fz - 14),
-				Color3.fromRGB(58, 68, 88),
+				Color3.fromRGB(42, 50, 66),
 				Enum.Material.SmoothPlastic,
 				extFolder
 			)
+			-- Subtle painted architectural window grid (replaces harsh solid-white Neon WindowStrip slab)
+			if nearTower:FindFirstChild("WindowGridGui") == nil then
+				local wg = Instance.new("SurfaceGui")
+				wg.Name = "WindowGridGui"
+				wg.Face = if side < 0 then Enum.NormalId.Right else Enum.NormalId.Left
+				wg.LightInfluence = 0.85
+				wg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+				wg.PixelsPerStud = 6
+				wg.Parent = nearTower
+				for row = 1, 6 do
+					for col = 1, 4 do
+						local lit = ((row * 3 + col + plan.segmentIndex) % 3) == 0
+						local pane = Instance.new("Frame")
+						pane.Size = UDim2.fromScale(0.16, 0.09)
+						pane.Position =
+							UDim2.fromScale(0.08 + (col - 1) * 0.22, 0.08 + (row - 1) * 0.14)
+						pane.BackgroundColor3 = if lit
+							then (if (row + col) % 2 == 0
+								then Color3.fromRGB(232, 196, 128)
+								else Color3.fromRGB(122, 196, 224))
+							else Color3.fromRGB(26, 32, 46)
+						pane.BackgroundTransparency = if lit then 0.35 else 0.15
+						pane.BorderSizePixel = 0
+						pane.Parent = wg
+					end
+				end
+			end
 			acquireExteriorPart(
 				"skyline",
 				if side < 0 then "SkylineTowerFarL" else "SkylineTowerFarR",
 				Vector3.new(26, h2, 30),
 				CFrame.new(fx + side * 78, h2 * 0.5, fz + 14),
-				Color3.fromRGB(44, 54, 74),
+				Color3.fromRGB(34, 42, 58),
 				Enum.Material.SmoothPlastic,
 				extFolder
 			)
-			-- Painted window strip accent on skyline tower
-			acquireExteriorPart(
-				"window_strip",
-				if side < 0 then "WindowStripL" else "WindowStripR",
-				Vector3.new(0.8, h1 * 0.72, 22),
-				CFrame.new(fx + side * 50.6, h1 * 0.52, fz - 14),
-				Color3.fromRGB(250, 226, 148),
+			-- Subtle blinking red rooftop aircraft beacon (v2.3 Row 199)
+			local beacon = acquireExteriorPart(
+				"rooftop_beacon",
+				if side < 0 then "RoofBeaconL" else "RoofBeaconR",
+				Vector3.new(1.6, 1.6, 1.6),
+				CFrame.new(fx + side * 62, h1 + 1.2, fz - 14),
+				Color3.fromRGB(220, 42, 52),
 				Enum.Material.Neon,
 				extFolder
 			)
+			beacon:SetAttribute("BlinkingBeacon", true)
 			acquireExteriorPart(
 				"skyline_base",
 				if side < 0 then "CityGroundL" else "CityGroundR",
 				Vector3.new(54, 1.2, segLen + 4),
 				CFrame.new(fx + side * 72, 0.2, fz),
-				Color3.fromRGB(72, 78, 88),
+				Color3.fromRGB(64, 70, 82),
 				Enum.Material.Concrete,
 				extFolder
 			)
@@ -684,7 +712,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		part.Material = materialEnumFromName(matDef.robloxMaterial)
 
 		if spec.kind == "explosive" then
-			-- Bright red hazard barrel with yellow band + explosion decal (Row 44)
+			-- Bright red hazard barrel with yellow band + explosion decal + faint red blast danger ring (v2.3 Row 210)
 			part.Shape = Enum.PartType.Cylinder
 			part.Color = Color3.fromRGB(239, 36, 36)
 			part.Material = Enum.Material.SmoothPlastic
@@ -698,6 +726,20 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				Color3.fromRGB(250, 204, 21),
 				Enum.Material.Neon,
 				segFolder
+			).Shape =
+				Enum.PartType.Cylinder
+			makeDecorPart(
+				spec.id .. "_BlastDangerRing",
+				Vector3.new(0.22, 18, 18),
+				CFrame.new(
+					worldPos[1],
+					math.max(0.4, worldPos[2] - spec.size[2] * 0.5),
+					worldPos[3]
+				) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(239, 44, 44),
+				Enum.Material.Neon,
+				segFolder,
+				0.72
 			).Shape =
 				Enum.PartType.Cylinder
 		elseif spec.kind == "tanker" then
@@ -742,9 +784,8 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			).Shape =
 				Enum.PartType.Cylinder
 		elseif spec.isCore then
-			-- Recognizable Landmark Cores (Row 36): Water Tower on stilts, Steel Bank Vault, Radar Dish
-			-- Tiny clean bullseye fading in within 180 studs (Row 41)
-			local coreKind = plan.segmentIndex % 3
+			-- Recognizable 3D Landmark Cores (v2.3 Row 191): Water Tower, Bank Vault, Radar Dish, Power Reactor
+			local coreKind = plan.segmentIndex % 4
 			if coreKind == 0 then
 				-- Water Tower on stilts
 				part.Shape = Enum.PartType.Cylinder
@@ -782,7 +823,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 					segFolder
 				).Shape =
 					Enum.PartType.Cylinder
-			else
+			elseif coreKind == 2 then
 				-- Radar Dish on pedestal
 				part.Shape = Enum.PartType.Ball
 				part.Color = Color3.fromRGB(238, 244, 252)
@@ -795,28 +836,78 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 					Enum.Material.Neon,
 					segFolder
 				)
+			else
+				-- Glowing Power Reactor core with containment rings
+				part.Shape = Enum.PartType.Cylinder
+				part.Color = Color3.fromRGB(38, 198, 255)
+				part.Material = Enum.Material.Neon
+				part.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
+					* CFrame.Angles(0, 0, math.rad(90))
+				for _, ry in { -1.8, 1.8 } do
+					makeDecorPart(
+						spec.id .. "_ReactorRing",
+						Vector3.new(0.7, spec.size[1] + 1.2, spec.size[1] + 1.2),
+						CFrame.new(worldPos[1], worldPos[2] + ry, worldPos[3])
+							* CFrame.Angles(0, 0, math.rad(90)),
+						Color3.fromRGB(58, 68, 86),
+						Enum.Material.Metal,
+						segFolder
+					).Shape =
+						Enum.PartType.Cylinder
+				end
 			end
+			part.CastShadow = true
 			addCoreBullseye(part)
 		else
-			-- Crisp material differentiation without prototype SelectionBox wireframes (Rows 36, 41)
+			-- Crisp material visuals + 4-palette per-segment variety + selective CastShadow (v2.3 Rows 187, 195, 200, 222)
+			local palIdx = (plan.segmentIndex % 4) + 1
 			if spec.materialId == "glass" then
 				part.Color = Color3.fromRGB(96, 226, 255)
 				part.Material = Enum.Material.Glass
 				part.Transparency = 0.34
 				part.Reflectance = 0.38
+				part.CastShadow = false
 			elseif spec.materialId == "wood" then
+				local woodPal = {
+					Color3.fromRGB(196, 134, 72),
+					Color3.fromRGB(182, 118, 66),
+					Color3.fromRGB(208, 148, 86),
+					Color3.fromRGB(174, 112, 62),
+				}
 				part.Color = if spec.kind == "prop"
 					then Color3.fromRGB(225, 72, 62)
-					else Color3.fromRGB(196, 134, 72)
+					else woodPal[palIdx]
 				part.Material = Enum.Material.WoodPlanks
+				part.CastShadow = spec.size[2] >= 8
 			elseif spec.materialId == "stone" then
-				part.Color = Color3.fromRGB(148, 152, 160)
+				local stonePal = {
+					Color3.fromRGB(148, 152, 160),
+					Color3.fromRGB(164, 142, 132),
+					Color3.fromRGB(136, 144, 156),
+					Color3.fromRGB(158, 150, 140),
+				}
+				part.Color = stonePal[palIdx]
 				part.Material = Enum.Material.Brick
+				part.CastShadow = spec.size[2] >= 8
 			elseif spec.materialId == "steel" then
-				part.Color = Color3.fromRGB(72, 84, 102)
+				part.Color = Color3.fromRGB(58, 68, 84)
 				part.Material = Enum.Material.DiamondPlate
+				part.CastShadow = true
 			else
 				part.Color = Color3.fromRGB(matDef.color[1], matDef.color[2], matDef.color[3])
+				part.CastShadow = false
+			end
+			-- Painted yellow-and-black hazard beam highlight on structural load-bearing weak points (v2.3 Row 216)
+			if spec.isWeakPoint then
+				makeDecorPart(
+					spec.id .. "_WeakPointHazard",
+					Vector3.new(spec.size[1] + 0.3, 1.1, spec.size[3] + 0.3),
+					CFrame.new(worldPos[1], worldPos[2], worldPos[3]),
+					Color3.fromRGB(250, 204, 21),
+					Enum.Material.Neon,
+					segFolder,
+					0.15
+				)
 			end
 		end
 
@@ -912,13 +1003,13 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			)
 			halo.Shape = Enum.PartType.Cylinder
 
-			-- Distance-scaled icon badge visible 300+ studs away (Row 42)
+			-- Crisp distance-scaled icon badge (v2.3 Row 215: smaller, AlwaysOnTop = false so horizon stays clean)
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "PickupIconBadge"
-			bb.Size = UDim2.fromOffset(44, 44)
-			bb.StudsOffset = Vector3.new(0, 4.2, 0)
-			bb.MaxDistance = 320
-			bb.AlwaysOnTop = true
+			bb.Size = UDim2.fromOffset(28, 28)
+			bb.StudsOffset = Vector3.new(0, 3.8, 0)
+			bb.MaxDistance = 220
+			bb.AlwaysOnTop = false
 			bb.Parent = body
 
 			local badgeLbl = Instance.new("TextLabel")
@@ -1041,6 +1132,34 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		windPE.EmissionDirection = Enum.NormalId.Top
 		windPE.Parent = anchorHost
 	end
+
+	-- 4. High-altitude golden Sky Bonus Ring every 4th segment to reward riding Updrafts (v2.3 Row 223)
+	if (plan.segmentIndex % 4) == 0 then
+		local ringWorld = LaneLayout.toWorld(
+			built.courseIndex,
+			{ 0, 46, -(plan.distanceStart + balance.SEGMENT_LENGTH_STUDS * 0.5) }
+		)
+		local ringModel = Instance.new("Model")
+		ringModel.Name = "SkyBonusRing_" .. tostring(plan.segmentIndex)
+		ringModel:SetAttribute("IsSkyBonusRing", true)
+		ringModel.Parent = segFolder
+		for i = 1, 8 do
+			local ang = (i - 1) * (math.pi * 2 / 8)
+			makeDecorPart(
+				"RingSeg_" .. tostring(i),
+				Vector3.new(3.2, 1.2, 1.2),
+				CFrame.new(
+					ringWorld[1] + math.cos(ang) * 7.5,
+					ringWorld[2] + math.sin(ang) * 7.5,
+					ringWorld[3]
+				) * CFrame.Angles(0, 0, ang + math.pi * 0.5),
+				Color3.fromRGB(252, 212, 44),
+				Enum.Material.Neon,
+				ringModel,
+				0.15
+			)
+		end
+	end
 end
 
 function FieldBuilder.removePickup(built: BuiltCourse, segmentIndex: number, pickupId: string)
@@ -1105,25 +1224,37 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		)
 		gateModel.PrimaryPart = ribbon
 
-		-- Crisp floating distance gate label (#65)
+		-- Crisp floating distance gate label (v2.3 Row 9: no duplicate distance, zero clipping)
 		local bb = Instance.new("BillboardGui")
 		bb.Name = "GateSign"
-		bb.Size = UDim2.fromOffset(260, 56)
+		bb.Size = UDim2.fromOffset(360, 54)
 		bb.StudsOffset = Vector3.new(0, 4.5, 0)
 		bb.MaxDistance = 420
+		bb.AlwaysOnTop = false
 		bb.Parent = ribbon
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Size = UDim2.fromScale(1, 1)
 		lbl.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-		lbl.BackgroundTransparency = 0.22
+		lbl.BackgroundTransparency = 0.18
 		lbl.Font = Enum.Font.FredokaOne
-		lbl.Text = string.format("%s • %dm", gate.label, math.floor(gate.distance))
+		lbl.Text = gate.label
 		lbl.TextColor3 = gateColor
 		lbl.TextScaled = true
+		lbl.TextWrapped = false
 		lbl.Parent = bb
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 14)
+		pad.PaddingRight = UDim.new(0, 14)
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.Parent = lbl
+		local tConstraint = Instance.new("UITextSizeConstraint")
+		tConstraint.MaxTextSize = 24
+		tConstraint.MinTextSize = 12
+		tConstraint.Parent = lbl
 		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
+		corner.CornerRadius = UDim.new(0, 10)
 		corner.Parent = lbl
 	end
 end
@@ -1152,7 +1283,9 @@ function FieldBuilder.despawnPassedSegments(built: BuiltCourse, minKeepSegment: 
 	end
 end
 
+-- Stylized material-specific fracture overlays at 66% (crackState=1) and 33% (crackState=2) (v2.3 Row 151)
 local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
+	local matId = tostring(part:GetAttribute("MaterialId") or "stone")
 	for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
 		local guiName = "CrackOverlay_" .. face.Name
 		local existing = part:FindFirstChild(guiName)
@@ -1164,22 +1297,103 @@ local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
 			gui.Name = guiName
 			gui.Face = face
 			gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-			gui.PixelsPerStud = 12
+			gui.PixelsPerStud = 16
 			gui.Parent = part
 		end
 		gui:ClearAllChildren()
 
-		local lineCount = if crackState >= 2 then 4 else 2
-		for i = 1, lineCount do
-			local crack = Instance.new("Frame")
-			crack.Size = UDim2.new(0.75, 0, 0, if crackState >= 2 then 5 else 3)
-			crack.Position = UDim2.fromScale(0.12, 0.2 + (i - 1) * 0.2)
-			crack.Rotation = if i % 2 == 0 then 28 else -24
-			crack.BackgroundColor3 = if crackState >= 2
-				then Color3.fromRGB(30, 12, 8)
-				else Color3.fromRGB(45, 35, 28)
-			crack.BorderSizePixel = 0
-			crack.Parent = gui
+		local function addSeg(
+			cx: number,
+			cy: number,
+			lenScale: number,
+			thickPx: number,
+			rotDeg: number,
+			col: Color3,
+			alpha: number?
+		)
+			local f = Instance.new("Frame")
+			f.AnchorPoint = Vector2.new(0.5, 0.5)
+			f.Size = UDim2.new(lenScale, 0, 0, thickPx)
+			f.Position = UDim2.fromScale(cx, cy)
+			f.Rotation = rotDeg
+			f.BackgroundColor3 = col
+			f.BackgroundTransparency = alpha or 0.15
+			f.BorderSizePixel = 0
+			f.Parent = gui
+		end
+
+		if matId == "glass" then
+			-- Spiderweb radial shattering for Glass
+			local spokes = if crackState >= 2 then 8 else 5
+			for i = 1, spokes do
+				local ang = (i - 1) * (360 / spokes) + 12
+				addSeg(
+					0.5,
+					0.5,
+					if crackState >= 2 then 0.85 else 0.55,
+					2,
+					ang,
+					Color3.fromRGB(224, 248, 255),
+					0.18
+				)
+			end
+			if crackState >= 2 then
+				local ring = Instance.new("Frame")
+				ring.AnchorPoint = Vector2.new(0.5, 0.5)
+				ring.Size = UDim2.fromScale(0.46, 0.46)
+				ring.Position = UDim2.fromScale(0.5, 0.5)
+				ring.BackgroundTransparency = 1
+				ring.Parent = gui
+				local c = Instance.new("UICorner")
+				c.CornerRadius = UDim.new(1, 0)
+				c.Parent = ring
+				local st = Instance.new("UIStroke")
+				st.Color = Color3.fromRGB(215, 245, 255)
+				st.Thickness = 2
+				st.Transparency = 0.25
+				st.Parent = ring
+			end
+		elseif matId == "wood" then
+			-- Jagged splinter cracks along wood plank grain
+			local splinters = if crackState >= 2 then 5 else 3
+			for i = 1, splinters do
+				local yPos = 0.18 + (i - 1) * 0.16
+				addSeg(
+					0.45,
+					yPos,
+					0.62,
+					2,
+					if i % 2 == 0 then 6 else -5,
+					Color3.fromRGB(62, 36, 18),
+					0.12
+				)
+				addSeg(
+					0.48,
+					yPos + 0.03,
+					0.48,
+					1,
+					if i % 2 == 0 then 9 else -8,
+					Color3.fromRGB(212, 168, 112),
+					0.35
+				)
+			end
+		else
+			-- Branched masonry/steel fissures with jagged forks
+			local colDark = if matId == "steel"
+				then Color3.fromRGB(24, 30, 40)
+				else Color3.fromRGB(48, 46, 52)
+			local colEdge = if matId == "steel"
+				then Color3.fromRGB(255, 164, 62)
+				else Color3.fromRGB(178, 180, 188)
+			local t = if crackState >= 2 then 3 else 2
+			addSeg(0.38, 0.35, 0.36, t, 32, colDark, 0.10)
+			addSeg(0.54, 0.52, 0.32, t, -22, colDark, 0.10)
+			addSeg(0.54, 0.54, 0.30, 1, -22, colEdge, 0.40)
+			if crackState >= 2 then
+				addSeg(0.68, 0.68, 0.34, t, 48, colDark, 0.08)
+				addSeg(0.32, 0.64, 0.28, 2, -55, colDark, 0.12)
+				addSeg(0.64, 0.30, 0.26, 2, 18, colDark, 0.12)
+			end
 		end
 	end
 end
@@ -1233,12 +1447,12 @@ function FieldBuilder.applyCrackAndBreak(
 	end
 end
 
--- Heartbeat progressive unanchoring capped at 150 awake parts + 2s shrink-out (#19).
-function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse): number
+-- Heartbeat progressive unanchoring capped at 150 awake parts (75 in Low Debris mode, v2.3 Row 175) + 2s shrink-out.
+function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode: boolean?): number
 	if built.destroyed then
 		return 0
 	end
-	local budget = balance.PHYSICS.AWAKE_PART_BUDGET
+	local budget = if lowDebrisMode == true then 75 else balance.PHYSICS.AWAKE_PART_BUDGET
 	local batch = balance.PHYSICS.UNANCHOR_BATCH_SIZE
 	local life = balance.PHYSICS.DEBRIS_LIFETIME_SECONDS
 	local woken = 0

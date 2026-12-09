@@ -13,7 +13,6 @@
 	- Includes Rival Distance Tracker pin (Row 21) and Live Race Standings Pill (Row 29).
 ]]
 
-local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -35,9 +34,12 @@ export type RunHudHandle = {
 	setVisible: (boolean) -> (),
 	updateTick: ({ [string]: any }) -> (),
 	triggerDamageFlash: () -> (),
-	triggerPickupFlash: (string) -> (),
+	triggerPickupFlash: (string, number?) -> (),
 	triggerChainDrop: () -> (),
 	showContractToast: (string, number) -> (),
+	showGateToast: (string) -> (),
+	showIgnitionBeat: (boolean?) -> (),
+	setMinimalMode: (boolean) -> (),
 	showLaunchReady: (boolean) -> (),
 	showSpectate: (string, number, number) -> (),
 	hideSpectate: () -> (),
@@ -46,37 +48,7 @@ export type RunHudHandle = {
 }
 
 local function setDefaultMobileControlsVisible(visible: boolean)
-	pcall(function()
-		UserInputService.ModalEnabled = not visible
-	end)
-	local player = Players.LocalPlayer
-	if player == nil then
-		return
-	end
-	local pg = player:FindFirstChild("PlayerGui")
-	if pg == nil then
-		return
-	end
-	local touchGui = pg:FindFirstChild("TouchGui")
-	if touchGui == nil then
-		return
-	end
-	if touchGui:IsA("ScreenGui") then
-		touchGui.Enabled = visible
-	end
-	local frame = touchGui:FindFirstChild("TouchControlFrame")
-	if frame == nil then
-		return
-	end
-	if frame:IsA("GuiObject") then
-		frame.Visible = visible
-	end
-	for _, controlName in { "JumpButton", "DynamicThumbstickFrame", "ThumbstickFrame" } do
-		local ctrl = frame:FindFirstChild(controlName)
-		if ctrl ~= nil and ctrl:IsA("GuiObject") then
-			ctrl.Visible = visible
-		end
-	end
+	UiTheme.setTouchControlsVisible(visible)
 end
 
 function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): RunHudHandle
@@ -101,30 +73,30 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local vigStroke = UiTheme.addStroke(vignette, C.CRIMSON, 18)
 	vigStroke.Transparency = 1
 
-	-- 1) Top-Left: FUEL capsule (Orange — Engine/Fuel, Row 4/9/10/11/13)
+	-- 1) Top-Left: Slim FUEL capsule (v2.3 Row 102/103: 38px slim profile, crisp gas-can icon)
 	local fuelCard = Instance.new("Frame")
 	fuelCard.Name = "FuelCard"
-	fuelCard.Size = UDim2.new(0.28, 0, 0, 44)
+	fuelCard.Size = UDim2.new(0.26, 0, 0, 38)
 	fuelCard.Position = UDim2.new(0.02, 0, 0, topY)
 	fuelCard.BackgroundColor3 = C.CARD_DARK
 	fuelCard.BackgroundTransparency = 0.22
 	fuelCard.ZIndex = 4
 	fuelCard.Parent = root
-	UiTheme.styleCard(fuelCard, C.ORANGE, 12, 2)
+	UiTheme.styleCard(fuelCard, C.ORANGE, 10, 2)
 
-	local fuelIconWrap = UiTheme.createIcon(fuelCard, "fuel", 24)
-	fuelIconWrap.Position = UDim2.fromOffset(7, 3)
+	local fuelIconWrap = UiTheme.createIcon(fuelCard, "fuel", 22)
+	fuelIconWrap.Position = UDim2.fromOffset(6, 2)
 	local fuelStroke = fuelCard:FindFirstChildOfClass("UIStroke") :: UIStroke
 
 	local fuelTitle = Instance.new("TextLabel")
 	fuelTitle.Name = "Title"
-	fuelTitle.Size = UDim2.new(0.42, 0, 0, 18)
-	fuelTitle.Position = UDim2.fromOffset(35, 4)
+	fuelTitle.Size = UDim2.new(0.42, 0, 0, 16)
+	fuelTitle.Position = UDim2.fromOffset(32, 3)
 	fuelTitle.BackgroundTransparency = 1
 	fuelTitle.Font = UiTheme.FONT_DISPLAY
 	fuelTitle.Text = "FUEL"
 	fuelTitle.TextColor3 = Color3.fromRGB(255, 198, 114)
-	fuelTitle.TextSize = 14
+	fuelTitle.TextSize = 13
 	fuelTitle.TextXAlignment = Enum.TextXAlignment.Left
 	fuelTitle.ZIndex = 6
 	fuelTitle.Parent = fuelCard
@@ -132,27 +104,27 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 
 	local fuelWarn = Instance.new("TextLabel")
 	fuelWarn.Name = "LowWarn"
-	fuelWarn.Size = UDim2.fromOffset(18, 18)
-	fuelWarn.Position = UDim2.fromOffset(78, 4)
+	fuelWarn.Size = UDim2.fromOffset(16, 16)
+	fuelWarn.Position = UDim2.fromOffset(72, 3)
 	fuelWarn.BackgroundColor3 = C.CRIMSON
 	fuelWarn.Font = UiTheme.FONT_DISPLAY
 	fuelWarn.Text = "!"
 	fuelWarn.TextColor3 = C.TEXT_WHITE
-	fuelWarn.TextSize = 13
+	fuelWarn.TextSize = 12
 	fuelWarn.Visible = false
 	fuelWarn.ZIndex = 7
 	fuelWarn.Parent = fuelCard
-	UiTheme.addCorner(fuelWarn, 9)
+	UiTheme.addCorner(fuelWarn, 8)
 
 	local fuelPctLabel = Instance.new("TextLabel")
 	fuelPctLabel.Name = "Pct"
-	fuelPctLabel.Size = UDim2.new(0.36, 0, 0, 18)
-	fuelPctLabel.Position = UDim2.new(0.62, -8, 0, 4)
+	fuelPctLabel.Size = UDim2.new(0.36, 0, 0, 16)
+	fuelPctLabel.Position = UDim2.new(0.62, -6, 0, 3)
 	fuelPctLabel.BackgroundTransparency = 1
 	fuelPctLabel.Font = UiTheme.FONT_DISPLAY
 	fuelPctLabel.Text = "100%"
 	fuelPctLabel.TextColor3 = C.TEXT_WHITE
-	fuelPctLabel.TextSize = 15
+	fuelPctLabel.TextSize = 14
 	fuelPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	fuelPctLabel.ZIndex = 6
 	fuelPctLabel.Parent = fuelCard
@@ -160,8 +132,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 
 	local fuelTrack = Instance.new("Frame")
 	fuelTrack.Name = "Track"
-	fuelTrack.Size = UDim2.new(1, -16, 0, 11)
-	fuelTrack.Position = UDim2.fromOffset(8, 28)
+	fuelTrack.Size = UDim2.new(1, -14, 0, 9)
+	fuelTrack.Position = UDim2.fromOffset(7, 24)
 	fuelTrack.BackgroundColor3 = C.PANEL_NAVY
 	fuelTrack.ClipsDescendants = true
 	fuelTrack.ZIndex = 5
@@ -187,30 +159,47 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	sputterMark.ZIndex = 7
 	sputterMark.Parent = fuelTrack
 
-	-- 2) Top-Center: HULL capsule (Cyan — Hull/Shield, Row 4/9/10/11/13)
+	-- Floating +FUEL delta anchored under Fuel bar (v2.3 Row 116/117)
+	local fuelDeltaLbl = Instance.new("TextLabel")
+	fuelDeltaLbl.Name = "FuelDelta"
+	fuelDeltaLbl.Size = UDim2.fromOffset(104, 20)
+	fuelDeltaLbl.Position = UDim2.new(0.02, 8, 0, topY + 42)
+	fuelDeltaLbl.BackgroundTransparency = 1
+	fuelDeltaLbl.Font = UiTheme.FONT_DISPLAY
+	fuelDeltaLbl.Text = ""
+	fuelDeltaLbl.TextColor3 = C.GREEN
+	fuelDeltaLbl.TextSize = 15
+	fuelDeltaLbl.TextXAlignment = Enum.TextXAlignment.Left
+	fuelDeltaLbl.Visible = false
+	fuelDeltaLbl.ZIndex = 9
+	fuelDeltaLbl.Parent = root
+	UiTheme.addTextStroke(fuelDeltaLbl, 2)
+
+	-- 2) Top-Center: Slim HULL capsule (v2.3 Row 102/103/105)
+	local hullBasePos = UDim2.new(0.30, 0, 0, topY)
 	local hullCard = Instance.new("Frame")
 	hullCard.Name = "HullCard"
-	hullCard.Size = UDim2.new(0.28, 0, 0, 44)
-	hullCard.Position = UDim2.new(0.32, 0, 0, topY)
+	hullCard.Size = UDim2.new(0.26, 0, 0, 38)
+	hullCard.Position = hullBasePos
 	hullCard.BackgroundColor3 = C.CARD_DARK
 	hullCard.BackgroundTransparency = 0.22
 	hullCard.ZIndex = 4
 	hullCard.Parent = root
-	UiTheme.styleCard(hullCard, C.CYAN, 12, 2)
+	UiTheme.styleCard(hullCard, C.CYAN, 10, 2)
 
-	local hullIconWrap = UiTheme.createIcon(hullCard, "shield", 24)
-	hullIconWrap.Position = UDim2.fromOffset(7, 3)
+	local hullIconWrap = UiTheme.createIcon(hullCard, "shield", 22)
+	hullIconWrap.Position = UDim2.fromOffset(6, 2)
 	local hullStroke = hullCard:FindFirstChildOfClass("UIStroke") :: UIStroke
 
 	local hullTitle = Instance.new("TextLabel")
 	hullTitle.Name = "Title"
-	hullTitle.Size = UDim2.new(0.42, 0, 0, 18)
-	hullTitle.Position = UDim2.fromOffset(35, 4)
+	hullTitle.Size = UDim2.new(0.42, 0, 0, 16)
+	hullTitle.Position = UDim2.fromOffset(32, 3)
 	hullTitle.BackgroundTransparency = 1
 	hullTitle.Font = UiTheme.FONT_DISPLAY
 	hullTitle.Text = "HULL"
 	hullTitle.TextColor3 = C.CYAN
-	hullTitle.TextSize = 14
+	hullTitle.TextSize = 13
 	hullTitle.TextXAlignment = Enum.TextXAlignment.Left
 	hullTitle.ZIndex = 6
 	hullTitle.Parent = hullCard
@@ -218,13 +207,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 
 	local hullPctLabel = Instance.new("TextLabel")
 	hullPctLabel.Name = "Pct"
-	hullPctLabel.Size = UDim2.new(0.36, 0, 0, 18)
-	hullPctLabel.Position = UDim2.new(0.62, -8, 0, 4)
+	hullPctLabel.Size = UDim2.new(0.36, 0, 0, 16)
+	hullPctLabel.Position = UDim2.new(0.62, -6, 0, 3)
 	hullPctLabel.BackgroundTransparency = 1
 	hullPctLabel.Font = UiTheme.FONT_DISPLAY
 	hullPctLabel.Text = "100%"
 	hullPctLabel.TextColor3 = C.TEXT_WHITE
-	hullPctLabel.TextSize = 15
+	hullPctLabel.TextSize = 14
 	hullPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	hullPctLabel.ZIndex = 6
 	hullPctLabel.Parent = hullCard
@@ -232,8 +221,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 
 	local hullTrack = Instance.new("Frame")
 	hullTrack.Name = "Track"
-	hullTrack.Size = UDim2.new(1, -16, 0, 11)
-	hullTrack.Position = UDim2.fromOffset(8, 28)
+	hullTrack.Size = UDim2.new(1, -14, 0, 9)
+	hullTrack.Position = UDim2.fromOffset(7, 24)
 	hullTrack.BackgroundColor3 = C.PANEL_NAVY
 	hullTrack.ClipsDescendants = true
 	hullTrack.ZIndex = 5
@@ -250,60 +239,93 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	UiTheme.addCorner(hullFill, 5)
 	UiTheme.addSheen(hullFill, 0.22, 0.18)
 
-	-- 3) Top-Right: SCORE + RUBBLE capsule (Gold coin icon, Row 11)
+	-- Floating +HULL delta anchored under Hull bar (never over Score pill, v2.3 Row 116/117)
+	local hullDeltaLbl = Instance.new("TextLabel")
+	hullDeltaLbl.Name = "HullDelta"
+	hullDeltaLbl.Size = UDim2.fromOffset(104, 20)
+	hullDeltaLbl.Position = UDim2.new(0.30, 8, 0, topY + 42)
+	hullDeltaLbl.BackgroundTransparency = 1
+	hullDeltaLbl.Font = UiTheme.FONT_DISPLAY
+	hullDeltaLbl.Text = ""
+	hullDeltaLbl.TextColor3 = C.CYAN
+	hullDeltaLbl.TextSize = 15
+	hullDeltaLbl.TextXAlignment = Enum.TextXAlignment.Left
+	hullDeltaLbl.Visible = false
+	hullDeltaLbl.ZIndex = 9
+	hullDeltaLbl.Parent = root
+	UiTheme.addTextStroke(hullDeltaLbl, 2)
+
+	-- 3) Top-Right: Slim SCORE + RUBBLE capsule leaving clean gap for Settings Gear on far right (v2.3 Row 4/101/103)
 	local scoreCard = Instance.new("Frame")
 	scoreCard.Name = "ScoreCard"
-	scoreCard.Size = UDim2.new(0.30, 0, 0, 44)
-	scoreCard.Position = UDim2.new(0.68, 0, 0, topY)
+	scoreCard.Size = UDim2.new(0.30, 0, 0, 38)
+	scoreCard.Position = UDim2.new(0.58, 0, 0, topY)
 	scoreCard.BackgroundColor3 = C.CARD_DARK
 	scoreCard.BackgroundTransparency = 0.22
 	scoreCard.ZIndex = 4
 	scoreCard.Parent = root
-	UiTheme.styleCard(scoreCard, C.GOLD, 12, 2)
+	UiTheme.styleCard(scoreCard, C.GOLD, 10, 2)
 
-	local scoreIconWrap = UiTheme.createIcon(scoreCard, "rubble", 24)
-	scoreIconWrap.Position = UDim2.fromOffset(7, 10)
+	local scoreIconWrap = UiTheme.createIcon(scoreCard, "rubble", 22)
+	scoreIconWrap.Position = UDim2.fromOffset(6, 8)
 
 	local scoreValue = Instance.new("TextLabel")
 	scoreValue.Name = "Value"
-	scoreValue.Size = UDim2.new(0.52, -14, 0, 26)
-	scoreValue.Position = UDim2.fromOffset(36, 9)
+	scoreValue.Size = UDim2.new(0.48, -10, 0, 24)
+	scoreValue.Position = UDim2.fromOffset(32, 7)
 	scoreValue.BackgroundTransparency = 1
 	scoreValue.Font = UiTheme.FONT_DISPLAY
 	scoreValue.Text = "0"
 	scoreValue.TextColor3 = C.TEXT_WHITE
-	scoreValue.TextSize = 20
+	scoreValue.TextSize = 18
 	scoreValue.TextScaled = true
 	scoreValue.TextXAlignment = Enum.TextXAlignment.Left
 	scoreValue.ZIndex = 6
 	scoreValue.Parent = scoreCard
-	UiTheme.addTextStroke(scoreValue, 2.5)
+	UiTheme.addTextStroke(scoreValue, 2)
 
 	local rubblePill = Instance.new("TextLabel")
 	rubblePill.Name = "RubblePill"
-	rubblePill.Size = UDim2.new(0.40, -6, 0, 24)
-	rubblePill.Position = UDim2.new(0.60, 0, 0, 10)
+	rubblePill.Size = UDim2.new(0.42, -6, 0, 22)
+	rubblePill.Position = UDim2.new(0.58, 0, 0, 8)
 	rubblePill.BackgroundColor3 = Color3.fromRGB(64, 48, 12)
 	rubblePill.Font = UiTheme.FONT_DISPLAY
 	rubblePill.Text = "+0 R"
 	rubblePill.TextColor3 = C.GOLD
-	rubblePill.TextSize = 14
+	rubblePill.TextSize = 13
+	rubblePill.TextScaled = true
 	rubblePill.ZIndex = 6
 	rubblePill.Parent = scoreCard
 	UiTheme.addCorner(rubblePill, 6)
 	UiTheme.addTextStroke(rubblePill, 2)
 
+	-- Active 2x FRENZY mini-badge below Score pill (v2.3 Row 123)
+	local frenzyBadge = Instance.new("TextLabel")
+	frenzyBadge.Name = "FrenzyMiniBadge"
+	frenzyBadge.Size = UDim2.fromOffset(92, 20)
+	frenzyBadge.Position = UDim2.new(0.58, 0, 0, topY + 42)
+	frenzyBadge.BackgroundColor3 = C.PURPLE
+	frenzyBadge.Font = UiTheme.FONT_DISPLAY
+	frenzyBadge.Text = "⚡ 2x FRENZY"
+	frenzyBadge.TextColor3 = C.GOLD
+	frenzyBadge.TextSize = 11
+	frenzyBadge.Visible = false
+	frenzyBadge.ZIndex = 6
+	frenzyBadge.Parent = root
+	UiTheme.addCorner(frenzyBadge, 6)
+	UiTheme.addStroke(frenzyBadge, C.GOLD, 1.5)
+
 	-- Live Distance + integrated speed readout tucked under Score box (Row 16)
 	local distPill = Instance.new("TextLabel")
 	distPill.Name = "DistanceCounter"
-	distPill.Size = UDim2.new(0.24, 0, 0, 24)
-	distPill.Position = UDim2.new(0.74, 0, 0, topY + 48)
+	distPill.Size = UDim2.new(0.24, 0, 0, 22)
+	distPill.Position = UDim2.new(0.74, 0, 0, topY + 42)
 	distPill.BackgroundColor3 = C.CARD_DARK
 	distPill.BackgroundTransparency = 0.28
 	distPill.Font = UiTheme.FONT_DISPLAY
 	distPill.Text = "0m • 56 m/s"
 	distPill.TextColor3 = C.TEXT_WHITE
-	distPill.TextSize = 14
+	distPill.TextSize = 13
 	distPill.ZIndex = 5
 	distPill.Parent = root
 	UiTheme.addCorner(distPill, 8)
@@ -450,7 +472,74 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	contractToastText.Parent = contractToast
 	UiTheme.addTextStroke(contractToastText, 2)
 
-	-- Floating/Dynamic Left-Half Steer Stick anywhere on left half (Row 53)
+	-- Theme Transition subtitle, GLIDE!, SONIC BOOST!, Ignition beat, Run 1 hint (v2.3 Rows 114, 115, 118, 119, 121, 242)
+	local themeSubtitle = Instance.new("TextLabel")
+	themeSubtitle.Name = "ThemeTransitionSubtitle"
+	themeSubtitle.Size = UDim2.new(0.56, 0, 0, 28)
+	themeSubtitle.AnchorPoint = Vector2.new(0.5, 0)
+	themeSubtitle.Position = UDim2.new(0.5, 0, 0, topY + 94)
+	themeSubtitle.BackgroundTransparency = 1
+	themeSubtitle.Font = UiTheme.FONT_DISPLAY
+	themeSubtitle.Text = ""
+	themeSubtitle.TextColor3 = Color3.fromRGB(235, 246, 255)
+	themeSubtitle.TextSize = 18
+	themeSubtitle.Visible = false
+	themeSubtitle.ZIndex = 10
+	themeSubtitle.Parent = root
+	UiTheme.addTextStroke(themeSubtitle, 2.5)
+
+	local glideBadge = Instance.new("TextLabel")
+	glideBadge.Name = "GlideIndicator"
+	glideBadge.Size = UDim2.fromOffset(146, 30)
+	glideBadge.AnchorPoint = Vector2.new(0.5, 0.5)
+	glideBadge.Position = UDim2.fromScale(0.5, 0.64)
+	glideBadge.BackgroundColor3 = C.ORANGE_DARK
+	glideBadge.BackgroundTransparency = 0.15
+	glideBadge.Font = UiTheme.FONT_ARCADE
+	glideBadge.Text = "GLIDE!"
+	glideBadge.TextColor3 = C.GOLD
+	glideBadge.TextSize = 20
+	glideBadge.Visible = false
+	glideBadge.ZIndex = 11
+	glideBadge.Parent = root
+	UiTheme.addCorner(glideBadge, 10)
+	UiTheme.addStroke(glideBadge, C.ORANGE, 2)
+	UiTheme.addTextStroke(glideBadge, 2)
+
+	local ignitionBanner = Instance.new("TextLabel")
+	ignitionBanner.Name = "IgnitionBanner"
+	ignitionBanner.Size = UDim2.fromOffset(320, 64)
+	ignitionBanner.AnchorPoint = Vector2.new(0.5, 0.5)
+	ignitionBanner.Position = UDim2.fromScale(0.5, 0.42)
+	ignitionBanner.BackgroundTransparency = 1
+	ignitionBanner.Font = UiTheme.FONT_ARCADE
+	ignitionBanner.Text = "IGNITION!"
+	ignitionBanner.TextColor3 = C.GOLD
+	ignitionBanner.TextSize = 44
+	ignitionBanner.Visible = false
+	ignitionBanner.ZIndex = 16
+	ignitionBanner.Parent = root
+	UiTheme.addTextStroke(ignitionBanner, 4)
+
+	local onboardingHint = Instance.new("TextLabel")
+	onboardingHint.Name = "OnboardingHint"
+	onboardingHint.Size = UDim2.new(0.52, 0, 0, 32)
+	onboardingHint.AnchorPoint = Vector2.new(0.5, 0)
+	onboardingHint.Position = UDim2.fromScale(0.5, 0.24)
+	onboardingHint.BackgroundColor3 = C.GREEN_DARK
+	onboardingHint.BackgroundTransparency = 0.18
+	onboardingHint.Font = UiTheme.FONT_DISPLAY
+	onboardingHint.Text = "SMASH THROUGH GLASS FOR RUBBLE!"
+	onboardingHint.TextColor3 = Color3.fromRGB(210, 255, 224)
+	onboardingHint.TextSize = 15
+	onboardingHint.Visible = false
+	onboardingHint.ZIndex = 12
+	onboardingHint.Parent = root
+	UiTheme.addCorner(onboardingHint, 10)
+	UiTheme.addStroke(onboardingHint, C.GREEN, 2)
+	UiTheme.addTextStroke(onboardingHint, 2)
+
+	-- Floating/Dynamic Left-Half Steer Stick anywhere on left half, fades when idle (v2.3 Row 110)
 	local steerZone = Instance.new("Frame")
 	steerZone.Name = "SteerTouchZone"
 	steerZone.Size = UDim2.fromScale(0.50, 0.80)
@@ -459,18 +548,18 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	steerZone.ZIndex = 3
 	steerZone.Parent = root
 
-	local stickHomePos = UDim2.new(0, 88, 1, -98)
+	local stickHomePos = UDim2.new(0, 88, 1, -94)
 	local stickBase = Instance.new("Frame")
 	stickBase.Name = "SteerStick"
-	stickBase.Size = UDim2.fromOffset(124, 124)
+	stickBase.Size = UDim2.fromOffset(120, 120)
 	stickBase.AnchorPoint = Vector2.new(0.5, 0.5)
 	stickBase.Position = stickHomePos
 	stickBase.BackgroundColor3 = Color3.fromRGB(32, 42, 58)
-	stickBase.BackgroundTransparency = 0.42
+	stickBase.BackgroundTransparency = 0.68
 	stickBase.ZIndex = 4
 	stickBase.Parent = root
-	UiTheme.addCorner(stickBase, 62)
-	UiTheme.addStroke(stickBase, Color3.fromRGB(204, 218, 238), 2.5)
+	UiTheme.addCorner(stickBase, 60)
+	UiTheme.addStroke(stickBase, Color3.fromRGB(204, 218, 238), 2)
 
 	local stickKnob = Instance.new("Frame")
 	stickKnob.Name = "Knob"
@@ -540,18 +629,18 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if activeStickInput ~= nil and input == activeStickInput then
 			activeStickInput = nil
 			stickBase.Position = stickHomePos
-			stickBase.BackgroundTransparency = 0.42
+			stickBase.BackgroundTransparency = 0.68
 			stickKnob.Position = UDim2.fromScale(0.5, 0.5)
 			callbacks.onTouchSteer(0, 0)
 		end
 	end)
 
-	-- Bottom-Right Thumb Arc: THROTTLE (with integrated live speed & flame icon, Rows 11/16/53)
+	-- Bottom-Right Thumb Arc: THROTTLE with clean live speed bar (v2.3 Row 111/112/118)
 	local throttleBtn = Instance.new("TextButton")
 	throttleBtn.Name = "ThrottleButton"
-	throttleBtn.Size = UDim2.fromOffset(156, 80)
+	throttleBtn.Size = UDim2.fromOffset(152, 74)
 	throttleBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-	throttleBtn.Position = UDim2.new(1, -100, 1, -162)
+	throttleBtn.Position = UDim2.new(1, -96, 1, -152)
 	throttleBtn.Text = ""
 	throttleBtn.ZIndex = 5
 	throttleBtn.Parent = root
@@ -560,11 +649,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local throttleStroke = throttleBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
 
 	local throttleIcon = UiTheme.createIcon(throttleBtn, "throttle", 26)
-	throttleIcon.Position = UDim2.fromOffset(12, 12)
+	throttleIcon.Position = UDim2.fromOffset(12, 14)
 
 	local throttleLbl = Instance.new("TextLabel")
 	throttleLbl.Size = UDim2.new(1, -46, 0, 32)
-	throttleLbl.Position = UDim2.fromOffset(40, 10)
+	throttleLbl.Position = UDim2.fromOffset(40, 12)
 	throttleLbl.BackgroundTransparency = 1
 	throttleLbl.Font = UiTheme.FONT_DISPLAY
 	throttleLbl.Text = "THROTTLE"
@@ -575,20 +664,25 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	throttleLbl.Parent = throttleBtn
 	UiTheme.addTextStroke(throttleLbl, 2.5)
 
-	-- Live speed tucked cleanly onto THROTTLE button bottom edge (Row 16)
-	local throttleSpeedLbl = Instance.new("TextLabel")
-	throttleSpeedLbl.Name = "SpeedEdgeLabel"
-	throttleSpeedLbl.Size = UDim2.new(1, -24, 0, 20)
-	throttleSpeedLbl.Position = UDim2.new(0, 12, 1, -28)
-	throttleSpeedLbl.BackgroundColor3 = Color3.fromRGB(116, 44, 10)
-	throttleSpeedLbl.BackgroundTransparency = 0.25
-	throttleSpeedLbl.Font = UiTheme.FONT_BOLD
-	throttleSpeedLbl.Text = "56 m/s • M0.8"
-	throttleSpeedLbl.TextColor3 = Color3.fromRGB(255, 238, 182)
-	throttleSpeedLbl.TextSize = 12
-	throttleSpeedLbl.ZIndex = 7
-	throttleSpeedLbl.Parent = throttleBtn
-	UiTheme.addCorner(throttleSpeedLbl, 6)
+	-- Sleek live speed fill bar on THROTTLE (removes cramped M0.8 sub-text clutter, v2.3 Row 112/118)
+	local speedBarBg = Instance.new("Frame")
+	speedBarBg.Name = "SpeedArcTrack"
+	speedBarBg.Size = UDim2.new(1, -24, 0, 7)
+	speedBarBg.Position = UDim2.new(0, 12, 1, -18)
+	speedBarBg.BackgroundColor3 = Color3.fromRGB(108, 42, 10)
+	speedBarBg.ClipsDescendants = true
+	speedBarBg.ZIndex = 7
+	speedBarBg.Parent = throttleBtn
+	UiTheme.addCorner(speedBarBg, 4)
+
+	local speedBarFill = Instance.new("Frame")
+	speedBarFill.Name = "SpeedArcFill"
+	speedBarFill.Size = UDim2.fromScale(0.35, 1)
+	speedBarFill.BackgroundColor3 = C.GOLD
+	speedBarFill.BorderSizePixel = 0
+	speedBarFill.ZIndex = 8
+	speedBarFill.Parent = speedBarBg
+	UiTheme.addCorner(speedBarFill, 4)
 
 	local function setThrottleVisual(active: boolean)
 		TweenService:Create(
@@ -622,12 +716,12 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 	end)
 
-	-- AIR-BRAKE button with custom wings icon & crisp pressed state (Rows 11/13/53)
+	-- AIR-BRAKE button lower-right with generous thumb separation (v2.3 Row 111/112)
 	local brakeBtn = Instance.new("TextButton")
 	brakeBtn.Name = "AirBrakeButton"
-	brakeBtn.Size = UDim2.fromOffset(156, 68)
+	brakeBtn.Size = UDim2.fromOffset(152, 64)
 	brakeBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-	brakeBtn.Position = UDim2.new(1, -118, 1, -68)
+	brakeBtn.Position = UDim2.new(1, -112, 1, -56)
 	brakeBtn.Text = ""
 	brakeBtn.ZIndex = 5
 	brakeBtn.Parent = root
@@ -747,7 +841,20 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	end)
 
 	local lastChainMult = 1
+	local lastChainHits = 0
+	local lastThemeId = ""
+	local sonicBoostTriggered = false
 	local toastNonce = 0
+	local themeNonce = 0
+	local minimalHudMode = false
+
+	local THEME_DISPLAY_NAMES: { [string]: string } = {
+		suburbia = "ENTERING SUBURBIA",
+		main_street = "ENTERING MAIN STREET",
+		construction = "ENTERING CONSTRUCTION ZONE",
+		downtown = "ENTERING DOWNTOWN",
+		landmark = "ENTERING LANDMARK DISTRICT",
+	}
 
 	local function flashVignette(color: Color3, peakAlpha: number, dur: number)
 		vigStroke.Color = color
@@ -790,21 +897,51 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			flashVignette(C.CRIMSON, 0.72, 0.28)
 			hullStroke.Color = C.CRIMSON
 			hullCard.BackgroundColor3 = Color3.fromRGB(95, 22, 28)
+			-- v2.3 Row 105: Hull bar shake on impact damage
+			hullCard.Position = UDim2.new(0.30, 6, 0, topY + 2)
+			task.delay(0.05, function()
+				hullCard.Position = UDim2.new(0.30, -5, 0, topY - 1)
+			end)
+			task.delay(0.11, function()
+				hullCard.Position = hullBasePos
+			end)
 			task.delay(0.18, function()
 				hullStroke.Color = C.CYAN
 				hullCard.BackgroundColor3 = C.CARD_DARK
 			end)
 		end,
-		triggerPickupFlash = function(kind: string)
+		triggerPickupFlash = function(kind: string, amount: number?)
 			if kind == "fuel" then
 				flashVignette(C.GREEN, 0.55, 0.25)
+				local pct = math.max(1, math.floor((amount or 6) + 0.5))
+				fuelDeltaLbl.Text = string.format("+%d%% FUEL", pct)
+				fuelDeltaLbl.TextTransparency = 0
+				fuelDeltaLbl.Position = UDim2.new(0.02, 8, 0, topY + 42)
+				fuelDeltaLbl.Visible = true
+				TweenService:Create(
+					fuelDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{ Position = UDim2.new(0.02, 8, 0, topY + 28), TextTransparency = 1 }
+				):Play()
 			elseif kind == "shield" then
 				flashVignette(C.CYAN, 0.55, 0.25)
+				local pct = math.max(1, math.floor((amount or 7) + 0.5))
+				hullDeltaLbl.Text = string.format("+%d%% HULL", pct)
+				hullDeltaLbl.TextTransparency = 0
+				hullDeltaLbl.Position = UDim2.new(0.30, 8, 0, topY + 42)
+				hullDeltaLbl.Visible = true
+				TweenService:Create(
+					hullDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{ Position = UDim2.new(0.30, 8, 0, topY + 28), TextTransparency = 1 }
+				):Play()
 			else
 				flashVignette(C.GOLD, 0.50, 0.25)
 			end
 		end,
 		triggerChainDrop = function()
+			lastChainHits = 0
+			lastChainMult = 1
 			if chainBadge.Visible then
 				TweenService:Create(
 					chainScale,
@@ -832,11 +969,63 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Position = UDim2.new(0.5, 0, 0, topY + 54) }
 			):Play()
-			task.delay(2.4, function()
+			task.delay(2.0, function()
 				if toastNonce == myNonce then
 					contractToast.Visible = false
 				end
 			end)
+		end,
+		showGateToast = function(gateText: string)
+			toastNonce += 1
+			local myNonce = toastNonce
+			contractToastText.Text = "GATE SHATTERED! " .. gateText
+			contractToast.BackgroundColor3 = Color3.fromRGB(116, 82, 12)
+			contractToast.Position = UDim2.new(0.5, 0, 0, topY + 26)
+			contractToast.Visible = true
+			TweenService:Create(
+				contractToast,
+				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+				{ Position = UDim2.new(0.5, 0, 0, topY + 54) }
+			):Play()
+			task.delay(2.0, function()
+				if toastNonce == myNonce then
+					contractToast.Visible = false
+					contractToast.BackgroundColor3 = C.GREEN_DARK
+				end
+			end)
+		end,
+		showIgnitionBeat = function(isFirstRun: boolean?)
+			lastThemeId = ""
+			sonicBoostTriggered = false
+			ignitionBanner.Text = "IGNITION!"
+			ignitionBanner.TextTransparency = 0
+			ignitionBanner.Visible = true
+			task.delay(0.85, function()
+				TweenService:Create(
+					ignitionBanner,
+					TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{ TextTransparency = 1 }
+				):Play()
+				task.delay(0.26, function()
+					ignitionBanner.Visible = false
+				end)
+			end)
+			if isFirstRun == true then
+				onboardingHint.Visible = true
+				task.delay(4.0, function()
+					onboardingHint.Visible = false
+				end)
+			else
+				onboardingHint.Visible = false
+			end
+		end,
+		setMinimalMode = function(minimal: boolean)
+			minimalHudMode = minimal
+			local bgT = if minimal then 0.65 else 0.22
+			fuelCard.BackgroundTransparency = bgT
+			hullCard.BackgroundTransparency = bgT
+			scoreCard.BackgroundTransparency = bgT
+			distPill.BackgroundTransparency = if minimal then 0.72 else 0.28
 		end,
 		showLaunchReady = function(show: boolean)
 			launchOverlay.Visible = show
@@ -910,25 +1099,78 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			scoreValue.Text = UiTheme.formatNumber(dmg)
 			rubblePill.Text = "+" .. UiTheme.formatNumber(estR) .. " R"
 
-			-- Integrated speed on Distance pill AND THROTTLE button edge (Row 16)
+			-- Integrated speed on Distance pill + clean speed bar on THROTTLE (v2.3 Row 112/118/119/123)
 			local dist = if type(state.distance) == "number" then state.distance else 0
 			local spd = if type(state.speed) == "number" then state.speed else 56
-			local mach = spd / 72
 			distPill.Text =
 				string.format("%sm • %d m/s", UiTheme.formatNumber(dist), math.floor(spd + 0.5))
-			throttleSpeedLbl.Text = string.format("%d m/s • M%.1f", math.floor(spd + 0.5), mach)
+			local spdRatio = math.clamp((spd - 30) / 110, 0.08, 1)
+			speedBarFill.Size = UDim2.fromScale(spdRatio, 1)
+			speedBarFill.BackgroundColor3 = if spd >= 78 then C.CYAN else C.GOLD
+			if spd >= 78 and not sonicBoostTriggered then
+				sonicBoostTriggered = true
+				themeSubtitle.Text = "⚡ SONIC BOOST!"
+				themeSubtitle.TextColor3 = C.CYAN
+				themeSubtitle.TextTransparency = 0
+				themeSubtitle.Visible = true
+				themeNonce += 1
+				local myT = themeNonce
+				task.delay(1.2, function()
+					if themeNonce == myT then
+						themeSubtitle.Visible = false
+					end
+				end)
+			elseif spd < 68 then
+				sonicBoostTriggered = false
+			end
 
-			-- Bouncy Destruction Chain badge with elastic bounce & fire glow on 5x (Row 12)
+			frenzyBadge.Visible = state.frenzyActive == true
+			glideBadge.Visible = state.glidingEmpty == true
+
+			-- Theme transition subtle subtitle (v2.3 Row 115)
+			local tId = if type(state.themeId) == "string" then state.themeId else ""
+			if tId ~= "" and tId ~= lastThemeId then
+				if lastThemeId ~= "" then
+					local bandNum = if dist >= 6000
+						then 4
+						elseif dist >= 3000 then 3
+						elseif dist >= 1200 then 2
+						else 1
+					themeSubtitle.Text = string.format(
+						"%s — BAND %d",
+						THEME_DISPLAY_NAMES[tId] or string.upper(tId),
+						bandNum
+					)
+					themeSubtitle.TextColor3 = Color3.fromRGB(235, 246, 255)
+					themeSubtitle.TextTransparency = 0
+					themeSubtitle.Visible = true
+					themeNonce += 1
+					local myT = themeNonce
+					task.delay(1.5, function()
+						if themeNonce == myT then
+							themeSubtitle.Visible = false
+						end
+					end)
+				end
+				lastThemeId = tId
+			end
+
+			-- Bouncy Destruction Chain badge with smooth timer drain & bounce on every hit (v2.3 Row 14/107)
 			local chain = if type(state.chainMultiplier) == "number"
 				then state.chainMultiplier
 				else 1
+			local cHits = if type(state.chainHits) == "number" then state.chainHits else 0
+			local winDur = if type(state.chainWindowDuration) == "number"
+					and state.chainWindowDuration > 0
+				then state.chainWindowDuration
+				else 2.8
 			if chain > 1 then
 				chainBadge.Visible = true
 				chainText.Text = string.format("%dx CHAIN!", chain)
 				local winRem = if type(state.chainWindowRemaining) == "number"
 					then state.chainWindowRemaining
 					else 0
-				chainBarFill.Size = UDim2.fromScale(math.clamp(winRem / 2.8, 0, 1), 1)
+				chainBarFill.Size = UDim2.fromScale(math.clamp(winRem / winDur, 0, 1), 1)
 				if chain >= 5 then
 					local glow = (math.sin(os.clock() * 16) + 1) * 0.5
 					chainStroke.Color = C.ORANGE:Lerp(C.GOLD, glow)
@@ -939,15 +1181,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					chainStroke.Thickness = 2.5
 					chainBadge.BackgroundColor3 = C.CRIMSON
 				end
-				if chain > lastChainMult then
-					chainScale.Scale = if chain >= 5 then 1.34 else 1.22
+				if cHits > lastChainHits or chain > lastChainMult then
+					chainScale.Scale = if chain >= 5 then 1.24 else 1.18
 					TweenService:Create(
 						chainScale,
-						TweenInfo.new(
-							if chain >= 5 then 0.42 else 0.24,
-							if chain >= 5 then Enum.EasingStyle.Elastic else Enum.EasingStyle.Back,
-							Enum.EasingDirection.Out
-						),
+						TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 						{ Scale = 1.0 }
 					):Play()
 				end
@@ -955,29 +1193,30 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				chainBadge.Visible = false
 			end
 			lastChainMult = chain
+			lastChainHits = cHits
 
-			-- Off-screen Fuel Cell chevron clamped strictly to middle-screen Y=0.50 (Row 7)
+			-- Off-screen Fuel Cell / Tanker directional chevron when Fuel <= 35% (v2.3 Row 15/106)
 			if
-				fRatio < 0.30
+				fRatio <= 0.35
 				and type(state.nearestFuelAhead) == "table"
 				and type(state.pos) == "table"
 			then
 				local dx = (state.nearestFuelAhead[1] :: number) - (state.pos[1] :: number)
-				if math.abs(dx) > 8 then
-					fuelChevron.Visible = true
-					if dx < 0 then
-						fuelChevron.Position = UDim2.fromScale(0.09, 0.50)
-						fuelChevron.Text = "◀ FUEL CELL"
-					else
-						fuelChevron.Position = UDim2.fromScale(0.91, 0.50)
-						fuelChevron.Text = "FUEL CELL ▶"
-					end
+				fuelChevron.Visible = true
+				if dx < -4 then
+					fuelChevron.Position = UDim2.fromScale(0.09, 0.50)
+					fuelChevron.Text = "◀ FUEL CELL"
+				elseif dx > 4 then
+					fuelChevron.Position = UDim2.fromScale(0.91, 0.50)
+					fuelChevron.Text = "FUEL CELL ▶"
 				else
-					fuelChevron.Visible = false
+					fuelChevron.Position = UDim2.fromScale(0.50, 0.22)
+					fuelChevron.Text = "▲ FUEL AHEAD"
 				end
 			else
 				fuelChevron.Visible = false
 			end
+			local _ = minimalHudMode
 		end,
 		showSpectate = function(targetName: string, distance: number, chainMult: number)
 			specLabel.Text = string.format(

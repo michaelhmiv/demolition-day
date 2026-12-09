@@ -314,6 +314,74 @@ function TrackSystem.tryUpgradeLine(
 	return true, "ok", cost
 end
 
+-- Preview how many levels BUY MAX will purchase and total Rubble cost (v2.3 Row 25/65).
+function TrackSystem.computeBuyMaxPreview(
+	profile: { [string]: any },
+	lineId: string
+): {
+	levelsToBuy: number,
+	totalCost: number,
+	targetLevel: number,
+}
+	local line = balance.UPGRADE_LINES_BY_ID[lineId]
+	if line == nil then
+		return { levelsToBuy = 0, totalCost = 0, targetLevel = 0 }
+	end
+	local currentLvl = 0
+	if type(profile.TrackLevels) == "table" then
+		currentLvl =
+			math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
+	end
+	local rubble = if type(profile.Rubble) == "number" and profile.Rubble == profile.Rubble
+		then math.max(0, math.floor(profile.Rubble))
+		else 0
+	local simLvl = currentLvl
+	local totalCost = 0
+	local bought = 0
+	while simLvl < line.maxLevel do
+		local nextCost = TrackSystem.getUpgradeCost(lineId, simLvl)
+		if nextCost == nil or (totalCost + nextCost) > rubble then
+			break
+		end
+		totalCost += nextCost
+		simLvl += 1
+		bought += 1
+	end
+	return {
+		levelsToBuy = bought,
+		totalCost = totalCost,
+		targetLevel = simLvl,
+	}
+end
+
+-- Atomic single-call BUY MAX for a track line — never hits rate_limited (v2.3 Row 7/25).
+function TrackSystem.tryUpgradeLineMax(
+	profile: { [string]: any },
+	lineId: string
+): (boolean, string, number, number)
+	local line = balance.UPGRADE_LINES_BY_ID[lineId]
+	if line == nil then
+		return false, "invalid_line", 0, 0
+	end
+	if type(profile.TrackLevels) ~= "table" then
+		profile.TrackLevels = TrackSystem.defaultLevels()
+	end
+	local currentLvl =
+		math.clamp(math.floor((profile.TrackLevels[lineId] :: number?) or 0), 0, line.maxLevel)
+	if currentLvl >= line.maxLevel then
+		return false, "max_level", 0, 0
+	end
+	local preview = TrackSystem.computeBuyMaxPreview(profile, lineId)
+	if preview.levelsToBuy <= 0 then
+		local singleCost = TrackSystem.getUpgradeCost(lineId, currentLvl) or 0
+		return false, "insufficient_rubble", singleCost, 0
+	end
+	local rubble = (profile.Rubble :: number?) or 0
+	profile.Rubble = math.max(0, math.floor(rubble - preview.totalCost))
+	profile.TrackLevels[lineId] = preview.targetLevel
+	return true, "ok", preview.totalCost, preview.levelsToBuy
+end
+
 function TrackSystem.getMaxLoadoutSlots(ownsExtraPass: boolean): number
 	if ownsExtraPass then
 		return balance.LOADOUTS.FREE_SLOTS + balance.LOADOUTS.EXTRA_PASS_SLOTS

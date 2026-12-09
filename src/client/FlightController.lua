@@ -47,11 +47,14 @@ local latestLocalX = 0
 local latestLocalY = 22
 local latestSpeed = balance.FLIGHT.BASE_CRUISE_SPEED
 local latestHullRatio = 1.0
+local latestGlidingEmpty = false
+local latestAblativeReady = false
+local latestCoreLockWorldPos: Vector3? = nil
 local smoothedSteerX = 0
 local smoothedSteerY = 0
 local cameraLagOffset = Vector3.zero
 local launchSweepElapsed = 0
-local LAUNCH_SWEEP_DURATION = 1.0 -- 1-second launch ignition camera sweep (Row 38)
+local LAUNCH_SWEEP_DURATION = 1.2 -- 1.2s launch pad camera sweep (v2.3 Row 143)
 
 local activeRig: RocketVisuals.RocketRig? = nil
 local spectateRig: RocketVisuals.RocketRig? = nil
@@ -173,17 +176,17 @@ function FlightController.init()
 		smoothedSteerX += (rawSteerX - smoothedSteerX) * steerAlpha
 		smoothedSteerY += (rawSteerY - smoothedSteerY) * steerAlpha
 
-		-- Dynamic FOV (70 -> 85 on throttle, 64 on air-brake) & pull-back (#9)
+		-- Dynamic FOV (70 -> 84 on throttle, 64 on air-brake) & pull-back (v2.3 Row 136)
 		local speedNorm = math.clamp((latestSpeed - 45) / 55, 0, 1)
-		local targetFov = 70 + speedNorm * 15
+		local targetFov = 70 + speedNorm * 14
 		if effectiveBrake then
 			targetFov = 64
 		end
 		cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, dt * 7)
 
-		-- Spring-damped camera lag so rocket leads into turns (#2)
-		local desiredLag = Vector3.new(-smoothedSteerX * 3.4, -smoothedSteerY * 1.8, 0)
-		cameraLagOffset = cameraLagOffset:Lerp(desiredLag, math.min(1, dt * 5.5))
+		-- Spring-damped lateral camera lag (v2.3 Row 131)
+		local desiredLag = Vector3.new(-smoothedSteerX * 4.2, -smoothedSteerY * 2.0, 0)
+		cameraLagOffset = cameraLagOffset:Lerp(desiredLag, math.min(1, dt * 5.2))
 
 		-- Decay directional screen shake (#92)
 		local jitter = if sputterActive then 0.28 else 0
@@ -219,17 +222,35 @@ function FlightController.init()
 			camLook = startLook:Lerp(chaseLook, eased)
 		end
 
-		-- 5-8 deg camera banking (6.5 deg) & 25-35 deg rocket roll (30 deg) (Row 38)
+		-- 6.5 deg camera banking & 32 deg rocket roll (v2.3 Row 132/133)
 		local bankRad = -smoothedSteerX * math.rad(6.5)
 		local camCF = CFrame.lookAt(camPos, camLook) * CFrame.Angles(0, 0, bankRad)
 		cam.CameraType = Enum.CameraType.Scriptable
 		cam.CFrame = camCF
 
-		-- Update 3D rocket model + localized reactive boundary shimmer (Row 32)
+		-- Fade nearby debris within 14 studs of camera lens so chunks never occlude sightline (v2.3 Row 137)
+		local courses = Workspace:FindFirstChild("Courses")
+		local course = if courses ~= nil
+			then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
+			else nil
+		local activeFolder = if course ~= nil then course:FindFirstChild("ActiveRun") else nil
+		if activeFolder ~= nil then
+			for _, desc in activeFolder:GetDescendants() do
+				if desc:IsA("BasePart") and not desc.Anchored then
+					if (desc.Position - camPos).Magnitude < 14 then
+						desc.LocalTransparencyModifier = 0.85
+					elseif desc.LocalTransparencyModifier > 0 then
+						desc.LocalTransparencyModifier = 0
+					end
+				end
+			end
+		end
+
+		-- Update 3D rocket model + localized reactive boundary shimmer
 		if activeRig ~= nil then
-			local pitchRad = smoothedSteerY * math.rad(16)
+			local pitchRad = smoothedSteerY * math.rad(18)
 			local yawRad = -smoothedSteerX * math.rad(12)
-			local rollRad = -smoothedSteerX * math.rad(30)
+			local rollRad = -smoothedSteerX * math.rad(32)
 			RocketVisuals.update(
 				activeRig,
 				dt,
@@ -242,7 +263,10 @@ function FlightController.init()
 				latestHullRatio,
 				sputterActive,
 				latestSpeed,
-				camCF
+				camCF,
+				latestGlidingEmpty,
+				latestAblativeReady,
+				latestCoreLockWorldPos
 			)
 			RocketVisuals.updateBoundaryShimmer(
 				activeRig,
@@ -389,6 +413,14 @@ end
 
 function FlightController.onFlightTick(state: { [string]: any })
 	sputterActive = state.sputterActive == true
+	latestGlidingEmpty = state.glidingEmpty == true
+	latestAblativeReady = state.ablativeAvailable == true
+	if type(state.coreLockTargetPos) == "table" then
+		local cw = LaneLayout.toWorld(activeCourseIndex, state.coreLockTargetPos)
+		latestCoreLockWorldPos = Vector3.new(cw[1], cw[2], cw[3])
+	else
+		latestCoreLockWorldPos = nil
+	end
 	if type(state.speed) == "number" then
 		latestSpeed = state.speed
 	end
@@ -427,6 +459,8 @@ function FlightController.onImpactFeedback(
 		pulseHaptic(0.85, 0.14) -- heavy thud (#52)
 		if activeRig ~= nil and (materialId == "stone" or materialId == "steel") then
 			RocketVisuals.triggerNoseGlow(activeRig) -- glowing red nose (#8)
+		elseif activeRig ~= nil and (isCore or isExplosive == true) then
+			RocketVisuals.triggerBehaviorPulse(activeRig)
 		end
 	elseif materialId == "wood" then
 		shakeMagnitude = math.min(1.6, shakeMagnitude + 0.55)

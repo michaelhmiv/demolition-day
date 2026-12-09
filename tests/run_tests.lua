@@ -17,6 +17,7 @@ local specs = {
 	require("./abuse_matrix.spec"),
 	require("./monte_carlo.spec"),
 	require("./v22_acceptance.spec"),
+	require("./v23_regression.spec"),
 }
 
 local passed = 0

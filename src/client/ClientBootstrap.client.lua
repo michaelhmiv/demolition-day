@@ -30,7 +30,22 @@ FlightController.init()
 HudController.init()
 HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
 HudController.setGraphicsHook(EffectsController.setLowGraphicsMode)
-EffectsController.init(AudioController.playGateShatter)
+HudController.setAbortRunHook(function()
+	if activeRunId ~= nil then
+		local abortId = activeRunId
+		activeRunId = nil
+		activeRunIsRace = false
+		AudioController.setInFlight(false)
+		FlightController.onReturnToHub()
+		settleRunEv:FireServer({ runId = abortId, abort = true })
+	end
+end)
+EffectsController.init(function(gateLabel: string?)
+	AudioController.playGateShatter()
+	if type(gateLabel) == "string" and gateLabel ~= "" then
+		HudController.showGateToast(gateLabel)
+	end
+end)
 
 local function pullStateSnapshot()
 	task.spawn(function()
@@ -72,7 +87,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.clearGhost()
 		end
 		AudioController.setInFlight(true)
-		HudController.setInFlight(true)
+		HudController.setInFlight(true, payload.isFirstRun == true)
 	elseif kind == "FlightTick" then
 		FlightController.onFlightTick(payload)
 		HudController.onFlightTick(payload)
@@ -93,7 +108,10 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.setThemeLighting(payload.themeId)
 		end
 		if type(payload.distance) == "number" then
+			local rPos = FlightController.getRocketWorldPosition()
+			EffectsController.setRocketPosition(rPos, 14)
 			EffectsController.checkDistanceGates(payload.distance)
+			EffectsController.checkDistanceMilestoneCelebration(payload.distance, rPos)
 		end
 		if payload.ended == true and activeRunId ~= nil then
 			local finishedId = activeRunId
@@ -106,11 +124,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			FlightController.onRunCrashBeat()
 			-- 0.5-second dramatic crash/engine-out beat before Run Complete / Refuel prompt
 			-- Strictly disable Emergency Refuel in CotD & all Races (Row 30)
+			local curDist = if type(payload.distance) == "number" then payload.distance else 0
 			task.delay(0.5, function()
 				if awaitingContinue and not wasCotD and not wasRace then
 					HudController.showEmergencyRefuel(false, function()
 						settleRunEv:FireServer({ runId = finishedId })
-					end)
+					end, curDist)
 				else
 					settleRunEv:FireServer({ runId = finishedId })
 				end
@@ -156,9 +175,8 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		local pKind = tostring(payload.kind or "score")
 		local applied = if type(payload.applied) == "number" then payload.applied else 0
 		AudioController.playPickup(pKind)
-		HudController.triggerPickupFlash(pKind)
+		HudController.triggerPickupFlash(pKind, applied)
 		if type(payload.pos) == "table" then
-			EffectsController.spawnPickupPopup(payload.pos, pKind, applied)
 			local w = LaneLayout.toWorld(activeCourseIndex, payload.pos)
 			EffectsController.spawnRefillBurst(
 				Vector3.new(w[1], w[2], w[3]),
@@ -185,6 +203,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			)
 		end
 	elseif kind == "RunSettled" then
+		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()
 		HudController.onRunSettled(payload)
 	elseif kind == "SpectateChanged" then

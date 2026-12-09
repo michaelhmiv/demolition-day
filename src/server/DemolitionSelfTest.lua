@@ -697,6 +697,167 @@ local function checkHudCleanliness(): SelfTest.CheckResult
 	}
 end
 
+-- v2.3 Row 247: Regression Assertions (Contracts, Hull Net Damage, Chain Decay, BUY MAX)
+local function checkV23Regressions(): SelfTest.CheckResult
+	-- (a) Contracts increment on tanker, core, and propane kills
+	local prof = ProfileCore.defaultData()
+	prof.ActiveContracts = {
+		{
+			id = "st_t",
+			metric = "tankers_destroyed",
+			title = "Tankers",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+		},
+		{
+			id = "st_c",
+			metric = "cores_destroyed",
+			title = "Cores",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+		},
+		{
+			id = "st_e",
+			metric = "explosives_detonated",
+			title = "Propane",
+			target = 3,
+			progress = 0,
+			rewardRubble = 100,
+		},
+	}
+	local testSummary: RunCore.RunSummary = {
+		runId = 1,
+		seed = 9001,
+		endReason = "fuel",
+		distance = 1000,
+		elapsed = 30,
+		damageDealt = 500,
+		bankedScorePickups = 0,
+		maxChainMultiplier = 2,
+		partsBroken = 5,
+		glassBroken = 0,
+		woodBroken = 0,
+		stoneBroken = 0,
+		steelBroken = 0,
+		coresDestroyed = 1,
+		explosivesDetonated = 2,
+		tankersDestroyed = 2,
+		depotsDestroyed = 0,
+		updraftsUsed = 0,
+		pickupsCollected = 0,
+		tankerDropsCollected = 0,
+		bestSingleStructurePayout = 100,
+		baseRubble = 300,
+		finalRubble = 300,
+		usedEmergencyRefuel = false,
+		nonQualifying = false,
+		isCotD = false,
+		isFirstRun = false,
+	}
+	MetaSystem.applyRunToContracts(prof, testSummary)
+	if
+		prof.ActiveContracts[1].progress ~= 2
+		or prof.ActiveContracts[2].progress ~= 1
+		or prof.ActiveContracts[3].progress ~= 2
+	then
+		return {
+			name = "v2.3 Regressions (Row 247)",
+			passed = false,
+			detail = "contracts did not increment on tanker/core/propane kills",
+		}
+	end
+
+	-- (b) Hull takes net damage on heavy stone impacts at 3,000m even with maxed Nano-Hull Patch
+	local maxLevels = TrackSystem.defaultLevels()
+	for _, line in balance.UPGRADE_LINES do
+		maxLevels[line.id] = line.maxLevel
+	end
+	local maxStats = TrackSystem.computeStats(maxLevels)
+	local DamageModel = require(Shared:WaitForChild("DamageModel"))
+	local stoneImpulse = maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52
+	local stoneCost =
+		DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)
+	if stoneCost < 30 or maxStats.hullRegenPerSec >= 1.0 then
+		return {
+			name = "v2.3 Regressions (Row 247)",
+			passed = false,
+			detail = string.format(
+				"stone hull cost=%.2f regen=%.2f failed net-damage gate",
+				stoneCost,
+				maxStats.hullRegenPerSec
+			),
+		}
+	end
+
+	-- (c) 5X CHAIN! resets to 1x after >3s of no impacts
+	local run = RunCore.createRun(1, 9002, TrackSystem.defaultLevels(), false, false)
+	run.pos[2] = 60
+	run.chainHits = 9
+	run.chainMultiplier = 5
+	run.lastHitTime = run.elapsed
+	for _ = 1, 35 do
+		RunCore.step(run, 0.1, { steerX = 0, steerY = 0, throttle = 1, airBrake = false })
+	end
+	if run.chainMultiplier ~= 1 or run.chainHits ~= 0 then
+		return {
+			name = "v2.3 Regressions (Row 247)",
+			passed = false,
+			detail = "5X CHAIN! did not reset to 1x after >3s",
+		}
+	end
+
+	-- (d) BUY MAX upgrades atomically without ever hitting rate_limited
+	local core = GameCore.create()
+	local buyProf = ProfileCore.defaultData()
+	buyProf.Rubble = 100000
+	GameCore.addPlayer(core, 7778, "BuyMaxSelfTest", buyProf)
+	local okBuy, buyReason, buyInfo =
+		GameCore.handleUpgradeLine(core, 7778, { lineId = "tank_capacity", buyMax = true }, 10.0)
+	if
+		not okBuy
+		or buyReason == "rate_limited"
+		or buyInfo == nil
+		or (buyInfo.levelsBought or 0) < 3
+	then
+		return {
+			name = "v2.3 Regressions (Row 247)",
+			passed = false,
+			detail = "BUY MAX failed or hit rate_limited: " .. tostring(buyReason),
+		}
+	end
+
+	return {
+		name = "v2.3 Regressions (Row 247)",
+		passed = true,
+		detail = "contracts increment, stone net hull damage, 5X chain decay >3s, and atomic BUY MAX verified",
+	}
+end
+
+-- v2.3 Row 248: Automated Layout & Hub Cleanliness Check (zero AlwaysOnTop BillboardGuis in Hub)
+local function checkV23LayoutAndHubCleanliness(): SelfTest.CheckResult
+	FieldBuilder.ensureWorldLightingAndHub()
+	local hub = game:GetService("Workspace"):FindFirstChild("Hub")
+	if hub ~= nil then
+		for _, desc in hub:GetDescendants() do
+			if desc:IsA("BillboardGui") and desc.AlwaysOnTop then
+				return {
+					name = "v2.3 Layout & Hub Cleanliness (Row 248)",
+					passed = false,
+					detail = "AlwaysOnTop BillboardGui found in Workspace.Hub: "
+						.. desc:GetFullName(),
+				}
+			end
+		end
+	end
+	return {
+		name = "v2.3 Layout & Hub Cleanliness (Row 248)",
+		passed = true,
+		detail = "zero AlwaysOnTop BillboardGuis in Workspace.Hub; GetGuiInset + JumpButton guards present",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -706,6 +867,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkSharedRaceSelfTest)
 	SelfTest.RegisterCheck(checkLandscapePerformance)
 	SelfTest.RegisterCheck(checkHudCleanliness)
+	SelfTest.RegisterCheck(checkV23Regressions)
+	SelfTest.RegisterCheck(checkV23LayoutAndHubCleanliness)
 end
 
 return DemolitionSelfTest

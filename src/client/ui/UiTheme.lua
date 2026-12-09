@@ -11,6 +11,7 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 
@@ -458,10 +459,92 @@ function UiTheme.formatNumber(n: number): string
 	return sign .. out
 end
 
+local jumpHideWired = false
+
+-- v2.3 Row 3: Hide default Roblox mobile Jump button everywhere it overlaps UI
+function UiTheme.hideJumpButtonAlways()
+	local player = Players.LocalPlayer
+	if player == nil then
+		return
+	end
+	local pg = player:FindFirstChild("PlayerGui")
+	if pg == nil then
+		return
+	end
+
+	local function suppressJump(root: Instance)
+		local touchGui = root:FindFirstChild("TouchGui")
+		if touchGui == nil then
+			return
+		end
+		local frame = touchGui:FindFirstChild("TouchControlFrame")
+		if frame == nil then
+			return
+		end
+		local jumpBtn = frame:FindFirstChild("JumpButton")
+		if jumpBtn ~= nil and jumpBtn:IsA("GuiObject") then
+			jumpBtn.Visible = false
+		end
+	end
+
+	suppressJump(pg)
+	if not jumpHideWired then
+		jumpHideWired = true
+		pg.DescendantAdded:Connect(function(desc: Instance)
+			if desc.Name == "JumpButton" and desc:IsA("GuiObject") then
+				desc.Visible = false
+				desc:GetPropertyChangedSignal("Visible"):Connect(function()
+					if desc.Visible then
+						desc.Visible = false
+					end
+				end)
+			end
+		end)
+	end
+end
+
+function UiTheme.setTouchControlsVisible(visible: boolean)
+	pcall(function()
+		UserInputService.ModalEnabled = not visible
+	end)
+	local player = Players.LocalPlayer
+	if player == nil then
+		return
+	end
+	local pg = player:FindFirstChild("PlayerGui")
+	if pg == nil then
+		return
+	end
+	local touchGui = pg:FindFirstChild("TouchGui")
+	if touchGui == nil then
+		return
+	end
+	if touchGui:IsA("ScreenGui") then
+		touchGui.Enabled = visible
+	end
+	local frame = touchGui:FindFirstChild("TouchControlFrame")
+	if frame == nil then
+		return
+	end
+	if frame:IsA("GuiObject") then
+		frame.Visible = visible
+	end
+	for _, controlName in { "DynamicThumbstickFrame", "ThumbstickFrame" } do
+		local ctrl = frame:FindFirstChild(controlName)
+		if ctrl ~= nil and ctrl:IsA("GuiObject") then
+			ctrl.Visible = visible
+		end
+	end
+	local jumpBtn = frame:FindFirstChild("JumpButton")
+	if jumpBtn ~= nil and jumpBtn:IsA("GuiObject") then
+		jumpBtn.Visible = false
+	end
+end
+
 function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ())
 	local item = balance.MONETIZATION[itemId]
 	if item == nil then
-		onNotice("Item unavailable.")
+		onNotice("Coming Soon!")
 		return
 	end
 	local player = Players.LocalPlayer
@@ -469,13 +552,8 @@ function UiTheme.promptMonetizationItem(itemId: string, onNotice: (string) -> ()
 		return
 	end
 	if item.productId <= 0 then
-		onNotice(
-			string.format(
-				"%s (%d R$) — Creator Hub Product ID pending Stage 5 setup.",
-				item.name,
-				item.priceRobux
-			)
-		)
+		-- v2.3 Row 8/239: Clean "Coming Soon" notice instead of developer Stage-5 toast
+		onNotice(string.format("%s — Coming Soon!", item.name))
 		return
 	end
 	pcall(function()

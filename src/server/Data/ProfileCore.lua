@@ -138,6 +138,15 @@ function ProfileCore.defaultData(): ProfileData
 		OwnsExtraLoadouts = false,
 		ProcessedReceipts = {},
 		RedeemedCodes = {},
+		-- v2.3 retention & contracts fields (Rows 87, 88, 236, 237)
+		DailyLoginStreak = 0,
+		LastDailyLoginDate = "",
+		ContractRerollDate = "",
+		ContractRerollsUsed = 0,
+		ContractStreakProgress = 0,
+		LifetimeCoresDestroyed = 0,
+		RacesWon = 0,
+		UnlockedMilestones = {},
 	}
 end
 
@@ -187,6 +196,11 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.LifetimeRubbleEarned = math.max(0, math.floor(data.LifetimeRubbleEarned))
 	data.ContractsCompleted = math.max(0, math.floor(data.ContractsCompleted))
 	data.Temp2xBoostExpiresAt = math.max(0, math.floor(data.Temp2xBoostExpiresAt))
+	data.DailyLoginStreak = math.clamp(math.floor(data.DailyLoginStreak), 0, 7)
+	data.ContractRerollsUsed = math.max(0, math.floor(data.ContractRerollsUsed))
+	data.ContractStreakProgress = math.max(0, math.floor(data.ContractStreakProgress))
+	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
+	data.RacesWon = math.max(0, math.floor(data.RacesWon))
 
 	-- Repair TrackLevels
 	local repairedTracks = defaultTrackLevels()

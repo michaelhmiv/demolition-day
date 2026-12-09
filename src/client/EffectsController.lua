@@ -19,11 +19,35 @@ local EffectsController = {}
 local activeCourseIndex = 1
 local currentTheme = "suburbia"
 local shatteredGates: { [string]: boolean } = {}
-local onGateShatterCb: (() -> ())? = nil
+local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
 local activePopupCount = 0
 local popupSlotIndex = 0
 local MAX_CONCURRENT_POPUPS = 4
+local activeStarburstHost: Part? = nil
+local lastStarburstAt = 0
+-- Popup merger for simultaneous panel hits (v2.3 Row 153)
+local pendingRubbleSum = 0
+local pendingRubblePos: Vector3? = nil
+local pendingRubbleChain = 1
+local pendingRubbleMat = "wood"
+local pendingRubbleFlushScheduled = false
+-- Lightweight recycled road scorch/crater pool (v2.3 Row 172)
+local scorchPool: { Part } = {}
+local MAX_SCORCH_DECALS = 16
+-- Distance milestone celebration tracker (v2.3 Row 174)
+local celebratedMilestones: { [number]: boolean } = {}
+local MILESTONE_DISTANCES = { 1000, 2500, 5000, 10000 }
+-- Live rocket world position + magnet radius for visual pickup pull & CoreBullseye near-hide (v2.3 Rows 201, 214)
+local rocketWorldPosRef: Vector3? = nil
+local rocketMagnetRadiusRef = 12
+
+function EffectsController.setRocketPosition(worldPos: Vector3?, magnetRadius: number?)
+	rocketWorldPosRef = worldPos
+	if magnetRadius ~= nil then
+		rocketMagnetRadiusRef = magnetRadius
+	end
+end
 
 -- Course of the Day Golden Ghost rocket/ribbon state (Row 22)
 local ghostWaypoints: { { t: number, x: number, y: number, z: number } }? = nil
@@ -198,7 +222,7 @@ function EffectsController.spawnPopup(
 	):Play()
 end
 
--- Visible refill burst flying into the rocket on fuel/shield pickup or tanker/depot break (Row 42)
+-- Visible pickup absorption arc: 3 curving energy orbs flying into rocket (v2.3 Row 169)
 function EffectsController.spawnRefillBurst(
 	fromWorldPos: Vector3,
 	toWorldPos: Vector3,
@@ -208,25 +232,181 @@ function EffectsController.spawnRefillBurst(
 		then Color3.fromRGB(52, 232, 112)
 		elseif kind == "shield" then Color3.fromRGB(36, 198, 255)
 		else Color3.fromRGB(252, 212, 44)
-	local orb = Instance.new("Part")
-	orb.Name = "RefillBurstOrb"
-	orb.Anchored = true
-	orb.CanCollide = false
-	orb.CanQuery = false
-	orb.CanTouch = false
-	orb.CastShadow = false
-	orb.Shape = Enum.PartType.Ball
-	orb.Material = Enum.Material.Neon
-	orb.Color = orbColor
-	orb.Size = Vector3.new(2.2, 2.2, 2.2)
-	orb.CFrame = CFrame.new(fromWorldPos)
-	orb.Parent = Workspace
-	Debris:AddItem(orb, 0.35)
+	local orbCount = if lowGraphicsMode then 2 else 3
+	for i = 1, orbCount do
+		task.delay((i - 1) * 0.045, function()
+			local spread = Vector3.new((i - 2) * 2.2, (i % 2) * 1.6, 0)
+			local orb = Instance.new("Part")
+			orb.Name = "RefillBurstOrb"
+			orb.Anchored = true
+			orb.CanCollide = false
+			orb.CanQuery = false
+			orb.CanTouch = false
+			orb.CastShadow = false
+			orb.Shape = Enum.PartType.Ball
+			orb.Material = Enum.Material.Neon
+			orb.Color = orbColor
+			orb.Size = Vector3.new(1.8, 1.8, 1.8)
+			orb.CFrame = CFrame.new(fromWorldPos + spread)
+			orb.Parent = Workspace
+			Debris:AddItem(orb, 0.34)
+			TweenService
+				:Create(orb, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+					CFrame = CFrame.new(toWorldPos),
+					Size = Vector3.new(0.35, 0.35, 0.35),
+					Transparency = 0.65,
+				})
+				:Play()
+		end)
+	end
+end
+
+-- Lightweight recycled scorch/crater mark on road beneath explosions/cores (v2.3 Row 172)
+local function spawnRoadScorch(worldPos: Vector3)
+	if lowGraphicsMode then
+		return
+	end
+	local scorch: Part
+	if #scorchPool >= MAX_SCORCH_DECALS then
+		scorch = table.remove(scorchPool, 1) :: Part
+	else
+		scorch = Instance.new("Part")
+		scorch.Name = "RoadScorchMark"
+		scorch.Anchored = true
+		scorch.CanCollide = false
+		scorch.CanQuery = false
+		scorch.CanTouch = false
+		scorch.CastShadow = false
+		scorch.Shape = Enum.PartType.Cylinder
+		scorch.Material = Enum.Material.SmoothPlastic
+		scorch.Color = Color3.fromRGB(24, 24, 28)
+		scorch.Transparency = 0.38
+		scorch.Size = Vector3.new(0.14, 11, 11)
+		scorch.Parent = Workspace
+	end
+	scorch.CFrame = CFrame.new(worldPos.X, 0.22, worldPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	table.insert(scorchPool, scorch)
+end
+
+-- Singleton comic starburst callout (v2.3 Row 10/152: max 1 active, zero clipping/stacking, 0.4s pop-and-fade)
+local function spawnComicStarburst(
+	worldPos: Vector3,
+	labelText: string,
+	bgColor: Color3,
+	textColor: Color3
+)
+	local now = os.clock()
+	if (now - lastStarburstAt) < 0.16 then
+		return
+	end
+	lastStarburstAt = now
+	if activeStarburstHost ~= nil then
+		activeStarburstHost:Destroy()
+		activeStarburstHost = nil
+	end
+	local safeY = math.clamp(worldPos.Y + 2.5, 8, 56)
+	local host = makeFxHost(Vector3.new(worldPos.X, safeY, worldPos.Z), 0.45)
+	activeStarburstHost = host
+	task.delay(0.45, function()
+		if activeStarburstHost == host then
+			activeStarburstHost = nil
+		end
+	end)
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "ComicStarburst"
+	bb.Size = UDim2.fromOffset(180, 62)
+	bb.AlwaysOnTop = false
+	bb.MaxDistance = 260
+	bb.Parent = host
+
+	local burstBg = Instance.new("Frame")
+	burstBg.Size = UDim2.fromScale(0.92, 0.84)
+	burstBg.AnchorPoint = Vector2.new(0.5, 0.5)
+	burstBg.Position = UDim2.fromScale(0.5, 0.5)
+	burstBg.BackgroundColor3 = bgColor
+	burstBg.Rotation = -4
+	burstBg.BorderSizePixel = 0
+	burstBg.Parent = bb
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 12)
+	corner.Parent = burstBg
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(16, 18, 28)
+	stroke.Thickness = 3
+	stroke.Parent = burstBg
+
+	local burstScale = Instance.new("UIScale")
+	burstScale.Scale = 0.55
+	burstScale.Parent = burstBg
 	TweenService:Create(
-		orb,
-		TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-		{ CFrame = CFrame.new(toWorldPos), Size = Vector3.new(0.4, 0.4, 0.4), Transparency = 0.6 }
+		burstScale,
+		TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Scale = 1.05 }
 	):Play()
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -12, 1, -8)
+	lbl.Position = UDim2.fromOffset(6, 4)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.LuckiestGuy
+	lbl.Text = labelText
+	lbl.TextColor3 = textColor
+	lbl.TextStrokeColor3 = Color3.fromRGB(14, 16, 26)
+	lbl.TextStrokeTransparency = 0.05
+	lbl.TextScaled = true
+	lbl.Parent = burstBg
+
+	task.delay(0.24, function()
+		if burstBg.Parent ~= nil then
+			TweenService:Create(
+				burstBg,
+				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{ BackgroundTransparency = 1 }
+			):Play()
+			TweenService:Create(
+				lbl,
+				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{ TextTransparency = 1, TextStrokeTransparency = 1 }
+			):Play()
+		end
+	end)
+end
+
+-- Celebratory starburst confetti when crossing major distance milestones (v2.3 Row 174)
+function EffectsController.checkDistanceMilestoneCelebration(
+	distance: number,
+	rocketWorldPos: Vector3
+)
+	for _, m in MILESTONE_DISTANCES do
+		if distance >= m and not celebratedMilestones[m] then
+			celebratedMilestones[m] = true
+			local host = makeFxHost(rocketWorldPos + Vector3.new(0, 4, -18), 1.6)
+			local pe = Instance.new("ParticleEmitter")
+			pe.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(252, 212, 44)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(56, 212, 255)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(34, 214, 112)),
+			})
+			pe.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.1),
+				NumberSequenceKeypoint.new(1, 0.2),
+			})
+			pe.Lifetime = NumberRange.new(0.8, 1.4)
+			pe.Speed = NumberRange.new(20, 42)
+			pe.SpreadAngle = Vector2.new(180, 180)
+			pe.LightEmission = 0.7
+			pe.Enabled = false
+			pe.Parent = host
+			pe:Emit(if lowGraphicsMode then 18 else 40)
+			spawnComicStarburst(
+				rocketWorldPos + Vector3.new(0, 5, -14),
+				string.format("★ %dm MILESTONE!", m),
+				Color3.fromRGB(56, 189, 248),
+				Color3.fromRGB(255, 255, 255)
+			)
+		end
+	end
 end
 
 -- Distinct shatter VFX per material + explosive fireball/smoke ring (#18, #94)
@@ -333,28 +513,64 @@ function EffectsController.spawnImpactVfx(
 		pe:Emit(20)
 	end
 
-	-- Floating world-space comic-book starburst Shatter FX & Rubble popups (Row 47)
+	-- Floating world-space comic-book starburst Shatter FX & Rubble popups (v2.3 Row 10/152)
 	if isCore then
-		EffectsController.spawnPopup(
+		spawnRoadScorch(pos)
+		spawnComicStarburst(
 			pos,
 			string.format("KABOOM! +%d R", rubbleGain),
-			Color3.fromRGB(252, 212, 44),
-			1.45
+			Color3.fromRGB(252, 200, 32),
+			Color3.fromRGB(255, 255, 255)
 		)
 	elseif isExplosive then
-		EffectsController.spawnPopup(
+		spawnRoadScorch(pos)
+		spawnComicStarburst(
 			pos,
 			string.format("BOOM! +%d R", rubbleGain),
-			Color3.fromRGB(255, 130, 48),
-			1.35
+			Color3.fromRGB(246, 98, 24),
+			Color3.fromRGB(255, 248, 210)
 		)
 	elseif isRicochet then
-		EffectsController.spawnPopup(pos, "CRUNCH!", Color3.fromRGB(255, 224, 120), 1.05)
+		spawnComicStarburst(
+			pos,
+			"CRUNCH!",
+			Color3.fromRGB(246, 178, 34),
+			Color3.fromRGB(255, 255, 255)
+		)
 	elseif rubbleGain > 0 then
-		local label = if chainMult > 1
-			then string.format("+%d R (%dx)", rubbleGain, chainMult)
-			else string.format("+%d R", rubbleGain)
-		EffectsController.spawnPopup(pos, label, Color3.fromRGB(255, 245, 210), 1.0)
+		-- Pool/merge rapid simultaneous panel hits into one punchy cumulative popup (v2.3 Row 153/154)
+		pendingRubbleSum += rubbleGain
+		pendingRubblePos = pos
+		pendingRubbleChain = math.max(pendingRubbleChain, chainMult)
+		pendingRubbleMat = materialId
+		if not pendingRubbleFlushScheduled then
+			pendingRubbleFlushScheduled = true
+			task.delay(0.12, function()
+				pendingRubbleFlushScheduled = false
+				local sum = pendingRubbleSum
+				local pPos = pendingRubblePos
+				local cMult = pendingRubbleChain
+				local mId = pendingRubbleMat
+				pendingRubbleSum = 0
+				pendingRubblePos = nil
+				pendingRubbleChain = 1
+				if sum > 0 and pPos ~= nil then
+					local label = if cMult > 1
+						then string.format("+%d R (%dx)", sum, cMult)
+						else string.format("+%d R", sum)
+					local col = if mId == "glass"
+						then Color3.fromRGB(235, 248, 255)
+						elseif mId == "wood" or mId == "stone" then Color3.fromRGB(
+							255,
+							198,
+							108
+						)
+						else Color3.fromRGB(255, 232, 118)
+					local sz = if mId == "glass" then 0.85 else 1.08
+					EffectsController.spawnPopup(pPos, label, col, sz)
+				end
+			end)
+		end
 	end
 end
 
@@ -438,11 +654,12 @@ end
 function EffectsController.onRunStarted(courseIndex: number)
 	activeCourseIndex = courseIndex
 	table.clear(shatteredGates)
+	table.clear(celebratedMilestones)
 	EffectsController.setThemeLighting("suburbia")
 end
 
 -- Animates pickup bobbing/spinning (#69) and holographic Distance Gate shattering (#66)
-function EffectsController.init(onGateShatter: () -> ())
+function EffectsController.init(onGateShatter: (string?) -> ())
 	onGateShatterCb = onGateShatter
 	RunService.RenderStepped:Connect(function()
 		local courses = Workspace:FindFirstChild("Courses")
@@ -478,9 +695,23 @@ function EffectsController.init(onGateShatter: () -> ())
 		local cam = Workspace.CurrentCamera
 		local camPos = if cam ~= nil then cam.CFrame.Position else nil
 
-		-- Bob & spin 3D pickups + fade exploding debris within 12 studs of camera lens (Row 39)
+		-- Bob & spin 3D pickups + magnet lerp pull (Row 214) + hide CoreBullseye within 25 studs (Row 201)
+		-- + horizon fade-in (Row 183) + blinking rooftop beacons (Row 199) + fade exploding debris within 12 studs
+		local focusPos = rocketWorldPosRef or camPos
+		local beaconOn = (math.floor(t * 2) % 2) == 0
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
+				local ext = seg:FindFirstChild("ExteriorScenery")
+				if ext ~= nil then
+					for _, ePart in ext:GetChildren() do
+						if
+							ePart:IsA("BasePart")
+							and ePart:GetAttribute("BlinkingBeacon") == true
+						then
+							ePart.Transparency = if beaconOn then 0.05 else 0.85
+						end
+					end
+				end
 				for _, child in seg:GetChildren() do
 					if child:IsA("Model") and child:GetAttribute("PickupVisual") == true then
 						local body = child.PrimaryPart
@@ -488,16 +719,45 @@ function EffectsController.init(onGateShatter: () -> ())
 						if body ~= nil and type(baseY) == "number" then
 							local pos = body.Position
 							local bobY = baseY + math.sin(t * 3.2 + pos.Z * 0.1) * 0.9
-							body.CFrame = CFrame.new(pos.X, bobY, pos.Z)
-								* CFrame.Angles(0, t * 2.4, 0)
+							local targetPos = Vector3.new(pos.X, bobY, pos.Z)
+							-- Smooth visual magnet pull when within magnet radius (v2.3 Row 214)
+							if rocketWorldPosRef ~= nil then
+								local distToRocket = (targetPos - rocketWorldPosRef).Magnitude
+								if
+									distToRocket <= rocketMagnetRadiusRef * 1.35
+									and distToRocket > 0.5
+								then
+									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
+								end
+							end
+							body.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, t * 2.4, 0)
 						end
-					elseif
-						camPos ~= nil
-						and child:IsA("BasePart")
-						and child:GetAttribute("IsDebris") == true
-					then
-						local d = (child.Position - camPos).Magnitude
-						child.LocalTransparencyModifier = if d <= 12 then 0.85 else 0
+					elseif child:IsA("BasePart") then
+						if child:GetAttribute("IsDebris") == true and camPos ~= nil then
+							local d = (child.Position - camPos).Magnitude
+							child.LocalTransparencyModifier = if d <= 12 then 0.85 else 0
+						else
+							-- Hide CoreBullseye within 25 studs so 3D Core is unobstructed (v2.3 Row 201)
+							local bullseye = child:FindFirstChild("CoreBullseye")
+							if
+								bullseye ~= nil
+								and bullseye:IsA("BillboardGui")
+								and focusPos ~= nil
+							then
+								local distCore = (child.Position - focusPos).Magnitude
+								bullseye.Enabled = distCore > 25
+							end
+							-- Smooth horizon fade-in for far segments (v2.3 Row 183)
+							if focusPos ~= nil then
+								local distHoriz = (child.Position - focusPos).Magnitude
+								if distHoriz > 380 then
+									child.LocalTransparencyModifier =
+										math.clamp((distHoriz - 380) / 140, 0, 0.95)
+								elseif child.LocalTransparencyModifier > 0 then
+									child.LocalTransparencyModifier = 0
+								end
+							end
+						end
 					end
 				end
 			end
@@ -552,7 +812,8 @@ function EffectsController.checkDistanceGates(distance: number)
 					end
 				end
 				if onGateShatterCb ~= nil then
-					onGateShatterCb()
+					local lblAttr = gate:GetAttribute("GateLabel")
+					onGateShatterCb(if type(lblAttr) == "string" then lblAttr else nil)
 				end
 			end
 		end

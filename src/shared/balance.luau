@@ -129,7 +129,7 @@ balance.MATERIALS = {
 		impulseThreshold = 42,
 		baseHealth = 165,
 		rubblePerDamage = 2.1,
-		hullCostPerImpulse = 0.34,
+		hullCostPerImpulse = 0.48,
 		minMassClass = 2,
 		brittleShatter = false,
 		breakDamping = 0.72,
@@ -143,7 +143,7 @@ balance.MATERIALS = {
 		impulseThreshold = 95,
 		baseHealth = 320,
 		rubblePerDamage = 3.2,
-		hullCostPerImpulse = 0.52,
+		hullCostPerImpulse = 0.74,
 		minMassClass = 3,
 		brittleShatter = false,
 		breakDamping = 0.60,
@@ -162,10 +162,10 @@ balance.FLIGHT = {
 	MAX_THROTTLE = 1.65, -- noticeable throttle speed burst (#44)
 	CRUISE_THROTTLE = 1.0,
 	BASE_FUEL_CAPACITY = 100,
-	BASE_FUEL_BURN_PER_SEC = 3.25, -- tuned via anti-infinite Monte Carlo (§9C.10)
+	BASE_FUEL_BURN_PER_SEC = 3.55, -- v2.3 Row 227: tuned run pacing & anti-infinite Monte Carlo (§9C.10)
 	THROTTLE_BURN_EXPONENT = 1.35, -- faster throttle burns more fuel
-	SPEED_BURN_SCALE = 1.05, -- faster engines burn more fuel per meter (§4A.4)
-	AIR_BRAKE_SPEED_MULT = 0.36, -- v2.2 Row 50: noticeably stronger precision-aim air-brake
+	SPEED_BURN_SCALE = 1.08, -- faster engines burn more fuel per meter (§4A.4)
+	AIR_BRAKE_SPEED_MULT = 0.32, -- v2.3 Row 232: sharper deceleration for precision Core Lock aim
 	AIR_BRAKE_FUEL_PER_SEC = 1.8,
 	SPUTTER_FUEL_RATIO = 0.15, -- BRIEF §6.6 unmistakable 15% sputter
 	FUEL_GRACE_GLIDE_SECONDS = 0.75, -- v2.2 Row 50: 0.75s engine-out glide for photo-finishes
@@ -198,7 +198,7 @@ balance.DESTRUCTION_CHAIN = {
 }
 
 balance.PAYOUT = {
-	DAMAGE_TO_RUBBLE_RATE = 0.14, -- Rubble per point of damage dealt
+	DAMAGE_TO_RUBBLE_RATE = 0.105, -- v2.3 Row 227: smooth multi-session Rubble payout curve
 	DISTANCE_RUBBLE_PER_METER = 0.012, -- minor distance stream
 	WEAK_POINT_MULTIPLIER = 1.5,
 	CORE_PRECISION_MULTIPLIER = 1.55, -- v2.2 Row 49: scaled smoothly by band & chain (no early 21k exploit)
@@ -206,6 +206,7 @@ balance.PAYOUT = {
 	EXPLOSIVE_BLAST_RADIUS = 18,
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
 	EXPLOSIVE_BONUS_DAMAGE = 140,
+	FRIEND_BONUS_MULT = 1.10, -- v2.3 Row 235: +10% Rubble when playing with friends in server
 }
 
 balance.PICKUPS = {
@@ -295,12 +296,12 @@ balance.DISTANCE_BANDS = {
 		densityTarget = 4.4,
 		coreValueMult = 1.45,
 		slotChance = 0.56,
-		slotWeights = { fuel = 0.14, shield = 0.12, score = 0.28, empty = 0.46 },
-		tankerChance = 0.05,
-		depotChance = 0.04,
+		slotWeights = { fuel = 0.11, shield = 0.11, score = 0.28, empty = 0.50 },
+		tankerChance = 0.045,
+		depotChance = 0.035,
 		explosiveChance = 0.28,
 		updraftChance = 0.18,
-		scarcityMult = 0.72,
+		scarcityMult = 0.60,
 	},
 	{
 		id = "band_4_abyss",
@@ -310,12 +311,12 @@ balance.DISTANCE_BANDS = {
 		densityTarget = 5.0,
 		coreValueMult = 2.5,
 		slotChance = 0.48,
-		slotWeights = { fuel = 0.10, shield = 0.10, score = 0.30, empty = 0.50 },
-		tankerChance = 0.04,
-		depotChance = 0.03,
+		slotWeights = { fuel = 0.08, shield = 0.09, score = 0.30, empty = 0.53 },
+		tankerChance = 0.035,
+		depotChance = 0.025,
 		explosiveChance = 0.30,
 		updraftChance = 0.15,
-		scarcityMult = 0.58,
+		scarcityMult = 0.44,
 	},
 } :: { DistanceBand }
 
@@ -411,7 +412,7 @@ balance.UPGRADE_LINES = {
 		maxLevel = 10,
 		baseCost = 35,
 		costGrowth = 1.60,
-		perLevelDelta = 1.6, -- flat hull damage reduction per impact
+		perLevelDelta = 0.65, -- v2.3 Row 2/226: meaningful armor without zeroing heavy hits
 	},
 	{
 		id = "heavy_plating",
@@ -420,8 +421,8 @@ balance.UPGRADE_LINES = {
 		maxLevel = 10,
 		baseCost = 45,
 		costGrowth = 1.64,
-		perLevelDelta = 0.055, -- % reduction on stone/steel hull cost
-		asymptoteCap = 0.50,
+		perLevelDelta = 0.042, -- % reduction on stone/steel hull cost
+		asymptoteCap = 0.38,
 	},
 	{
 		id = "shield_potency",
@@ -440,8 +441,8 @@ balance.UPGRADE_LINES = {
 		maxLevel = 8,
 		baseCost = 80,
 		costGrowth = 1.68,
-		perLevelDelta = 0.14, -- capped strictly below §6.4d (max ~1.0/s)
-		asymptoteCap = 1.0,
+		perLevelDelta = 0.055, -- v2.3 Row 2/226: nerfed regen (max ~0.32/s) so Hull Zero is a real threat
+		asymptoteCap = 0.32,
 	},
 
 	-- WARHEAD (5 lines)
@@ -563,7 +564,7 @@ balance.TIER_BEHAVIORS = {
 		id = "hull_reactive_shell",
 		trackId = "hull",
 		name = "Reactive Shell",
-		description = "Breaking stone or steel refunds 15% of hull impact cost.",
+		description = "Breaking stone or steel refunds 8% of hull impact cost (max 3 HP).",
 		requiredTrackLevelSum = 12,
 	},
 	{
@@ -930,5 +931,94 @@ balance.LIVE_OPS_UPDATES = {
 		cosmeticIds = { "cos_skin_gold", "cos_audio_airhorn" },
 	},
 }
+
+-- v2.3 Row 88: Contract Streak Bonus (every 3 completed contracts -> scaled Rubble Crate)
+balance.CONTRACT_STREAK = {
+	TARGET_COUNT = 3,
+	BASE_BONUS_RUBBLE = 500,
+}
+
+-- v2.3 Row 236: 7-Day Daily Login Reward Streak culminating in Day-7 exclusive skin
+balance.DAILY_LOGIN_REWARDS = {
+	{ day = 1, rubble = 75, label = "+75 R" },
+	{ day = 2, rubble = 125, label = "+125 R" },
+	{ day = 3, rubble = 200, label = "+200 R" },
+	{ day = 4, rubble = 275, label = "+275 R" },
+	{ day = 5, rubble = 350, label = "+350 R" },
+	{ day = 6, rubble = 450, label = "+450 R" },
+	{
+		day = 7,
+		rubble = 600,
+		cosmeticSlot = "skin",
+		cosmeticId = "daily_apex_carbon",
+		label = "APEX CARBON SKIN",
+	},
+}
+
+-- v2.3 Row 237: Milestone Achievements & Badges (badgeId = 0 until Creator Hub setup)
+export type MilestoneDef = {
+	id: string,
+	name: string,
+	metric: string,
+	target: number,
+	badgeId: number,
+	rewardRubble: number,
+	cosmeticSlot: string?,
+	cosmeticId: string?,
+}
+
+local milestones: { MilestoneDef } = {
+	{
+		id = "dist_1000",
+		name = "First 1,000m",
+		metric = "best_distance",
+		target = 1000,
+		badgeId = 0,
+		rewardRubble = 150,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+	},
+	{
+		id = "dist_5000",
+		name = "5,000m Club",
+		metric = "best_distance",
+		target = 5000,
+		badgeId = 0,
+		rewardRubble = 500,
+		cosmeticSlot = "trail",
+		cosmeticId = "neon_streak",
+	},
+	{
+		id = "cores_100",
+		name = "100 Cores Smashed",
+		metric = "lifetime_cores",
+		target = 100,
+		badgeId = 0,
+		rewardRubble = 400,
+		cosmeticSlot = "shatter_fx",
+		cosmeticId = "starburst_gold",
+	},
+	{
+		id = "first_condemn",
+		name = "First Condemn",
+		metric = "condemn_level",
+		target = 1,
+		badgeId = 0,
+		rewardRubble = 300,
+		cosmeticSlot = "skin",
+		cosmeticId = "condemn_crimson",
+	},
+	{
+		id = "win_5_races",
+		name = "Win 5 Races",
+		metric = "races_won",
+		target = 5,
+		badgeId = 0,
+		rewardRubble = 450,
+		cosmeticSlot = "trail",
+		cosmeticId = "champion_gold",
+	},
+}
+balance.MILESTONES = milestones
 
 return balance

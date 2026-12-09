@@ -130,6 +130,8 @@ export type RunState = {
 	ablativeAvailable: boolean,
 	shockwaveAvailable: boolean,
 	ricochetCount: number,
+	airBrakeActive: boolean,
+	coreLockTargetPos: { number }?,
 	-- Scoring & telemetry accumulators
 	damageDealt: number,
 	bankedScorePickups: number,
@@ -247,6 +249,8 @@ function RunCore.createRun(
 		ablativeAvailable = true,
 		shockwaveAvailable = true,
 		ricochetCount = 0,
+		airBrakeActive = false,
+		coreLockTargetPos = nil,
 		damageDealt = 0,
 		bankedScorePickups = 0,
 		partsBroken = 0,
@@ -332,12 +336,12 @@ local function distPointToSegment(p0: { number }, p1: { number }, q: { number })
 	return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
--- Returns the nearest uncollected fuel pickup ahead within 180 studs (for #71 chevron).
+-- Returns the nearest uncollected fuel pickup or unbroken fuel tanker ahead within 240 studs (v2.3 Row 15/106).
 function RunCore.findNearestFuelAhead(run: RunState): { number }?
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
 	local bestPos: { number }? = nil
-	local bestDist = 180
-	for checkIdx = segIndex, segIndex + 3 do
+	local bestDist = 240
+	for checkIdx = segIndex, segIndex + 4 do
 		local seg = run.segments[checkIdx]
 		if seg ~= nil then
 			for _, slot in seg.pickups do
@@ -346,6 +350,42 @@ function RunCore.findNearestFuelAhead(run: RunState): { number }?
 					if ahead > 6 and ahead < bestDist then
 						bestDist = ahead
 						bestPos = slot.position
+					end
+				end
+			end
+		end
+		local runtime = run.runtimes[checkIdx]
+		if runtime ~= nil then
+			for _, partId in runtime.partOrder do
+				local ps = runtime.parts[partId]
+				if ps ~= nil and not ps.broken and ps.spec.kind == "tanker" then
+					local ahead = run.pos[3] - ps.spec.position[3]
+					if ahead > 6 and ahead < bestDist then
+						bestDist = ahead
+						bestPos = ps.spec.position
+					end
+				end
+			end
+		end
+	end
+	return bestPos
+end
+
+-- Returns the nearest unbroken Core ahead within 140 studs for Core Lock guidance assist (v2.3 Row 173/232).
+function RunCore.findNearestCoreAhead(run: RunState): { number }?
+	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local bestPos: { number }? = nil
+	local bestDist = 140
+	for checkIdx = segIndex, segIndex + 2 do
+		local runtime = run.runtimes[checkIdx]
+		if runtime ~= nil then
+			for _, partId in runtime.partOrder do
+				local ps = runtime.parts[partId]
+				if ps ~= nil and not ps.broken and (ps.spec.isCore or ps.spec.kind == "core") then
+					local ahead = run.pos[3] - ps.spec.position[3]
+					if ahead > 8 and ahead < bestDist then
+						bestDist = ahead
+						bestPos = ps.spec.position
 					end
 				end
 			end
@@ -463,12 +503,29 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 	end
 
-	local blend = math.min(1, safeDt * 6.0 * stats.throttleResponse)
+	local blendRate = if airBrake then 10.5 else 6.0
+	local blend = math.min(1, safeDt * blendRate * stats.throttleResponse)
 	run.speed = run.speed + (targetSpeed - run.speed) * blend
+	run.airBrakeActive = airBrake and not glidingEmpty
 
-	local vx = steerX * stats.turnRate + run.ricochetVelOffset[1]
+	-- Core Lock precision assist when air-braking (v2.3 Row 173/232)
+	run.coreLockTargetPos = nil
+	local coreLockNudgeX = 0
+	local coreLockNudgeY = 0
+	if run.airBrakeActive and stats.behaviors.guidance_core_lock then
+		local corePos = RunCore.findNearestCoreAhead(run)
+		if corePos ~= nil then
+			run.coreLockTargetPos = corePos
+			local dx = corePos[1] - run.pos[1]
+			local dy = corePos[2] - run.pos[2]
+			coreLockNudgeX = math.clamp(dx * 0.65, -12, 12)
+			coreLockNudgeY = math.clamp(dy * 0.65, -10, 10)
+		end
+	end
+
+	local vx = steerX * stats.turnRate + coreLockNudgeX + run.ricochetVelOffset[1]
 	local pitchRate = f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5
-	local targetVy = steerY * pitchRate + f.GRAVITY_DRAG_Y
+	local targetVy = steerY * pitchRate + coreLockNudgeY + f.GRAVITY_DRAG_Y
 	-- Gentle auto-leveling when vertical stick is released (#46)
 	if math.abs(rawSteerY) < 0.05 and not glidingEmpty then
 		local desiredSink = f.GRAVITY_DRAG_Y * 0.35
@@ -643,7 +700,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			for _, slot in seg.pickups do
 				if slot.kind ~= "empty" and not run.collectedPickups[slot.id] then
 					local d = distPointToSegment(p0, p1, slot.position)
-					if d <= stats.magnetRadius then
+					-- Generous +20% pickup collection sphere margin for responsive high-speed fly-bys (v2.3 Row 225)
+					if d <= stats.magnetRadius * 1.20 then
 						local collected, kind, applied =
 							RunCore.collectPickup(run, slot.id, checkIdx)
 						if collected then
@@ -768,17 +826,12 @@ function RunCore.reportImpact(
 		then math.min(sanitizeFinite(claimedImpulse, serverImpulse), maxAllowed)
 		else serverImpulse
 
-	-- Update Destruction Chain before applying damage
-	if (run.elapsed - run.lastHitTime) <= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS then
-		run.chainHits += 1
-	else
-		run.chainHits = 1
-	end
-	run.lastHitTime = run.elapsed
-	run.chainMultiplier = RunCore.computeChainMultiplier(run.chainHits)
-	if run.chainMultiplier > run.maxChainMultiplier then
-		run.maxChainMultiplier = run.chainMultiplier
-	end
+	-- Evaluate impact first; only refresh Destruction Chain on actual damage (v2.3 Row 14/228)
+	local nextChainHits = if (run.elapsed - run.lastHitTime)
+			<= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+		then run.chainHits + 1
+		else 1
+	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits)
 
 	local isRicochetHit = run.ricochetCount > 0
 	local outcome = DamageModel.applyImpact(
@@ -787,10 +840,28 @@ function RunCore.reportImpact(
 		rawImpulse,
 		run.stats,
 		maxAllowed,
-		run.chainMultiplier,
+		projectedChainMult,
 		run.ablativeAvailable,
-		isRicochetHit
+		isRicochetHit,
+		run.distance
 	)
+
+	if outcome.appliedDamage > 0 then
+		run.chainHits = nextChainHits
+		run.lastHitTime = run.elapsed
+		run.chainMultiplier = projectedChainMult
+		if run.chainMultiplier > run.maxChainMultiplier then
+			run.maxChainMultiplier = run.chainMultiplier
+		end
+		-- Core Lock air-brake precision bonus (+15% on Core hits, v2.3 Row 232)
+		if
+			run.airBrakeActive
+			and run.stats.behaviors.guidance_core_lock
+			and (partState.spec.isCore or partState.spec.kind == "core")
+		then
+			outcome.effectiveScoreDamage *= 1.15
+		end
+	end
 
 	if outcome.usedAblative then
 		run.ablativeAvailable = false
@@ -828,27 +899,35 @@ function RunCore.reportImpact(
 		end
 	end
 
-	if outcome.destroyedCore then
-		run.coresDestroyed += 1
+	local coresCount = outcome.coresBrokenCount or (if outcome.destroyedCore then 1 else 0)
+	local explosivesCount = outcome.explosivesBrokenCount
+		or (if outcome.detonatedExplosive then 1 else 0)
+	local tankersCount = outcome.tankersBrokenCount or (if outcome.destroyedTanker then 1 else 0)
+	local depotsCount = outcome.depotsBrokenCount or (if outcome.destroyedDepot then 1 else 0)
+
+	if coresCount > 0 then
+		run.coresDestroyed += coresCount
 	end
-	if outcome.detonatedExplosive then
-		run.explosivesDetonated += 1
+	if explosivesCount > 0 then
+		run.explosivesDetonated += explosivesCount
 	end
 
 	local band = balance.getDistanceBand(run.distance)
-	if outcome.destroyedTanker then
-		run.tankersDestroyed += 1
-		run.tankerDropsCollected += 1
+	if tankersCount > 0 then
+		run.tankersDestroyed += tankersCount
+		run.tankerDropsCollected += tankersCount
 		local fuelGain = balance.PICKUPS.TANKER_FUEL_BASE_RESTORE
 			* band.scarcityMult
 			* run.stats.cellPotencyMult
+			* tankersCount
 		run.fuel = math.min(run.maxFuel, run.fuel + fuelGain)
 	end
-	if outcome.destroyedDepot then
-		run.depotsDestroyed += 1
+	if depotsCount > 0 then
+		run.depotsDestroyed += depotsCount
 		local shieldGain = balance.PICKUPS.DEPOT_SHIELD_BASE_RESTORE
 			* band.scarcityMult
 			* run.stats.shieldPotencyMult
+			* depotsCount
 		run.integrity = math.min(run.maxIntegrity, run.integrity + shieldGain)
 	end
 
@@ -938,7 +1017,8 @@ function RunCore.computePayout(
 	run: RunState,
 	condemnMultiplier: number,
 	has2xRubble: boolean,
-	hasServerFrenzy: boolean
+	hasServerFrenzy: boolean,
+	hasFriendBonus: boolean?
 ): (number, number)
 	local baseRubble = (run.damageDealt * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE)
 		+ run.bankedScorePickups
@@ -950,6 +1030,9 @@ function RunCore.computePayout(
 	if hasServerFrenzy then
 		mult *= balance.SERVER_FRENZY.MULTIPLIER
 	end
+	if hasFriendBonus == true then
+		mult *= balance.PAYOUT.FRIEND_BONUS_MULT
+	end
 	return math.floor(baseRubble + 0.5), math.floor(baseRubble * mult + 0.5)
 end
 
@@ -958,7 +1041,8 @@ function RunCore.settleRun(
 	run: RunState,
 	condemnMultiplier: number,
 	has2xRubble: boolean,
-	hasServerFrenzy: boolean
+	hasServerFrenzy: boolean,
+	hasFriendBonus: boolean?
 ): RunSummary?
 	if not run.ended or run.settled then
 		return nil
@@ -967,7 +1051,7 @@ function RunCore.settleRun(
 	run.awaitingContinue = false
 
 	local baseRubble, finalRubble =
-		RunCore.computePayout(run, condemnMultiplier, has2xRubble, hasServerFrenzy)
+		RunCore.computePayout(run, condemnMultiplier, has2xRubble, hasServerFrenzy, hasFriendBonus)
 
 	return {
 		runId = run.runId,

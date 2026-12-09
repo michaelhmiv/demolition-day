@@ -104,6 +104,24 @@ jobs:
           cp "$(find renders/raw/canyon-showcase -name '*.png' | head -n 1)" renders/canyon-showcase.png
           cp renders/raw/canyon-showcase/summary.json renders/canyon-showcase.summary.json
 
+          # 4. v2.3 Discovery Thumbnail (1280x720) — Tier 4 rocket banking past collapsing Downtown core + Fuel Cell beacon + open-air skyline/forest (Row 250)
+          ror render build.rbxl \
+            --camera '{"mode":"lookAt","eye":[-968,20,-244],"target":[-990,16,-328],"fov":56}' \
+            --size "1280x720" \
+            --out renders/raw/discovery-thumbnail \
+            | tee renders/discovery-thumbnail.log
+          cp "$(find renders/raw/discovery-thumbnail -name '*.png' | head -n 1)" renders/discovery-thumbnail.png
+          cp renders/raw/discovery-thumbnail/summary.json renders/discovery-thumbnail.summary.json
+
+          # 5. v2.3 Discovery Icon (512x512) — hero square framing of Tier 4 rocket & Downtown core (Row 250)
+          ror render build.rbxl \
+            --camera '{"mode":"lookAt","eye":[-974,18,-258],"target":[-990,16,-318],"fov":48}' \
+            --size "512x512" \
+            --out renders/raw/discovery-icon \
+            | tee renders/discovery-icon.log
+          cp "$(find renders/raw/discovery-icon -name '*.png' | head -n 1)" renders/discovery-icon.png
+          cp renders/raw/discovery-icon/summary.json renders/discovery-icon.summary.json
+
           ls -lh renders/*.png renders/*.summary.json
 
       - name: Upload rendered stills
