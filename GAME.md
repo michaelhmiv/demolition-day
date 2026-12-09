@@ -400,3 +400,6 @@ Supervisor published the Rojo 7.7.1 CI build of b962fdb as **place version 10** 
 
 ---
 **Fix Pass 3 (v2.3) Final Coverage Tally:** 250 / 250 rows closed — **247 `(a)`**, **3 `(b)`** (Rows `239`, `249`, `250`), **0 `(c)`**, **0 open**.
+
+---
+**Supervisor CI diagnosis — 2026-12-08 22:08 ET (PR #10, commit 383f1f2, run 48218477699):** CI failed in plain terms at the very first gate — StyLua formatting. The new v2.3 code (notably HubBuilder.lua) is not formatted to the project's StyLua style, so CI stopped before lint, type-check, unit tests, Rojo build, or SelfTest could run. This is a formatting-only failure, not a gameplay/logic failure. Narrow fix task written: AGY_TASK_FIX3_FORMAT.md (run pinned StyLua in write mode over src+tests, verify --check clean, no logic changes). Relaunch HELD at 22:08 ET under the AGY contention rule: a CyberCache Wasteland agy builder (Slice 0 fix, pid 9329, started 22:05 ET) is still active on shared quota. Next watchdog tick launches the format fix once that builder clears.
