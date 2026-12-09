@@ -376,7 +376,9 @@ end
 function RocketVisuals.create(
 	levels: TrackSystem.TrackLevels?,
 	equippedSkin: string?,
-	condemnLevel: number?
+	condemnLevel: number?,
+	-- FP4 Section 3 (row 63): rival tint for team-colored wingtip trails.
+	wingTint: Color3?
 ): RocketRig
 	local safeLevels = levels or TrackSystem.defaultLevels()
 	local morph = TrackSystem.computeMorph(safeLevels)
@@ -417,10 +419,22 @@ function RocketVisuals.create(
 		tr.Parent = parentPart
 	end
 
-	local wingCol = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(168, 236, 255)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
-	})
+	local wingCol = if wingTint ~= nil
+		then ColorSequence.new({
+			ColorSequenceKeypoint.new(0, wingTint :: Color3),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+		})
+		else ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(168, 236, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
+		})
+	if wingTint ~= nil then
+		for _, child in model:GetChildren() do
+			if child:IsA("Part") and (child.Name == "WingL" or child.Name == "WingR") then
+				child.Color = wingTint :: Color3
+			end
+		end
+	end
 	local centerCol = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 224, 128)),
 		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(246, 118, 24)),

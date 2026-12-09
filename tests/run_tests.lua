@@ -21,6 +21,7 @@ local specs = {
 	require("./v24_currency_monetization.spec"),
 	require("./v24_economy.spec"),
 	require("./v24_economy2.spec"),
+	require("./v24_races.spec"),
 }
 
 local passed = 0

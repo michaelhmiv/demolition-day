@@ -58,6 +58,7 @@ local LAUNCH_SWEEP_DURATION = 1.2 -- 1.2s launch pad camera sweep (v2.3 Row 143)
 
 local activeRig: RocketVisuals.RocketRig? = nil
 local spectateRig: RocketVisuals.RocketRig? = nil
+local renderRivalRigs: (number) -> () = function(_dt: number) end
 local flightIntentEv: RemoteEvent? = nil
 
 local function pulseHaptic(strength: number, duration: number)
@@ -170,6 +171,7 @@ function FlightController.init()
 		-- Smoothly interpolate rocket position between 30Hz server ticks
 		local posAlpha = math.min(1, dt * 18)
 		renderRocketPos = renderRocketPos:Lerp(targetRocketPos, posAlpha)
+		renderRivalRigs(dt)
 
 		-- Smooth steering for camera lag (#2), banking (#3), and nose pitch (#43)
 		local steerAlpha = math.min(1, dt * 8)
@@ -293,6 +295,156 @@ function FlightController.setTouchAirBrake(active: boolean)
 	touchAirBrake = active
 end
 
+-- FP4 Section 3 (rows 63/88): visible rival rockets with team-colored
+-- wingtip trails, floating rank nameplates, and near-nose translucency so a
+-- rival within 10 studs never blocks the view of a core.
+local rivalRigs: { [number]: any } = {}
+
+local function makeRivalRig(entry: { [string]: any }): any
+	local tint: Color3? = nil
+	if type(entry.trailColor) == "table" then
+		local tc = entry.trailColor
+		if type(tc[1]) == "number" and type(tc[2]) == "number" and type(tc[3]) == "number" then
+			tint = Color3.fromRGB(math.floor(tc[1]), math.floor(tc[2]), math.floor(tc[3]))
+		end
+	end
+	local rig = RocketVisuals.create(nil, "", 0, tint)
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "RivalNameplate"
+	bb.Size = UDim2.fromOffset(168, 32)
+	bb.StudsOffset = Vector3.new(0, 3.6, 0)
+	bb.MaxDistance = 420
+	bb.Parent = rig.root
+	local plate = Instance.new("TextLabel")
+	plate.Size = UDim2.fromScale(1, 1)
+	plate.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+	plate.BackgroundTransparency = 0.25
+	plate.Font = Enum.Font.FredokaOne
+	plate.Text = ""
+	plate.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plate.TextScaled = true
+	plate.Parent = bb
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = plate
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(15, 23, 42)
+	stroke.Thickness = 2
+	stroke.Parent = plate
+	if tint ~= nil then
+		plate.TextColor3 = tint :: Color3
+	end
+	return {
+		rig = rig,
+		plate = plate,
+		targetPos = Vector3.zero,
+		renderPos = Vector3.zero,
+		speed = 56,
+		rank = 0,
+		distance = 0,
+		faded = false,
+		seen = false,
+	}
+end
+
+function FlightController.updateRivalRockets(rivals: any, myDistance: number)
+	if type(rivals) ~= "table" then
+		return
+	end
+	-- FP4 rows 63/84: rigs for racers the server no longer reports (forfeited
+	-- via abort/disconnect) are destroyed instead of haunting the course.
+	local seenUids: { [number]: boolean } = {}
+	for _, pruneEntry in rivals do
+		if type(pruneEntry) == "table" and type(pruneEntry.userId) == "number" then
+			seenUids[math.floor(pruneEntry.userId)] = true
+		end
+	end
+	for uid, rivalState in rivalRigs do
+		if not seenUids[uid] then
+			RocketVisuals.destroy(rivalState.rig)
+			rivalRigs[uid] = nil
+		end
+	end
+	for _, entry in rivals do
+		if
+			type(entry) == "table"
+			and type(entry.userId) == "number"
+			and type(entry.pos) == "table"
+		then
+			local uid = math.floor(entry.userId)
+			local state = rivalRigs[uid]
+			if state == nil then
+				state = makeRivalRig(entry)
+				rivalRigs[uid] = state
+			end
+			local worldPos = LaneLayout.toWorld(activeCourseIndex, entry.pos)
+			state.targetPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
+			if not state.seen then
+				state.renderPos = state.targetPos
+				state.seen = true
+			end
+			state.speed = if type(entry.speed) == "number" then entry.speed else 56
+			state.rank = if type(entry.rank) == "number" then entry.rank else 0
+			state.distance = if type(entry.distance) == "number" then entry.distance else 0
+			local gap = math.floor(state.distance - myDistance + 0.5)
+			local gapText = if gap >= 0
+				then string.format("+%dm", gap)
+				else string.format("-%dm", math.abs(gap))
+			local displayName = tostring(entry.name or "Rival")
+			if entry.isBot ~= true then
+				displayName = "@" .. displayName
+			end
+			state.plate.Text =
+				string.format("#%d %s %s", math.max(1, state.rank), displayName, gapText)
+		end
+	end
+end
+
+renderRivalRigs = function(dt: number)
+	if next(rivalRigs) == nil then
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	for _, state in rivalRigs do
+		state.renderPos = state.renderPos:Lerp(state.targetPos, math.min(1, dt * 14))
+		local camCF = if cam ~= nil
+			then cam.CFrame
+			else CFrame.lookAt(state.renderPos + Vector3.new(0, 5, 16), state.renderPos)
+		local nearDist = (state.renderPos - renderRocketPos).Magnitude
+		local near = 10 > nearDist
+		if near ~= state.faded then
+			state.faded = near
+			local mod = if near then 0.55 else 0
+			for _, desc in state.rig.model:GetDescendants() do
+				if desc:IsA("BasePart") then
+					desc.LocalTransparencyModifier = mod
+				end
+			end
+		end
+		RocketVisuals.update(
+			state.rig,
+			dt,
+			state.renderPos,
+			0,
+			0,
+			0,
+			1.0,
+			false,
+			1.0,
+			false,
+			state.speed,
+			camCF
+		)
+	end
+end
+
+function FlightController.clearRivalRockets()
+	for _, rivalState in rivalRigs do
+		RocketVisuals.destroy(rivalState.rig)
+	end
+	table.clear(rivalRigs)
+end
+
 function FlightController.onRunStarted(
 	runId: number,
 	courseIndex: number,
@@ -302,6 +454,10 @@ function FlightController.onRunStarted(
 )
 	activeRunId = runId
 	activeCourseIndex = courseIndex
+	for _, rivalState in rivalRigs do
+		RocketVisuals.destroy(rivalState.rig)
+	end
+	table.clear(rivalRigs)
 	sputterActive = false
 	spectatingActive = false
 	shakeMagnitude = 0
@@ -347,14 +503,23 @@ function FlightController.onRunCrashBeat()
 end
 
 function FlightController.onReturnToHub()
+	for _, rivalState in rivalRigs do
+		RocketVisuals.destroy(rivalState.rig)
+	end
+	table.clear(rivalRigs)
 	activeRunId = nil
 	sputterActive = false
+	spectatingActive = false
 	if activeRig ~= nil then
 		RocketVisuals.destroy(activeRig)
 		activeRig = nil
 	end
+	if spectateRig ~= nil then
+		RocketVisuals.destroy(spectateRig)
+		spectateRig = nil
+	end
 	local cam = Workspace.CurrentCamera
-	if cam ~= nil and not spectatingActive then
+	if cam ~= nil then
 		cam.CameraType = Enum.CameraType.Custom
 		cam.FieldOfView = 70
 	end
@@ -396,6 +561,7 @@ function FlightController.onSpectateTick(state: { [string]: any })
 			camCF
 		)
 	end
+	renderRivalRigs(1 / 30)
 end
 
 function FlightController.stopSpectating()

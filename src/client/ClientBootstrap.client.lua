@@ -26,6 +26,8 @@ local activeRunId: number? = nil
 local activeCourseIndex = 1
 local activeRunIsCotD = false
 local activeRunIsRace = false
+local raceSpectateRunId: number? = nil
+local lastRaceDistance = 0
 
 AudioController.init()
 FlightController.init()
@@ -40,6 +42,13 @@ UiTheme.setPurchaseFinishedHook(function(itemId: string, _purchased: boolean)
 	HudController.showPurchaseCelebration(if item ~= nil then item.name else itemId)
 end)
 -- (UiTheme connects PromptGamePassPurchaseFinished and routes it to the hook above.)
+HudController.setRaceLeaveHook(function()
+	if raceSpectateRunId ~= nil then
+		local leaveId = raceSpectateRunId
+		raceSpectateRunId = nil
+		settleRunEv:FireServer({ runId = leaveId, forceSettle = true })
+	end
+end)
 HudController.setAbortRunHook(function()
 	if activeRunId ~= nil then
 		local abortId = activeRunId
@@ -85,6 +94,9 @@ local function handleRunEnded(payload: any)
 	activeRunIsRace = false
 	AudioController.setInFlight(false)
 	FlightController.onRunCrashBeat()
+	if wasRace then
+		raceSpectateRunId = finishedId
+	end
 	local curDist = if type(payload.distance) == "number" then payload.distance else 0
 	local curChain = if type(payload.chainMultiplier) == "number"
 		then payload.chainMultiplier
@@ -134,7 +146,8 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			true,
 			payload.isFirstRun == true,
 			payload.isCotD == true,
-			payload.isLoaner == true
+			payload.isLoaner == true,
+			payload.isRace == true
 		)
 	elseif kind == "FlightTick" then
 		FlightController.onFlightTick(payload)
@@ -143,8 +156,27 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(payload.nextRivalName) == "string" then payload.nextRivalName else nil,
 			if type(payload.nextRivalAhead) == "number" then payload.nextRivalAhead else nil
 		)
-		if type(payload.raceStandings) == "table" then
-			HudController.updateRaceStandings(payload.raceStandings)
+		HudController.updateRaceStandings(payload.raceStandings, payload)
+		if type(payload.raceRivals) == "table" then
+			FlightController.updateRivalRockets(
+				payload.raceRivals,
+				if type(payload.distance) == "number" then payload.distance else lastRaceDistance
+			)
+		end
+		if type(payload.distance) == "number" then
+			lastRaceDistance = payload.distance
+		end
+		if type(payload.raceOrbClaims) == "table" then
+			for _, orbClaim in payload.raceOrbClaims do
+				if type(orbClaim) == "table" then
+					local orbKind = tostring(orbClaim.kind or "fuel")
+					local orbApplied = if type(orbClaim.applied) == "number"
+						then orbClaim.applied
+						else 0
+					AudioController.playPickup(orbKind)
+					HudController.triggerPickupFlash(orbKind, orbApplied)
+				end
+			end
 		end
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
@@ -241,12 +273,58 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	elseif kind == "RunSettled" then
 		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()
+		FlightController.clearRivalRockets()
+		raceSpectateRunId = nil
+		if type(payload.racePodium) == "table" and type(payload.racePodium.myRank) == "number" then
+			AudioController.playPodiumFanfare(payload.racePodium.myRank)
+		end
 		HudController.onRunSettled(payload)
 	elseif kind == "SpectateChanged" then
 		HudController.onSpectateChanged(payload)
 	elseif kind == "SpectateTick" then
 		FlightController.onSpectateTick(payload)
 		HudController.onSpectateTick(payload)
+	elseif kind == "RaceClaim" then
+		if payload.kind == "claim" then
+			EffectsController.spawnRivalClaim(payload)
+		elseif payload.kind == "finish" then
+			local finishName = tostring(payload.byName or "Rival")
+			local finishRank = if type(payload.rank) == "number" then payload.rank else 0
+			HudController.showServerCallout(
+				string.format("FINISH! %s took #%d!", finishName, finishRank)
+			)
+		end
+	elseif kind == "RaceSpectate" then
+		-- The leader is drawn by the spectate chase rig below; exclude their
+		-- rival rig so the same rocket is never rendered twice (row 74).
+		local spectateRivals: { any } = {}
+		if type(payload.raceRivals) == "table" then
+			for _, rivalEntry in payload.raceRivals do
+				if type(rivalEntry) ~= "table" or rivalEntry.name ~= payload.leaderName then
+					table.insert(spectateRivals, rivalEntry)
+				end
+			end
+		end
+		FlightController.updateRivalRockets(spectateRivals, lastRaceDistance)
+		if type(payload.leaderPos) == "table" then
+			FlightController.onSpectateTick({
+				pos = payload.leaderPos,
+				courseIndex = activeCourseIndex,
+				speed = payload.leaderSpeed,
+			})
+		end
+		HudController.showRaceSpectate(tostring(payload.leaderName or "Leader"))
+	elseif kind == "RaceQueued" then
+		if type(payload.needed) == "number" and type(payload.consentCount) == "number" then
+			HudController.showServerCallout(string.format(
+				"REMATCH QUEUED - %d/%d racers ready!",
+				math.floor(payload.consentCount),
+				math.floor(payload.needed)
+			))
+		else
+			HudController.showServerCallout("Queued for a Race - bots backfill in 15s!")
+		end
+		pullStateSnapshot()
 	elseif kind == "OpenHubDrawer" and type(payload.drawer) == "string" then
 		HudController.openHubDrawer(payload.drawer)
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then

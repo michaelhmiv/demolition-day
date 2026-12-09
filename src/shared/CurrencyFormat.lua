@@ -136,7 +136,10 @@ end
 
 -- Row 6 mode pill: the flight HUD and Run Complete screen always state which
 -- mode you are in, so Daily Course can never be a silent trap (row 5).
-function CurrencyFormat.modePillLabel(isCotD: boolean, isLoaner: boolean?): string
+function CurrencyFormat.modePillLabel(isCotD: boolean, isLoaner: boolean?, isRace: boolean?): string
+	if isRace == true then
+		return "MULTIPLAYER RACE"
+	end
 	if isCotD then
 		if isLoaner == false then
 			return "DAILY COURSE"

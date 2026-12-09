@@ -137,6 +137,57 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 			title = picked.title,
 		})
 	end
+
+	-- FP4 row 87: guarantee the daily race contract is among the active set
+	-- whenever a zero-progress template contract can be swapped for it, so
+	-- solo players are always funnelled into trying one race. Hand-seeded
+	-- contracts (non-template ids) are never swapped out.
+	local hasRace = false
+	for _, c in active do
+		if c.metric == "races_finished" then
+			hasRace = true
+			break
+		end
+	end
+	local allowRaceSwap = ((profile.ContractsCompleted :: number?) or 0) > 0
+		or ((profile.LifetimeRuns :: number?) or 0) > 0
+	if not hasRace and allowRaceSwap then
+		local raceTmpl = nil
+		for _, tmpl in pool do
+			if tmpl.metric == "races_finished" then
+				raceTmpl = tmpl
+				break
+			end
+		end
+		if raceTmpl ~= nil then
+			for idx = #active, 1, -1 do
+				local c = active[idx]
+				if c.progress == 0 then
+					local isTemplate = false
+					for _, tmpl in pool do
+						if tmpl.id == c.id then
+							isTemplate = true
+							break
+						end
+					end
+					if isTemplate then
+						active[idx] = {
+							id = raceTmpl.id,
+							metric = raceTmpl.metric,
+							target = raceTmpl.target,
+							progress = 0,
+							rewardRubble = contractRewardForTemplate(
+								raceTmpl.rewardRubble,
+								profile
+							),
+							title = raceTmpl.title,
+						}
+						break
+					end
+				end
+			end
+		end
+	end
 end
 
 -- Applies a completed run's metrics to the player's 3 active Contracts,
@@ -889,6 +940,76 @@ function MetaSystem.purchaseEndgameSink(
 			cosmeticId = targetId,
 			costRubble = def.costRubble,
 		}
+end
+
+-- FP4 row 87: finishing a race advances the daily race contract (any
+-- races_finished contract in the active set), paying the stored reward
+-- exactly once on completion, mirroring applyRunToContracts semantics.
+function MetaSystem.applyRaceToContracts(
+	profile: { [string]: any }
+): ({ ContractCompletion }, number)
+	MetaSystem.ensureActiveContracts(profile, 97)
+	local active = profile.ActiveContracts :: { ContractState }
+	local completions: { ContractCompletion } = {}
+	local remaining: { ContractState } = {}
+	local totalPaid = 0
+	local tierScale = MetaSystem.computeProgressionTierScale(profile)
+	for _, c in active do
+		if c.metric == "races_finished" then
+			c.progress += 1
+		end
+		if c.metric == "races_finished" and c.progress >= c.target then
+			local payout = math.floor(c.rewardRubble + 0.5)
+			profile.Rubble = math.floor((profile.Rubble or 0) + payout)
+			profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
+			profile.ContractsCompleted = math.floor((profile.ContractsCompleted or 0) + 1)
+			local streakProg = math.floor((profile.ContractStreakProgress or 0) + 1)
+			if streakProg >= balance.CONTRACT_STREAK.TARGET_COUNT then
+				streakProg -= balance.CONTRACT_STREAK.TARGET_COUNT
+				local streakBonus =
+					math.floor(balance.CONTRACT_STREAK.BASE_BONUS_RUBBLE * tierScale + 0.5)
+				totalPaid += streakBonus
+				profile.Rubble = math.floor((profile.Rubble or 0) + streakBonus)
+				profile.LifetimeRubbleEarned =
+					math.floor((profile.LifetimeRubbleEarned or 0) + streakBonus)
+			end
+			profile.ContractStreakProgress = streakProg
+			totalPaid += payout
+			table.insert(completions, {
+				contractId = c.id,
+				title = c.title,
+				rewardRubble = payout,
+			})
+		else
+			table.insert(remaining, c)
+		end
+	end
+	profile.ActiveContracts = remaining
+	MetaSystem.ensureActiveContracts(profile, 131)
+	return completions, totalPaid
+end
+
+-- FP4 row 83: RACE STREAK bonus. Consecutive races settled in the same
+-- lobby pay +10% Rubble each (second race +10%, third +20%, capped +50%).
+-- The streak is tracked per profile against the lobby key (mode + human
+-- roster), so hopping lobbies resets it to the first-race baseline.
+function MetaSystem.computeRaceStreakBonus(
+	profile: { [string]: any },
+	lobbyKey: string,
+	baseRubble: number
+): (number, number)
+	local streak = 1
+	if lobbyKey ~= "" and profile.LastRaceLobbyKey == lobbyKey then
+		streak = math.floor((profile.RaceStreakCount :: number?) or 0) + 1
+	end
+	profile.RaceStreakCount = streak
+	profile.LastRaceLobbyKey = lobbyKey
+	local mult = math.min(
+		balance.RACES.RACE_STREAK_MAX_MULT,
+		(streak - 1) * balance.RACES.RACE_STREAK_PER_RACE_MULT
+	)
+	local bonus = math.floor(math.max(0, baseRubble) * mult + 0.5)
+	return bonus, streak
 end
 
 return MetaSystem

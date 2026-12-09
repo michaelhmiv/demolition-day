@@ -11,6 +11,7 @@
 	- BlurEffect + dimmed backdrop behind both RUN COMPLETE and EMERGENCY REFUEL? (Row 14).
 ]]
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -28,6 +29,8 @@ export type RunEndCallbacks = {
 	onGoHubUpgrades: () -> (),
 	onNotice: (string) -> (),
 	onOdometerTick: (() -> ())?,
+	onRaceRematch: (() -> ())?,
+	onRaceEmote: ((string) -> ())?,
 }
 
 export type RunEndHandle = {
@@ -51,6 +54,7 @@ end
 function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): RunEndHandle
 	local C = UiTheme.COLORS
 	local lastWasCotD = false
+	local lastHadPodium = false
 	local odometerNonce = 0
 	local refuelNonce = 0
 
@@ -369,6 +373,64 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	milestoneBarFill.Parent = milestoneBarBg
 	UiTheme.addCorner(milestoneBarFill, 4)
 
+	-- FP4 Section 3 (rows 58/59/76/77/80/82): Race Podium & Results box.
+	local podiumBox = Instance.new("Frame")
+	podiumBox.Name = "RacePodiumBox"
+	podiumBox.LayoutOrder = 6
+	podiumBox.Size = UDim2.new(1, 0, 0, 60)
+	podiumBox.AutomaticSize = Enum.AutomaticSize.Y
+	podiumBox.BackgroundColor3 = C.CARD_DARK
+	podiumBox.Visible = false
+	podiumBox.ZIndex = 12
+	podiumBox.Parent = bodyScroll
+	UiTheme.styleCard(podiumBox, C.GOLD, 10, 1.5)
+	local podiumBoxLayout = Instance.new("UIListLayout")
+	podiumBoxLayout.Padding = UDim.new(0, 4)
+	podiumBoxLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	podiumBoxLayout.Parent = podiumBox
+	UiTheme.addPadding(podiumBox, 8, 8, 10, 10)
+
+	local podiumTitle = Instance.new("TextLabel")
+	podiumTitle.Name = "PodiumTitle"
+	podiumTitle.LayoutOrder = 0
+	podiumTitle.Size = UDim2.new(1, 0, 0, 24)
+	podiumTitle.BackgroundColor3 = Color3.fromRGB(64, 48, 12)
+	podiumTitle.Font = UiTheme.FONT_ARCADE
+	podiumTitle.Text = "RACE COMPLETE - PODIUM RESULTS!"
+	podiumTitle.TextColor3 = C.GOLD
+	podiumTitle.TextSize = 15
+	podiumTitle.TextScaled = true
+	podiumTitle.ZIndex = 13
+	podiumTitle.Parent = podiumBox
+	UiTheme.addCorner(podiumTitle, 6)
+	UiTheme.addTextStroke(podiumTitle, 2)
+
+	local podiumRows = Instance.new("Frame")
+	podiumRows.Name = "PodiumRows"
+	podiumRows.LayoutOrder = 1
+	podiumRows.Size = UDim2.new(1, 0, 0, 10)
+	podiumRows.AutomaticSize = Enum.AutomaticSize.Y
+	podiumRows.BackgroundTransparency = 1
+	podiumRows.ZIndex = 12
+	podiumRows.Parent = podiumBox
+	local podiumRowsLayout = Instance.new("UIListLayout")
+	podiumRowsLayout.Padding = UDim.new(0, 2)
+	podiumRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	podiumRowsLayout.Parent = podiumRows
+
+	local podiumFairLabel = Instance.new("TextLabel")
+	podiumFairLabel.Name = "PodiumFairPlay"
+	podiumFairLabel.LayoutOrder = 3
+	podiumFairLabel.Size = UDim2.new(1, 0, 0, 18)
+	podiumFairLabel.BackgroundTransparency = 1
+	podiumFairLabel.Font = UiTheme.FONT_BOLD
+	podiumFairLabel.Text = "Fair Play: Equalized"
+	podiumFairLabel.TextColor3 = C.TEXT_MUTED
+	podiumFairLabel.TextSize = 11
+	podiumFairLabel.TextScaled = true
+	podiumFairLabel.ZIndex = 13
+	podiumFairLabel.Parent = podiumBox
+
 	-- Total Rubble Row + inline 2x THIS RUN button (Fix Pass 4 rows 9/10)
 	local totalRow = Instance.new("Frame")
 	totalRow.Name = "TotalRow"
@@ -493,7 +555,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flyBtn.Activated:Connect(function()
 		backdrop.Visible = false
 		UiTheme.setModalBlur(false)
-		callbacks.onFlyAgain(lastWasCotD)
+		if lastHadPodium and callbacks.onRaceRematch ~= nil then
+			callbacks.onRaceRematch()
+		else
+			callbacks.onFlyAgain(lastWasCotD)
+		end
 	end)
 
 	local hubBtn = Instance.new("TextButton")
@@ -737,6 +803,254 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		contractsBox.Visible = shownCount > 0 or #validCompletions > 0
 	end
 
+	local function clearPodiumRows()
+		for _, child in podiumRows:GetChildren() do
+			if child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+		for _, child in podiumBox:GetChildren() do
+			if child:IsA("Frame") and child.Name == "PodiumEmoteRow" then
+				child:Destroy()
+			end
+		end
+	end
+
+	local function populatePodium(podium: any)
+		clearPodiumRows()
+		if type(podium) ~= "table" then
+			podiumBox.Visible = false
+			lastHadPodium = false
+			return
+		end
+		lastHadPodium = true
+		podiumBox.Visible = true
+
+		local function displayNameFor(entry: { [string]: any }): string
+			local nm = tostring(entry.name or "Racer")
+			if entry.isBot == true then
+				return nm
+			end
+			return "@" .. nm
+		end
+
+		if podium.mode == "team_2v2" then
+			if podium.winnerTeamId == "red" then
+				podiumTitle.Text = "RED TEAM WINS!"
+			elseif podium.winnerTeamId == "blue" then
+				podiumTitle.Text = "BLUE TEAM WINS!"
+			else
+				podiumTitle.Text = "2v2 RACE COMPLETE!"
+			end
+			if type(podium.teams) == "table" and #podium.teams >= 2 then
+				local redScore = 0
+				local blueScore = 0
+				for _, teamRow in podium.teams do
+					if teamRow.teamId == "red" then
+						redScore = teamRow.score or 0
+					elseif teamRow.teamId == "blue" then
+						blueScore = teamRow.score or 0
+					end
+				end
+				local totalsLbl = Instance.new("TextLabel")
+				totalsLbl.Name = "PodiumTeamTotals"
+				totalsLbl.LayoutOrder = 0
+				totalsLbl.Size = UDim2.new(1, 0, 0, 18)
+				totalsLbl.BackgroundTransparency = 1
+				totalsLbl.Font = UiTheme.FONT_DISPLAY
+				totalsLbl.Text = string.format(
+					"RED %s  -  BLUE %s",
+					UiTheme.formatNumber(redScore),
+					UiTheme.formatNumber(blueScore)
+				)
+				totalsLbl.TextColor3 = C.TEXT_WHITE
+				totalsLbl.TextSize = 13
+				totalsLbl.ZIndex = 13
+				totalsLbl.Parent = podiumRows
+				UiTheme.addTextStroke(totalsLbl, 1.5)
+			end
+		else
+			local topEntry = if type(podium.entries) == "table" then podium.entries[1] else nil
+			if topEntry ~= nil then
+				podiumTitle.Text = string.format("🏆 %s WINS!", displayNameFor(topEntry))
+			else
+				podiumTitle.Text = "RACE COMPLETE - PODIUM RESULTS!"
+			end
+		end
+
+		local myRank = if type(podium.myRank) == "number" then podium.myRank else nil
+		if type(podium.entries) == "table" then
+			for idx, entry in podium.entries do
+				local rowFrame = Instance.new("Frame")
+				rowFrame.Name = "PodiumRow_" .. tostring(idx)
+				rowFrame.LayoutOrder = idx
+				rowFrame.Size = UDim2.new(1, 0, 0, 24)
+				rowFrame.BackgroundColor3 = if entry.rank == myRank
+					then Color3.fromRGB(74, 58, 16)
+					else C.CARD_ROW
+				rowFrame.ZIndex = 13
+				rowFrame.Parent = podiumRows
+				UiTheme.addCorner(rowFrame, 6)
+
+				local medal = if entry.rank == 1
+					then "🥇"
+					elseif entry.rank == 2 then "🥈"
+					elseif entry.rank == 3 then "🥉"
+					else "  "
+				-- Row 59: real player avatar headshot per podium row (bots
+				-- get a robot chip -- bot userIds are negative placeholders).
+				local entryUserId =
+					if type(entry.userId) == "number" then math.floor(entry.userId) else 0
+				if entryUserId > 0 and entry.isBot ~= true then
+					local avatar = Instance.new("ImageLabel")
+					avatar.Name = "PodiumAvatar"
+					avatar.Size = UDim2.fromOffset(22, 22)
+					avatar.Position = UDim2.fromOffset(4, 1)
+					avatar.BackgroundTransparency = 1
+					avatar.ScaleType = Enum.ScaleType.Fit
+					avatar.ZIndex = 14
+					avatar.Parent = rowFrame
+					UiTheme.addCorner(avatar, 6)
+					task.spawn(function()
+						local okThumb, thumb = pcall(function()
+							return Players:GetUserThumbnailAsync(
+								entryUserId,
+								Enum.ThumbnailType.HeadShot,
+								Enum.ThumbnailSize.Size48x48
+							)
+						end)
+						if okThumb and type(thumb) == "string" and avatar.Parent ~= nil then
+							avatar.Image = thumb
+						end
+					end)
+				else
+					local botChip = Instance.new("TextLabel")
+					botChip.Name = "PodiumBotChip"
+					botChip.Size = UDim2.fromOffset(22, 22)
+					botChip.Position = UDim2.fromOffset(4, 1)
+					botChip.BackgroundTransparency = 1
+					botChip.Font = UiTheme.FONT_DISPLAY
+					botChip.Text = "🤖"
+					botChip.TextSize = 15
+					botChip.TextScaled = true
+					botChip.ZIndex = 14
+					botChip.Parent = rowFrame
+				end
+				local left = Instance.new("TextLabel")
+				left.Size = UDim2.new(0.58, -32, 1, 0)
+				left.Position = UDim2.fromOffset(30, 0)
+				left.BackgroundTransparency = 1
+				left.Font = UiTheme.FONT_BOLD
+				left.Text = string.format(
+					"%s#%d %s - %s dmg",
+					medal,
+					entry.rank or idx,
+					displayNameFor(entry),
+					UiTheme.formatNumber(entry.score or 0)
+				)
+				left.TextColor3 = C.TEXT_WHITE
+				left.TextSize = 12
+				left.TextScaled = true
+				left.TextXAlignment = Enum.TextXAlignment.Left
+				left.TextTruncate = Enum.TextTruncate.AtEnd
+				left.ZIndex = 14
+				left.Parent = rowFrame
+				UiTheme.addTextStroke(left, 1.5)
+
+				local right = Instance.new("TextLabel")
+				right.Size = UDim2.new(0.42, -8, 1, 0)
+				right.Position = UDim2.fromScale(0.58, 0)
+				right.BackgroundTransparency = 1
+				right.Font = UiTheme.FONT_DISPLAY
+				local bonus = entry.placementBonus or 0
+				local rightText = if bonus > 0
+					then string.format(
+						"%d cores - %s",
+						entry.coresStolen or 0,
+						UiTheme.formatRubbleDelta(bonus)
+					)
+					elseif entry.dnf == true then string.format(
+						"%d cores - DNF",
+						entry.coresStolen or 0
+					)
+					else string.format("%d cores stolen", entry.coresStolen or 0)
+				right.Text = rightText
+				right.TextColor3 = if bonus > 0 then C.GOLD else C.TEXT_MUTED
+				right.TextSize = 12
+				right.TextScaled = true
+				right.TextXAlignment = Enum.TextXAlignment.Right
+				right.TextTruncate = Enum.TextTruncate.AtEnd
+				right.ZIndex = 14
+				right.Parent = rowFrame
+				UiTheme.addTextStroke(right, 1.5)
+			end
+		end
+
+		if type(podium.badges) == "table" then
+			local layoutOrder = 20
+			for _, badge in podium.badges do
+				layoutOrder += 1
+				local badgeLbl = Instance.new("TextLabel")
+				badgeLbl.Name = "PodiumBadge_" .. tostring(badge.kind or "BADGE")
+				badgeLbl.LayoutOrder = layoutOrder
+				badgeLbl.Size = UDim2.new(1, 0, 0, 20)
+				badgeLbl.BackgroundColor3 = Color3.fromRGB(64, 48, 12)
+				badgeLbl.Font = UiTheme.FONT_DISPLAY
+				badgeLbl.Text = string.format(
+					"★ %s: %s (%s)",
+					tostring(badge.kind or "BADGE"),
+					displayNameFor(badge),
+					tostring(badge.detail or "")
+				)
+				badgeLbl.TextColor3 = C.GOLD
+				badgeLbl.TextSize = 12
+				badgeLbl.TextScaled = true
+				badgeLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				badgeLbl.ZIndex = 13
+				badgeLbl.Parent = podiumRows
+				UiTheme.addCorner(badgeLbl, 6)
+				UiTheme.addTextStroke(badgeLbl, 1.5)
+			end
+		end
+
+		podiumFairLabel.Text = tostring(podium.fairPlayTag or "Fair Play: Equalized")
+			.. " - Emergency Refuel + 2x This Run off in races"
+
+		-- Row 80: quick emote pings for the lobby.
+		local emoteRow = Instance.new("Frame")
+		emoteRow.Name = "PodiumEmoteRow"
+		emoteRow.LayoutOrder = 4
+		emoteRow.Size = UDim2.new(1, 0, 0, 36)
+		emoteRow.BackgroundTransparency = 1
+		emoteRow.ZIndex = 13
+		emoteRow.Parent = podiumBox
+		local emoteLayout = Instance.new("UIListLayout")
+		emoteLayout.FillDirection = Enum.FillDirection.Horizontal
+		emoteLayout.Padding = UDim.new(0, 6)
+		emoteLayout.Parent = emoteRow
+		for _, emote in { "GG!", "REMATCH!", "NICE SHOT!" } do
+			local emoteBtn = Instance.new("TextButton")
+			emoteBtn.Name = "Emote_" .. emote
+			emoteBtn.Size = UDim2.new(1 / 3, -6, 1, 0)
+			emoteBtn.Font = UiTheme.FONT_DISPLAY
+			emoteBtn.Text = emote
+			emoteBtn.TextColor3 = C.TEXT_WHITE
+			emoteBtn.TextSize = 13
+			emoteBtn.ZIndex = 14
+			emoteBtn.Parent = emoteRow
+			UiTheme.styleButton(emoteBtn, C.CYAN_DARK, C.CYAN, 8)
+			UiTheme.addTextStroke(emoteBtn, 1.5)
+			local emoteText = emote
+			emoteBtn.Activated:Connect(function()
+				if callbacks.onRaceEmote ~= nil then
+					callbacks.onRaceEmote(emoteText)
+				else
+					callbacks.onNotice(emoteText)
+				end
+			end)
+		end
+	end
+
 	return {
 		root = backdrop,
 		showEmergencyRefuel = function(
@@ -842,8 +1156,21 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				then summary.finalRubble
 				else 0
 
+			local racePodium = if type(res.racePodium) == "table" then res.racePodium else nil
 			-- Fix Pass 4 rows 5/6: mode pill + labeled Fly Again / Switch CTAs.
-			if lastWasCotD then
+			if racePodium ~= nil then
+				modePill.Text = "MULTIPLAYER RACE - "
+					.. tostring(racePodium.fairPlayTag or "Fair Play")
+				modePill.BackgroundColor3 = C.ORANGE_DARK
+				modePill.TextColor3 = C.GOLD
+				modePillStroke.Color = C.GOLD
+				flyBtn.Size = UDim2.fromScale(0.485, 1)
+				flyBtn.Position = UDim2.fromScale(0, 0)
+				flySub.Text = "Race rematch - same lobby"
+				switchBtn.Visible = false
+				hubBtn.Size = UDim2.fromScale(0.485, 1)
+				hubBtn.Position = UDim2.fromScale(0.515, 0)
+			elseif lastWasCotD then
 				modePill.Text = "DAILY COURSE • LOANER — Emergency Refuel disabled"
 				modePill.BackgroundColor3 = C.ORANGE_DARK
 				modePill.TextColor3 = C.GOLD
@@ -867,14 +1194,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				hubBtn.Position = UDim2.fromScale(0.515, 0)
 			end
 
-			if type(res.racePlacementBonus) == "number" and res.racePlacementBonus > 0 then
-				headerTitle.Text = "RACE COMPLETE — PODIUM RESULTS!"
-				highlightBadge.Visible = true
-				highlightBadge.BackgroundColor3 = C.GOLD
-				highlightBadge.Text = string.format(
-					"🏆 RACE PLACEMENT BONUS: %s!",
-					UiTheme.formatRubbleDelta(res.racePlacementBonus)
-				)
+			flyTitle.Text = "FLY AGAIN"
+			if racePodium ~= nil then
+				headerTitle.Text = "RACE COMPLETE - PODIUM RESULTS!"
+				highlightBadge.Visible = false
 				flyTitle.Text = "REMATCH"
 			elseif res.isNewPB == true then
 				flyTitle.Text = "FLY AGAIN"
@@ -1032,7 +1355,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			-- runs, its bonus is locked to the final post-multiplier total
 			-- (server doubleThisRunBonusRubble), and it stays hidden until the
 			-- odometer count-up below finishes so the numbers always match.
-			local show2x = res.offer2xThisRun == true and finalRubble > 0
+			local show2x = res.offer2xThisRun == true and finalRubble > 0 and racePodium == nil
 			local doubleBonus = if type(res.doubleThisRunBonusRubble) == "number"
 				then res.doubleThisRunBonusRubble
 				else finalRubble
@@ -1049,6 +1372,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			end
 
 			populateContracts(profile, res.contractCompletions, res.activeContracts)
+			populatePodium(racePodium)
 
 			-- FP4 rows 45/46: never light UPGRADE READY! for a maxed player.
 			local canUpgrade = res.hasAffordableUpgrade == true and res.allUpgradesMaxed ~= true

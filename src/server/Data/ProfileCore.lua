@@ -173,6 +173,9 @@ function ProfileCore.defaultData(): ProfileData
 		ContractStreakProgress = 0,
 		LifetimeCoresDestroyed = 0,
 		RacesWon = 0,
+		RacesFinished = 0,
+		RaceStreakCount = 0,
+		LastRaceLobbyKey = "",
 		UnlockedMilestones = {},
 	}
 end
@@ -228,6 +231,8 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.ContractStreakProgress = math.max(0, math.floor(data.ContractStreakProgress))
 	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
+	data.RacesFinished = math.max(0, math.floor(data.RacesFinished))
+	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
 
 	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
 	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).

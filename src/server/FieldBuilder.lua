@@ -1162,6 +1162,74 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	end
 end
 
+-- FP4 row 66: visible 8-second per-player refill orb at a destroyed Fuel
+-- Tanker / Shield Depot wreck site. Each racer's instanced course gets its
+-- own orb instance (server RaceCore claims are per-racer), which Debris
+-- removes after the same 8s lifetime the server enforces.
+local function wreckOrbPartName(orbId: string?): string
+	if orbId ~= nil and orbId ~= "" then
+		local clean = string.gsub(orbId, "[^%w_]", "_")
+		return "WreckOrb_" .. clean
+	end
+	return "WreckOrb"
+end
+
+function FieldBuilder.buildWreckRefillOrb(
+	built: BuiltCourse,
+	localPos: { number },
+	kind: string,
+	orbId: string?
+)
+	if built.destroyed then
+		return
+	end
+	local folder = built.folder:FindFirstChild("RaceWreckOrbs")
+	if folder == nil then
+		local newFolder = Instance.new("Folder")
+		newFolder.Name = "RaceWreckOrbs"
+		newFolder.Parent = built.folder
+		folder = newFolder
+	end
+	local orbFolder = folder :: Folder
+	local name = wreckOrbPartName(orbId)
+	if orbFolder:FindFirstChild(name) ~= nil then
+		return
+	end
+	local worldPos = LaneLayout.toWorld(built.courseIndex, localPos)
+	local isShield = kind == "shield"
+	local orb = makeDecorPart(
+		name,
+		Vector3.new(3.2, 3.2, 3.2),
+		CFrame.new(worldPos[1], worldPos[2], worldPos[3]),
+		if isShield then Color3.fromRGB(36, 198, 255) else Color3.fromRGB(52, 232, 112),
+		Enum.Material.Neon,
+		orbFolder,
+		0.12
+	)
+	orb.Shape = Enum.PartType.Ball
+	local light = Instance.new("PointLight")
+	light.Name = "RefillGlow"
+	light.Color = orb.Color
+	light.Range = 14
+	light.Brightness = 1.6
+	light.Parent = orb
+	Debris:AddItem(orb, balance.RACES.WRECK_ORB_LIFETIME_SECONDS)
+end
+
+function FieldBuilder.removeWreckRefillOrb(built: BuiltCourse, orbId: string)
+	if built.destroyed then
+		return
+	end
+	local folder = built.folder:FindFirstChild("RaceWreckOrbs")
+	if folder == nil then
+		return
+	end
+	local inst = folder:FindFirstChild(wreckOrbPartName(orbId))
+	if inst ~= nil then
+		inst:Destroy()
+	end
+end
+
 function FieldBuilder.removePickup(built: BuiltCourse, segmentIndex: number, pickupId: string)
 	if built.destroyed then
 		return
@@ -1172,6 +1240,78 @@ function FieldBuilder.removePickup(built: BuiltCourse, segmentIndex: number, pic
 		inst:Destroy()
 		built.pickupsByKey[key] = nil
 	end
+end
+
+-- FP4 row 67: checkered Finish Arch for sprint races at the finish distance.
+function FieldBuilder.buildRaceFinishArch(
+	built: BuiltCourse,
+	finishDistance: number,
+	kind: string,
+	mode: string
+)
+	if built.destroyed or kind ~= "sprint" then
+		return
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "RaceFinishArch"
+	folder.Parent = built.folder
+	local halfW = balance.FLIGHT.CANYON_HALF_WIDTH - 2
+	local worldPos = LaneLayout.toWorld(built.courseIndex, { 0, 0, -finishDistance })
+	local gx, _, gz = worldPos[1], worldPos[2], worldPos[3]
+	for _, side in { -1, 1 } do
+		makeDecorPart(
+			if side == -1 then "FinishPylonL" else "FinishPylonR",
+			Vector3.new(2.2, 52, 2.2),
+			CFrame.new(gx + side * halfW, 26, gz),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.Neon,
+			folder,
+			0.25
+		)
+	end
+	local cols = 12
+	local colW = (halfW * 2) / cols
+	for col = 1, cols do
+		local dark = (col % 2) == 0
+		makeDecorPart(
+			"FinishChecker_" .. tostring(col),
+			Vector3.new(colW, 3.4, 0.8),
+			CFrame.new(gx - halfW + colW * (col - 0.5), 48, gz),
+			if dark then Color3.fromRGB(16, 18, 24) else Color3.fromRGB(245, 245, 245),
+			Enum.Material.SmoothPlastic,
+			folder
+		)
+	end
+	local banner = makeDecorPart(
+		"FinishBanner",
+		Vector3.new(halfW * 2, 2.6, 0.6),
+		CFrame.new(gx, 43.5, gz),
+		Color3.fromRGB(16, 24, 42),
+		Enum.Material.SmoothPlastic,
+		folder
+	)
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "FinishSign"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 20
+	sg.Parent = banner
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.FredokaOne
+	lbl.Text = string.format(
+		"FINISH - %sm %s",
+		tostring(math.floor(finishDistance + 0.5)),
+		if mode == "team_2v2" then "2v2" else "FFA"
+	)
+	lbl.TextColor3 = Color3.fromRGB(250, 204, 21)
+	lbl.TextScaled = true
+	lbl.Parent = sg
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.Parent = lbl
 end
 
 -- Spawns sleek, translucent holographic archway Distance Gates (#65, #66)

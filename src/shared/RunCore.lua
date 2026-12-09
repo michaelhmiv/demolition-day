@@ -21,7 +21,7 @@ type SegmentRuntimeState = DamageModel.SegmentRuntimeState
 
 local RunCore = {}
 
-export type EndReason = "fuel" | "integrity" | "ground"
+export type EndReason = "fuel" | "integrity" | "ground" | "finish"
 
 export type FlightIntent = {
 	steerX: number, -- [-1, 1]
@@ -64,6 +64,10 @@ export type RunSummary = {
 	isFirstRun: boolean,
 	-- FP4 rows 39/40: active specialization core for this run ("" = none).
 	specializationId: string?,
+	-- FP4 Section 3: race settlement add-ons (nil on solo/Daily runs).
+	isRace: boolean?,
+	racePlacementBonus: number?,
+	raceStreakBonus: number?,
 }
 
 export type StepImpactEvent = {
@@ -104,6 +108,9 @@ export type RunState = {
 	isFirstRun: boolean,
 	isCotD: boolean,
 	isLoaner: boolean,
+	-- FP4 Section 3: true for shared-course races (bots + humans). Race runs
+	-- never offer Emergency Refuel and end with reason "finish" at the arch.
+	isRace: boolean,
 	-- FP4 rows 39/40: specialization core applied to this run's stats.
 	specializationId: string,
 	-- FP4 row 41: CONDEMN level shaping track caps for this run (0 = none;
@@ -233,7 +240,9 @@ function RunCore.createRun(
 	-- equalized CotD loaner so every daily-course pilot flies the same rocket).
 	specializationId: string?,
 	-- FP4 row 41: optional CONDEMN level raising track caps (ignored on CotD).
-	condemnLevel: number?
+	condemnLevel: number?,
+	-- FP4 Section 3: true when this run is a shared-course race leg.
+	isRace: boolean?
 ): RunState
 	local effectiveLevels = if isCotD
 		then TrackSystem.getPresetBuild("cotd_loaner")
@@ -250,6 +259,7 @@ function RunCore.createRun(
 		isFirstRun = isFirstRun and not isCotD,
 		isCotD = isCotD,
 		isLoaner = isCotD,
+		isRace = isRace == true,
 		specializationId = stats.specializationId,
 		condemnLevel = stats.condemnLevel,
 		stats = stats,
@@ -1027,6 +1037,7 @@ function RunCore.endRun(run: RunState, reason: EndReason)
 	run.ended = true
 	run.endReason = reason
 	run.awaitingContinue = not run.isCotD
+		and run.isRace ~= true
 		and (reason == "fuel" or reason == "integrity")
 		and (run.emergencyRefuelsUsed < balance.EMERGENCY_REFUEL.MAX_PER_RUN)
 end
@@ -1038,6 +1049,9 @@ end
 function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 	if run.isCotD then
 		return false, "disabled_on_cotd"
+	end
+	if run.isRace then
+		return false, "race_mode_disabled"
 	end
 	if run.settled then
 		return false, "already_settled"
@@ -1196,6 +1210,7 @@ function RunCore.settleRun(
 		isCotD = run.isCotD,
 		isFirstRun = run.isFirstRun,
 		specializationId = run.specializationId,
+		isRace = run.isRace,
 	}
 end
 

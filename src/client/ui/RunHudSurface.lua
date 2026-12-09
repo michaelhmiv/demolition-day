@@ -25,6 +25,7 @@ export type RunHudCallbacks = {
 	onTouchThrottle: (boolean) -> (),
 	onTouchAirBrake: (boolean) -> (),
 	onExitSpectate: () -> (),
+	onLeaveRaceSpectate: (() -> ())?,
 	onTapToLaunch: (() -> ())?,
 }
 
@@ -39,13 +40,16 @@ export type RunHudHandle = {
 	showContractToast: (string, number) -> (),
 	showGateToast: (string) -> (),
 	showIgnitionBeat: (boolean?) -> (),
-	setModePill: (boolean, boolean?) -> (),
+	setModePill: (boolean, boolean?, boolean?) -> (),
 	setMinimalMode: (boolean) -> (),
 	showLaunchReady: (boolean) -> (),
 	showSpectate: (string, number, number) -> (),
 	hideSpectate: () -> (),
 	updateRivalPin: (string?, number?) -> (),
-	updateRaceStandings: ({ { name: string, score: number, rank: number } }?) -> (),
+	updateRaceStandings: (any, any?) -> (),
+	resetForLaunch: () -> (),
+	showRaceSpectate: (string) -> (),
+	hideRaceSpectate: () -> (),
 }
 
 local function setDefaultMobileControlsVisible(visible: boolean)
@@ -304,7 +308,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local frenzyBadge = Instance.new("TextLabel")
 	frenzyBadge.Name = "FrenzyMiniBadge"
 	frenzyBadge.Size = UDim2.fromOffset(92, 20)
-	frenzyBadge.Position = UDim2.new(0.58, 0, 0, topY + 42)
+	frenzyBadge.Position = UDim2.new(0.58, 0, 0, topY + 66)
 	frenzyBadge.BackgroundColor3 = C.ORANGE_HEADER -- Fix Pass 4 row 22: purple reserved for Robux buttons
 	frenzyBadge.Font = UiTheme.FONT_DISPLAY
 	frenzyBadge.Text = "⚡ 2x FRENZY"
@@ -352,8 +356,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local modePillStroke = UiTheme.addStroke(modePill, C.CYAN, 1.5)
 	UiTheme.addTextStroke(modePill, 1.5)
 
-	local function applyModePill(isCotD: boolean, isLoaner: boolean?)
-		if isCotD then
+	local function applyModePill(isCotD: boolean, isLoaner: boolean?, isRace: boolean?)
+		if isRace == true then
+			modePill.Text = "MULTIPLAYER RACE"
+			modePill.BackgroundColor3 = C.ORANGE_DARK
+			modePill.TextColor3 = C.GOLD
+			modePillStroke.Color = C.GOLD
+		elseif isCotD then
 			modePill.Text = if isLoaner == false then "DAILY COURSE" else "DAILY COURSE • LOANER"
 			modePill.BackgroundColor3 = C.ORANGE_DARK
 			modePill.TextColor3 = C.GOLD
@@ -366,23 +375,222 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 	end
 
-	-- Slim Top-Right Live Race Standings Pill (Row 29)
-	local standingsPill = Instance.new("TextLabel")
-	standingsPill.Name = "RaceStandingsPill"
-	standingsPill.Size = UDim2.new(0.32, 0, 0, 24)
-	standingsPill.Position = UDim2.new(0.66, 0, 0, topY + 76)
-	standingsPill.BackgroundColor3 = C.PANEL_NAVY
-	standingsPill.BackgroundTransparency = 0.18
-	standingsPill.Font = UiTheme.FONT_BOLD
-	standingsPill.Text = "1st: 0 | 2nd: 0"
-	standingsPill.TextColor3 = C.GOLD
-	standingsPill.TextSize = 12
-	standingsPill.Visible = false
-	standingsPill.ZIndex = 6
-	standingsPill.Parent = root
-	UiTheme.addCorner(standingsPill, 8)
-	UiTheme.addStroke(standingsPill, C.GOLD, 1.5)
-	UiTheme.addTextStroke(standingsPill, 1.5)
+	-- FP4 Section 3 (rows 62/75/81): expanded live standings card (up to 4
+	-- racer rows) with the gap-to-leader line, replacing the old 2-slot pill.
+	local standingsCard = Instance.new("Frame")
+	standingsCard.Name = "RaceStandingsCard"
+	standingsCard.Size = UDim2.new(0.32, 0, 0, 104)
+	standingsCard.Position = UDim2.new(0.66, 0, 0, topY + 76)
+	standingsCard.BackgroundColor3 = C.PANEL_NAVY
+	standingsCard.BackgroundTransparency = 0.14
+	standingsCard.Visible = false
+	standingsCard.ZIndex = 6
+	standingsCard.Parent = root
+	UiTheme.styleCard(standingsCard, C.GOLD, 8, 1.5)
+
+	local standingsHeader = Instance.new("TextLabel")
+	standingsHeader.Name = "Header"
+	standingsHeader.Size = UDim2.new(1, -12, 0, 18)
+	standingsHeader.Position = UDim2.fromOffset(6, 3)
+	standingsHeader.BackgroundTransparency = 1
+	standingsHeader.Font = UiTheme.FONT_DISPLAY
+	standingsHeader.Text = "RACE STANDINGS"
+	standingsHeader.TextColor3 = C.GOLD
+	standingsHeader.TextSize = 12
+	standingsHeader.TextXAlignment = Enum.TextXAlignment.Left
+	standingsHeader.ZIndex = 7
+	standingsHeader.Parent = standingsCard
+	UiTheme.addTextStroke(standingsHeader, 1.5)
+
+	local standingRowLabels: { TextLabel } = {}
+	for rowIdx = 1, 4 do
+		local rowLbl = Instance.new("TextLabel")
+		rowLbl.Name = "StandingRow_" .. tostring(rowIdx)
+		rowLbl.Size = UDim2.new(1, -12, 0, 17)
+		rowLbl.Position = UDim2.fromOffset(6, 20 + (rowIdx - 1) * 17)
+		rowLbl.BackgroundTransparency = 1
+		rowLbl.Font = UiTheme.FONT_BOLD
+		rowLbl.Text = ""
+		rowLbl.TextColor3 = C.TEXT_WHITE
+		rowLbl.TextSize = 12
+		rowLbl.TextXAlignment = Enum.TextXAlignment.Left
+		rowLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		rowLbl.Visible = false
+		rowLbl.ZIndex = 7
+		rowLbl.Parent = standingsCard
+		UiTheme.addTextStroke(rowLbl, 1.5)
+		table.insert(standingRowLabels, rowLbl)
+	end
+
+	local gapLabel = Instance.new("TextLabel")
+	gapLabel.Name = "GapToLeader"
+	gapLabel.Size = UDim2.new(1, -12, 0, 16)
+	gapLabel.Position = UDim2.fromOffset(6, 86)
+	gapLabel.BackgroundTransparency = 1
+	gapLabel.Font = UiTheme.FONT_DISPLAY
+	gapLabel.Text = ""
+	gapLabel.TextColor3 = C.CYAN
+	gapLabel.TextSize = 11
+	gapLabel.TextXAlignment = Enum.TextXAlignment.Left
+	gapLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	gapLabel.ZIndex = 7
+	gapLabel.Parent = standingsCard
+	UiTheme.addTextStroke(gapLabel, 1.5)
+
+	-- Row 81: Red/Blue team badge beside the Score pill (2v2 only).
+	local teamBadge = Instance.new("TextLabel")
+	teamBadge.Name = "RaceTeamBadge"
+	teamBadge.Size = UDim2.new(0.16, 0, 0, 20)
+	teamBadge.Position = UDim2.new(0.58, 0, 0, topY + 44)
+	teamBadge.BackgroundColor3 = C.CRIMSON
+	teamBadge.Font = UiTheme.FONT_DISPLAY
+	teamBadge.Text = "RED TEAM"
+	teamBadge.TextColor3 = C.TEXT_WHITE
+	teamBadge.TextSize = 11
+	teamBadge.TextScaled = true
+	teamBadge.Visible = false
+	teamBadge.ZIndex = 6
+	teamBadge.Parent = root
+	UiTheme.addCorner(teamBadge, 8)
+	local teamBadgeStroke = UiTheme.addStroke(teamBadge, C.GOLD, 1.5)
+	UiTheme.addTextStroke(teamBadge, 1.5)
+
+	-- Row 67: race format label under the mode pill.
+	local raceKindLabel = Instance.new("TextLabel")
+	raceKindLabel.Name = "RaceKindLabel"
+	raceKindLabel.Size = UDim2.new(0.26, 0, 0, 20)
+	raceKindLabel.Position = UDim2.new(0.02, 0, 0, topY + 88)
+	raceKindLabel.BackgroundColor3 = C.CARD_DARK
+	raceKindLabel.BackgroundTransparency = 0.22
+	raceKindLabel.Font = UiTheme.FONT_DISPLAY
+	raceKindLabel.Text = "SPRINT 2,000m"
+	raceKindLabel.TextColor3 = C.GOLD
+	raceKindLabel.TextSize = 11
+	raceKindLabel.TextScaled = true
+	raceKindLabel.Visible = false
+	raceKindLabel.ZIndex = 5
+	raceKindLabel.Parent = root
+	UiTheme.addCorner(raceKindLabel, 8)
+	UiTheme.addStroke(raceKindLabel, C.GOLD, 1.5)
+	UiTheme.addTextStroke(raceKindLabel, 1.5)
+
+	-- Row 85: sprint progress minimap strip with colored rocket pins.
+	local minimap = Instance.new("Frame")
+	minimap.Name = "RaceMinimap"
+	minimap.Size = UDim2.new(0.36, 0, 0, 24)
+	minimap.Position = UDim2.new(0.28, 0, 0, topY + 76)
+	minimap.BackgroundColor3 = C.CARD_DARK
+	minimap.BackgroundTransparency = 0.25
+	minimap.Visible = false
+	minimap.ZIndex = 5
+	minimap.Parent = root
+	UiTheme.addCorner(minimap, 8)
+	UiTheme.addStroke(minimap, C.BORDER_SUBTLE, 1.5)
+
+	local minimapTrack = Instance.new("Frame")
+	minimapTrack.Name = "Track"
+	minimapTrack.Size = UDim2.new(1, -24, 0, 3)
+	minimapTrack.Position = UDim2.fromOffset(12, 10)
+	minimapTrack.BackgroundColor3 = C.BORDER_SUBTLE
+	minimapTrack.BorderSizePixel = 0
+	minimapTrack.ZIndex = 6
+	minimapTrack.Parent = minimap
+
+	local minimapPins: { TextLabel } = {}
+	for pinIdx = 1, 6 do
+		local pin = Instance.new("TextLabel")
+		pin.Name = "MinimapPin_" .. tostring(pinIdx)
+		pin.Size = UDim2.fromOffset(16, 16)
+		pin.AnchorPoint = Vector2.new(0.5, 0.5)
+		pin.Position = UDim2.fromScale(0.06, 0.5)
+		pin.BackgroundTransparency = 1
+		pin.Font = UiTheme.FONT_DISPLAY
+		pin.Text = "▼"
+		pin.TextColor3 = C.GOLD
+		pin.TextSize = 13
+		pin.Visible = false
+		pin.ZIndex = 7
+		pin.Parent = minimap
+		UiTheme.addTextStroke(pin, 1.5)
+		table.insert(minimapPins, pin)
+	end
+
+	local minimapFinish = Instance.new("TextLabel")
+	minimapFinish.Name = "FinishFlag"
+	minimapFinish.Size = UDim2.fromOffset(30, 16)
+	minimapFinish.AnchorPoint = Vector2.new(0.5, 0.5)
+	minimapFinish.Position = UDim2.fromScale(0.5, 0.5)
+	minimapFinish.BackgroundTransparency = 1
+	minimapFinish.Font = UiTheme.FONT_DISPLAY
+	minimapFinish.Text = "🏁"
+	minimapFinish.TextSize = 13
+	minimapFinish.ZIndex = 7
+	minimapFinish.Parent = minimap
+
+	-- Row 68: big synchronized countdown banner (3-2-1-GO!).
+	local countdownLabel = Instance.new("TextLabel")
+	countdownLabel.Name = "RaceCountdown"
+	countdownLabel.Size = UDim2.fromOffset(220, 110)
+	countdownLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	countdownLabel.Position = UDim2.fromScale(0.5, 0.36)
+	countdownLabel.BackgroundTransparency = 1
+	countdownLabel.Font = UiTheme.FONT_ARCADE
+	countdownLabel.Text = "3"
+	countdownLabel.TextColor3 = C.GOLD
+	countdownLabel.TextSize = 84
+	countdownLabel.Visible = false
+	countdownLabel.ZIndex = 17
+	countdownLabel.Parent = root
+	UiTheme.addTextStroke(countdownLabel, 4)
+	local countdownScale = Instance.new("UIScale")
+	countdownScale.Parent = countdownLabel
+
+	-- Row 74: spectate-remaining bar when your race ended early.
+	local raceSpectateBar = Instance.new("Frame")
+	raceSpectateBar.Name = "RaceSpectateBar"
+	raceSpectateBar.Size = UDim2.new(0.62, 0, 0, 46)
+	raceSpectateBar.AnchorPoint = Vector2.new(0.5, 1)
+	raceSpectateBar.Position = UDim2.new(0.5, 0, 1, -18)
+	raceSpectateBar.BackgroundColor3 = C.CARD_DARK
+	raceSpectateBar.BackgroundTransparency = 0.12
+	raceSpectateBar.Visible = false
+	raceSpectateBar.ZIndex = 18
+	raceSpectateBar.Parent = root
+	UiTheme.styleCard(raceSpectateBar, C.CYAN, 10, 2)
+
+	local raceSpectateLabel = Instance.new("TextLabel")
+	raceSpectateLabel.Name = "Label"
+	raceSpectateLabel.Size = UDim2.new(1, -150, 1, 0)
+	raceSpectateLabel.Position = UDim2.fromOffset(12, 0)
+	raceSpectateLabel.BackgroundTransparency = 1
+	raceSpectateLabel.Font = UiTheme.FONT_DISPLAY
+	raceSpectateLabel.Text = "SPECTATING REMAINING RACERS"
+	raceSpectateLabel.TextColor3 = C.TEXT_WHITE
+	raceSpectateLabel.TextSize = 13
+	raceSpectateLabel.TextScaled = true
+	raceSpectateLabel.TextXAlignment = Enum.TextXAlignment.Left
+	raceSpectateLabel.ZIndex = 19
+	raceSpectateLabel.Parent = raceSpectateBar
+	UiTheme.addTextStroke(raceSpectateLabel, 2)
+
+	local leaveRaceBtn = Instance.new("TextButton")
+	leaveRaceBtn.Name = "LeaveRaceSpectateButton"
+	leaveRaceBtn.Size = UDim2.fromOffset(132, 34)
+	leaveRaceBtn.Position = UDim2.new(1, -142, 0.5, -17)
+	leaveRaceBtn.Font = UiTheme.FONT_DISPLAY
+	leaveRaceBtn.Text = "LEAVE TO HUB"
+	leaveRaceBtn.TextColor3 = C.TEXT_WHITE
+	leaveRaceBtn.TextSize = 13
+	leaveRaceBtn.ZIndex = 19
+	leaveRaceBtn.Parent = raceSpectateBar
+	UiTheme.styleButton(leaveRaceBtn, C.CRIMSON, Color3.fromRGB(255, 168, 175), 8)
+	UiTheme.addTextStroke(leaveRaceBtn, 2)
+	leaveRaceBtn.Activated:Connect(function()
+		raceSpectateBar.Visible = false
+		if callbacks.onLeaveRaceSpectate ~= nil then
+			callbacks.onLeaveRaceSpectate()
+		end
+	end)
 
 	-- Compact Rival Distance Tracker pin on right HUD edge (Row 21)
 	local rivalPin = Instance.new("Frame")
@@ -416,7 +624,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local chainBadge = Instance.new("Frame")
 	chainBadge.Name = "ChainBadge"
 	chainBadge.Size = UDim2.new(0.24, 0, 0, 54)
-	chainBadge.Position = UDim2.new(0.74, 0, 0, topY + 104)
+	chainBadge.Position = UDim2.new(0.74, 0, 0, topY + 192)
 	chainBadge.BackgroundColor3 = C.CRIMSON
 	chainBadge.Visible = false
 	chainBadge.ZIndex = 6
@@ -875,6 +1083,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	end)
 
 	local lastChainMult = 1
+	local lastCountdownWhole = 0
+	local countdownNonce = 0
 	local lastChainHits = 0
 	local lastThemeId = ""
 	local sonicBoostTriggered = false
@@ -889,6 +1099,56 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		downtown = "ENTERING DOWNTOWN",
 		landmark = "ENTERING LANDMARK DISTRICT",
 	}
+
+	-- Row 60: wipe every HUD value back to launch defaults so a fresh run can
+	-- never flash the previous run's stale meters for a frame.
+	local function resetHudForLaunch()
+		fuelFill.Size = UDim2.fromScale(1, 1)
+		fuelPctLabel.Text = "100%"
+		fuelFill.BackgroundColor3 = C.ORANGE
+		fuelStroke.Color = C.ORANGE
+		fuelWarn.Visible = false
+		hullFill.Size = UDim2.fromScale(1, 1)
+		hullPctLabel.Text = "100%"
+		hullFill.BackgroundColor3 = C.CYAN
+		scoreValue.Text = "0"
+		rubblePill.Text = "+0 RBL"
+		distPill.Text = "0m"
+		speedBarFill.Size = UDim2.fromScale(0.35, 1)
+		chainBadge.Visible = false
+		lastChainMult = 1
+		lastChainHits = 0
+		lastThemeId = ""
+		sonicBoostTriggered = false
+		standingsCard.Visible = false
+		teamBadge.Visible = false
+		raceKindLabel.Visible = false
+		minimap.Visible = false
+		countdownLabel.Visible = false
+		lastCountdownWhole = 0
+		countdownNonce += 1
+		raceSpectateBar.Visible = false
+		fuelChevron.Visible = false
+		rivalPin.Visible = false
+		frenzyBadge.Visible = false
+		glideBadge.Visible = false
+		ignitionBanner.Visible = false
+		contractToast.Visible = false
+		fuelDeltaLbl.Visible = false
+		hullDeltaLbl.Visible = false
+		themeSubtitle.Visible = false
+		onboardingHint.Visible = false
+		vigStroke.Transparency = 1
+		vignette.BackgroundTransparency = 1
+		for _, rowLbl in standingRowLabels do
+			rowLbl.Visible = false
+			rowLbl.Text = ""
+		end
+		gapLabel.Text = ""
+		for _, pin in minimapPins do
+			pin.Visible = false
+		end
+	end
 
 	local function flashVignette(color: Color3, peakAlpha: number, dur: number)
 		vigStroke.Color = color
@@ -911,6 +1171,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		root = root,
 		spectateBar = spectateBar,
 		setVisible = function(vis: boolean)
+			if vis then
+				resetHudForLaunch()
+			end
 			root.Visible = vis
 			setDefaultMobileControlsVisible(not vis)
 			if not vis then
@@ -921,7 +1184,12 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				setBrakeVisual(false)
 				fuelChevron.Visible = false
 				rivalPin.Visible = false
-				standingsPill.Visible = false
+				standingsCard.Visible = false
+				teamBadge.Visible = false
+				raceKindLabel.Visible = false
+				minimap.Visible = false
+				countdownLabel.Visible = false
+				raceSpectateBar.Visible = false
 				callbacks.onTouchSteer(0, 0)
 				callbacks.onTouchThrottle(false)
 				callbacks.onTouchAirBrake(false)
@@ -1031,8 +1299,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				end
 			end)
 		end,
-		setModePill = function(isCotD: boolean, isLoaner: boolean?)
-			applyModePill(isCotD, isLoaner)
+		setModePill = function(isCotD: boolean, isLoaner: boolean?, isRace: boolean?)
+			applyModePill(isCotD, isLoaner, isRace)
 		end,
 		showIgnitionBeat = function(isFirstRun: boolean?)
 			lastThemeId = ""
@@ -1079,27 +1347,165 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				rivalPin.Visible = false
 			end
 		end,
-		updateRaceStandings = function(
-			standings: { { name: string, score: number, rank: number } }?
-		)
-			if standings == nil or #standings == 0 then
-				standingsPill.Visible = false
+		updateRaceStandings = function(standings: any, raceInfo: any?)
+			if type(standings) ~= "table" or #standings == 0 then
+				standingsCard.Visible = false
+				teamBadge.Visible = false
+				raceKindLabel.Visible = false
+				minimap.Visible = false
 				return
 			end
-			local parts: { string } = {}
-			for i = 1, math.min(2, #standings) do
-				local row = standings[i]
-				local suffix = if row.rank == 1
-					then "1st"
-					elseif row.rank == 2 then "2nd"
-					else (tostring(row.rank) .. "th")
-				table.insert(
-					parts,
-					string.format("%s: %s", suffix, UiTheme.formatNumber(row.score))
+			standingsCard.Visible = true
+			local info: { [string]: any } = if type(raceInfo) == "table" then raceInfo else {}
+			local myUserId = if type(info.myUserId) == "number" then info.myUserId else nil
+
+			-- Header: 2v2 team totals, otherwise a plain standings title (row 62).
+			local isTeamRace = info.raceMode == "team_2v2"
+			if isTeamRace and type(info.raceTeams) == "table" then
+				local redScore = 0
+				local blueScore = 0
+				for _, teamRow in info.raceTeams do
+					if teamRow.teamId == "red" then
+						redScore = teamRow.score or 0
+					elseif teamRow.teamId == "blue" then
+						blueScore = teamRow.score or 0
+					end
+				end
+				standingsHeader.Text = string.format(
+					"RED %s | BLUE %s",
+					UiTheme.formatNumber(redScore),
+					UiTheme.formatNumber(blueScore)
 				)
+			else
+				standingsHeader.Text = "RACE STANDINGS"
 			end
-			standingsPill.Text = table.concat(parts, " | ")
-			standingsPill.Visible = true
+
+			-- Row 62: top-4 rows, but the viewer always sees their own row --
+			-- in a 5-6 racer FFA the 4th slot shows the viewer when ranked lower.
+			local displayRows: { any } = {}
+			for displayIdx = 1, math.min(4, #standings) do
+				table.insert(displayRows, standings[displayIdx])
+			end
+			if myUserId ~= nil and #standings > 4 then
+				for myIdx, candidate in standings do
+					if candidate.userId == myUserId and myIdx > 4 then
+						displayRows[4] = candidate
+					end
+				end
+			end
+			for rowIdx = 1, 4 do
+				local rowLbl = standingRowLabels[rowIdx]
+				local row = displayRows[rowIdx]
+				if row == nil then
+					rowLbl.Visible = false
+				else
+					local rank = if type(row.rank) == "number" then row.rank else rowIdx
+					local suffix = if rank == 1
+						then "1st"
+						elseif rank == 2 then "2nd"
+						elseif rank == 3 then "3rd"
+						else (tostring(rank) .. "th")
+					local isYou = myUserId ~= nil and row.userId == myUserId
+					local displayName = tostring(row.name or "Racer")
+					if isYou then
+						displayName = "You"
+					elseif row.isBot ~= true then
+						displayName = "@" .. displayName
+					end
+					rowLbl.Text = string.format(
+						"%s %s %s",
+						suffix,
+						displayName,
+						UiTheme.formatNumber(if type(row.score) == "number" then row.score else 0)
+					)
+					if isYou then
+						rowLbl.TextColor3 = C.GOLD
+					elseif row.teamId == "red" then
+						rowLbl.TextColor3 = Color3.fromRGB(255, 150, 150)
+					elseif row.teamId == "blue" then
+						rowLbl.TextColor3 = Color3.fromRGB(150, 200, 255)
+					else
+						rowLbl.TextColor3 = C.TEXT_WHITE
+					end
+					rowLbl.Visible = true
+				end
+			end
+
+			-- Row 75: signed gap to the leader under the standings.
+			local gap = info.gapToLeader
+			if type(gap) == "table" and type(gap.gapPoints) == "number" then
+				local pts = math.floor(gap.gapPoints)
+				if gap.amLeading == true then
+					gapLabel.Text = if pts == 0
+						then "TIED FOR LEAD!"
+						else string.format("+%d pts LEADING!", pts)
+					gapLabel.TextColor3 = C.GREEN
+				else
+					local leaderName = tostring(gap.leaderName or "1st")
+					gapLabel.Text = string.format("%d pts behind %s", math.abs(pts), leaderName)
+					gapLabel.TextColor3 = C.CYAN
+				end
+			else
+				gapLabel.Text = ""
+			end
+
+			-- Row 81: team badge beside the Score pill.
+			local myTeam = info.myTeamId
+			if myTeam == "red" then
+				teamBadge.Text = "RED TEAM"
+				teamBadge.BackgroundColor3 = C.CRIMSON
+				teamBadgeStroke.Color = C.GOLD
+				teamBadge.Visible = true
+			elseif myTeam == "blue" then
+				teamBadge.Text = "BLUE TEAM"
+				teamBadge.BackgroundColor3 = C.BLUE
+				teamBadgeStroke.Color = C.GOLD
+				teamBadge.Visible = true
+			else
+				teamBadge.Visible = false
+			end
+
+			-- Row 67: format label (2,000m Sprint vs 90s Blitz).
+			if info.raceKind == "sprint" then
+				local fd = if type(info.finishDistance) == "number"
+					then info.finishDistance
+					else 2000
+				raceKindLabel.Text = string.format("SPRINT - FINISH %sm", UiTheme.formatNumber(fd))
+				raceKindLabel.Visible = true
+			elseif info.raceKind == "blitz" then
+				raceKindLabel.Text = "90s SCORE BLITZ"
+				raceKindLabel.Visible = true
+			else
+				raceKindLabel.Visible = false
+			end
+
+			-- Row 85: sprint minimap pins.
+			if info.raceKind == "sprint" and type(info.raceProgress) == "table" then
+				minimap.Visible = true
+				minimapFinish.Position = UDim2.fromScale(0.97, 0.5)
+				for pinIdx = 1, 6 do
+					local pin = minimapPins[pinIdx]
+					local prog = info.raceProgress[pinIdx]
+					if prog == nil then
+						pin.Visible = false
+					else
+						local frac = if type(prog.fraction) == "number" then prog.fraction else 0
+						local x = 0.06 + math.clamp(frac, 0, 1) * 0.88
+						pin.Position = UDim2.fromScale(x, 0.5)
+						if type(prog.trailColor) == "table" then
+							local tc = prog.trailColor
+							pin.TextColor3 = Color3.fromRGB(
+								math.floor(tc[1] or 255),
+								math.floor(tc[2] or 255),
+								math.floor(tc[3] or 255)
+							)
+						end
+						pin.Visible = true
+					end
+				end
+			else
+				minimap.Visible = false
+			end
 		end,
 		updateTick = function(state: { [string]: any })
 			local fuel = if type(state.fuel) == "number" then state.fuel else 0
@@ -1164,8 +1570,32 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				sonicBoostTriggered = false
 			end
 
+			-- FP4 row 68: 3-2-1 countdown banner from server race state.
+			local countdownSecs = if type(state.raceCountdown) == "number"
+				then state.raceCountdown
+				else 0
+			if countdownSecs > 0 then
+				local whole = math.ceil(countdownSecs)
+				countdownLabel.Visible = true
+				countdownLabel.Text = tostring(whole)
+				countdownLabel.TextColor3 = C.GOLD
+				lastCountdownWhole = whole
+			elseif lastCountdownWhole > 0 then
+				lastCountdownWhole = 0
+				countdownLabel.Text = "GO!"
+				countdownLabel.TextColor3 = C.GREEN
+				countdownLabel.Visible = true
+				countdownNonce += 1
+				local myCountdownNonce = countdownNonce
+				task.delay(0.7, function()
+					if countdownNonce == myCountdownNonce then
+						countdownLabel.Visible = false
+					end
+				end)
+			end
+
 			frenzyBadge.Visible = state.frenzyActive == true
-			applyModePill(state.isCotD == true, state.isLoaner == true)
+			applyModePill(state.isCotD == true, state.isLoaner == true, state.isRace == true)
 			glideBadge.Visible = state.glidingEmpty == true
 
 			-- Theme transition subtle subtitle (v2.3 Row 115)
@@ -1270,6 +1700,20 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end,
 		hideSpectate = function()
 			spectateBar.Visible = false
+		end,
+		resetForLaunch = function()
+			resetHudForLaunch()
+		end,
+		showRaceSpectate = function(leaderName: string)
+			local shown = leaderName
+			if string.sub(leaderName, 1, 4) ~= "Bot_" and leaderName ~= "" then
+				shown = "@" .. leaderName
+			end
+			raceSpectateLabel.Text = string.format("RACE OVER FOR YOU - SPECTATING %s", shown)
+			raceSpectateBar.Visible = true
+		end,
+		hideRaceSpectate = function()
+			raceSpectateBar.Visible = false
 		end,
 	}
 end

@@ -817,6 +817,13 @@ balance.CONTRACTS = {
 			title = "Destroy 2 High-Value Cores",
 		},
 		{
+			id = "finish_race_1",
+			metric = "races_finished",
+			target = 1,
+			rewardRubble = 80,
+			title = "Finish 1 FFA or 2v2 Race",
+		},
+		{
 			id = "fly_distance_1500",
 			metric = "single_run_distance",
 			target = 1500,
@@ -841,6 +848,34 @@ balance.COTD = {
 -- of each UTC day pays an extra amount equal to that run's payout (2x total).
 balance.FIRST_WIN_OF_DAY = {
 	MULTIPLIER = 2.0,
+}
+
+-- FP4 Section 3 (rows 56-90): Shared-Course Multiplayer Races overhaul.
+-- Sprint races finish at a checkered arch (row 67); Blitz races are a
+-- 90-second score attack. Placement bonuses (row 59): FFA 1st/2nd/3rd pay
+-- +500/+250/+100 RBL; each winning 2v2 teammate takes WINNING_TEAM_BONUS.
+balance.RACES = {
+	FINISH_DISTANCE_METERS = 2000,
+	BLITZ_SECONDS = 90,
+	COUNTDOWN_SECONDS = 3,
+	LOBBY_BACKFILL_SECONDS = 15,
+	MAX_RACERS = 6,
+	FFA_TARGET_RACERS = 4,
+	TEAM_TARGET_RACERS = 4,
+	LANE_SPACING_STUDS = 11,
+	PLACEMENT_BONUS_FFA = { 500, 250, 100 },
+	WINNING_TEAM_BONUS_2V2 = 250,
+	WRECK_ORB_LIFETIME_SECONDS = 8,
+	RACE_STREAK_PER_RACE_MULT = 0.10, -- row 83: +10% Rubble per consecutive race in the same lobby
+	RACE_STREAK_MAX_MULT = 0.50, -- streak bonus caps at +50%
+	-- Row 61: AI Bot Racers for SOLO / BOT PRACTICE and lobby backfill.
+	BOT_DEFS = {
+		{ userId = -101, name = "Bot_Apex", skill = 0.9 },
+		{ userId = -102, name = "Bot_Viper", skill = 0.75 },
+		{ userId = -103, name = "Bot_Blaze", skill = 0.6 },
+	},
+	-- Row 80: quick-emote pings on the Race Podium.
+	EMOTES = { "GG!", "REMATCH!", "NICE SHOT!" },
 }
 
 --------------------------------------------------------------------------------

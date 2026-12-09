@@ -822,4 +822,25 @@ function EffectsController.checkDistanceGates(distance: number)
 	end
 end
 
+-- FP4 row 64: a rival smashed this part first -- client shatter burst plus a
+-- floating CLAIMED BY tag; the server already opened the hitbox in your run.
+function EffectsController.spawnRivalClaim(ev: { [string]: any })
+	if type(ev.pos) ~= "table" then
+		return
+	end
+	local matId = if type(ev.materialId) == "string" then ev.materialId else "wood"
+	EffectsController.spawnImpactVfx(ev.pos, matId, false, ev.isCore == true, false, 0, 1)
+	local w = LaneLayout.toWorld(activeCourseIndex, ev.pos)
+	local byName = if type(ev.byName) == "string" then ev.byName else "Rival"
+	local tag = if ev.isBot == true
+		then string.format("CLAIMED BY %s!", byName)
+		else string.format("CLAIMED BY @%s!", byName)
+	EffectsController.spawnPopup(
+		Vector3.new(w[1], w[2] + 4, w[3]),
+		tag,
+		Color3.fromRGB(250, 204, 21),
+		1.15
+	)
+end
+
 return EffectsController

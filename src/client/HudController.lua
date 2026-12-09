@@ -50,10 +50,16 @@ local onOdometerTickCb: (() -> ())? = nil
 local onGraphicsToggleCb: ((boolean) -> ())? = nil
 local onAbortRunCb: (() -> ())? = nil
 local onPurchaseHookCb: ((string) -> ())? = nil
+local onRaceLeaveCb: (() -> ())? = nil
 local screenGuiRef: ScreenGui? = nil
 
 function HudController.setAbortRunHook(onAbort: () -> ())
 	onAbortRunCb = onAbort
+end
+
+-- FP4 row 74: LEAVE TO HUB from the race spectate-remaining bar.
+function HudController.setRaceLeaveHook(onLeave: () -> ())
+	onRaceLeaveCb = onLeave
 end
 
 function HudController.setPurchaseHook(onPurchase: (string) -> ())
@@ -290,6 +296,11 @@ function HudController.init()
 		onTouchAirBrake = function(active: boolean)
 			FlightController.setTouchAirBrake(active)
 		end,
+		onLeaveRaceSpectate = function()
+			if onRaceLeaveCb ~= nil then
+				onRaceLeaveCb()
+			end
+		end,
 		onExitSpectate = function()
 			isSpectating = false
 			FlightController.stopSpectating()
@@ -345,6 +356,20 @@ function HudController.init()
 			if onOdometerTickCb ~= nil then
 				onOdometerTickCb()
 			end
+		end,
+		onRaceRematch = function()
+			isRunEndVisible = false
+			startRunEv:FireServer({ raceRematch = true })
+		end,
+		onRaceEmote = function(emote: string)
+			task.spawn(function()
+				local okEmote, resEmote = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "race_emote", emote = emote })
+				end)
+				if okEmote and type(resEmote) == "table" and resEmote.ok then
+					HudController.showServerCallout(emote)
+				end
+			end)
 		end,
 	})
 
@@ -569,13 +594,45 @@ function HudController.init()
 				end
 			end)
 		end,
-		onQueueRace = function(mode: string, openBuilds: boolean)
+		onQueueRace = function(
+			mode: string,
+			openBuilds: boolean,
+			autoBackfill: boolean?,
+			raceKind: string?
+		)
 			settingsPopover.Visible = false
 			startRunEv:FireServer({
 				isCotD = false,
 				raceMode = mode,
 				openBuilds = openBuilds,
+				autoBackfill = autoBackfill == true,
+				raceKind = raceKind or "sprint",
 			})
+		end,
+		onRaceReady = function(ready: boolean)
+			task.spawn(function()
+				local okReady, resReady = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "race_ready", ready = ready })
+				end)
+				if okReady and type(resReady) == "table" and resReady.ok then
+					HudController.showServerCallout(if ready then "READY!" else "Not ready")
+				end
+			end)
+		end,
+		onInviteRacer = function(targetUserId: number)
+			task.spawn(function()
+				local okInv, resInv = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "invite_racer",
+						targetUserId = targetUserId,
+					})
+				end)
+				if okInv and type(resInv) == "table" and resInv.ok then
+					HudController.showServerCallout("Race invite sent!")
+				else
+					HudController.showServerCallout("Could not send that invite.")
+				end
+			end)
 		end,
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
@@ -617,7 +674,8 @@ function HudController.setInFlight(
 	inFlight: boolean,
 	isFirstRun: boolean?,
 	isCotD: boolean?,
-	isLoaner: boolean?
+	isLoaner: boolean?,
+	isRace: boolean?
 )
 	isFlying = inFlight
 	if inFlight then
@@ -628,7 +686,7 @@ function HudController.setInFlight(
 		if runHud ~= nil then
 			runHud.hideSpectate()
 			runHud.setVisible(true)
-			runHud.setModePill(isCotD == true, isLoaner)
+			runHud.setModePill(isCotD == true, isLoaner, isRace == true)
 			runHud.showIgnitionBeat(isFirstRun)
 		end
 		if hub ~= nil then
@@ -763,11 +821,28 @@ function HudController.updateRivalPin(rivalName: string?, metersAhead: number?)
 	end
 end
 
-function HudController.updateRaceStandings(
-	standings: { { name: string, score: number, rank: number } }?
-)
+function HudController.updateRaceStandings(standings: any, raceState: any?)
+	if type(raceState) == "table" then
+		local localPlayer = Players.LocalPlayer
+		if localPlayer ~= nil then
+			raceState.myUserId = localPlayer.UserId
+		end
+	end
 	if runHud ~= nil then
-		runHud.updateRaceStandings(standings)
+		runHud.updateRaceStandings(standings, raceState)
+	end
+end
+
+-- FP4 row 74: spectate the remaining field after your race run ended early.
+function HudController.showRaceSpectate(leaderName: string)
+	if runHud ~= nil then
+		runHud.showRaceSpectate(leaderName)
+	end
+end
+
+function HudController.hideRaceSpectate()
+	if runHud ~= nil then
+		runHud.hideRaceSpectate()
 	end
 end
 

@@ -34,7 +34,6 @@ local GameServer = {}
 local core = GameCore.create()
 local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
 local playersById: { [number]: Player? } = {}
-local activeRaceByUser: { [number]: RaceCore.RaceMatch? } = {}
 local started = false
 
 local function getUtcDate(): string
@@ -147,13 +146,17 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			})
 		end
 	end
-	local hubPlayers: { { userId: number, name: string, bestDistance: number } } = {}
+	local hubPlayers: { { userId: number, name: string, bestDistance: number, racesWon: number } } =
+		{}
 	for uid, other in core.sessions do
 		table.insert(hubPlayers, {
 			userId = uid,
 			name = other.name,
 			bestDistance = if type(other.profile.BestDistance) == "number"
 				then other.profile.BestDistance
+				else 0,
+			racesWon = if type(other.profile.RacesWon) == "number"
+				then other.profile.RacesWon
 				else 0,
 		})
 	end
@@ -180,6 +183,7 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			math.floor((sess.profile.CondemnLevel :: number?) or 0)
 		),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
+		raceLobby = GameCore.getRaceLobbySnapshot(core, userId, os.clock()),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
 		stats = TrackSystem.computeStats(
 			sess.profile.TrackLevels,
@@ -190,6 +194,23 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			then countFriendsInServer(playersById[userId] :: Player)
 			else 0,
 	}
+end
+
+local function buildRaceCourseForUser(userId: number)
+	local sess = core.sessions[userId]
+	local match = GameCore.getRaceMatchForUser(core, userId)
+	if sess == nil or match == nil then
+		return
+	end
+	local built = FieldBuilder.createCourseContainer(sess.courseIndex, userId, match.seed)
+	if built == nil then
+		return
+	end
+	builtCourses[userId] = built
+	for segIdx = 1, 14 do
+		FieldBuilder.buildSegment(built, RaceCore.ensureMatchSegment(match, segIdx))
+	end
+	FieldBuilder.buildRaceFinishArch(built, match.finishDistance, match.kind, match.mode)
 end
 
 function GameServer.start()
@@ -227,6 +248,7 @@ function GameServer.start()
 				bestDistance = bDist,
 				bestScore = bScore,
 				cotdDistance = cDist,
+				racesWon = if type(s.profile.RacesWon) == "number" then s.profile.RacesWon else 0,
 				trackLevels = s.profile.TrackLevels,
 				equippedSkin = (s.profile.EquippedSkin :: string?) or "",
 				condemnLevel = (s.profile.CondemnLevel :: number?) or 0,
@@ -286,7 +308,26 @@ function GameServer.start()
 			serverEvent:FireClient(plr, "RunStarted", info)
 		end
 	end, function(plr: Player)
-		serverEvent:FireClient(plr, "OpenHubDrawer", { drawer = "races" })
+		local okQ, _reasonQ, resQ = GameCore.handleQueueRace(
+			core,
+			plr.UserId,
+			{ raceMode = "ffa", openBuilds = false, autoBackfill = true, raceKind = "sprint" },
+			os.clock(),
+			getUtcDate()
+		)
+		if okQ and resQ ~= nil and #resQ.started > 0 then
+			for _, entry in resQ.started do
+				local startedPlayer = playersById[entry.userId]
+				if startedPlayer ~= nil then
+					buildRaceCourseForUser(entry.userId)
+					serverEvent:FireClient(startedPlayer, "RunStarted", entry.info)
+				end
+			end
+		else
+			serverEvent:FireClient(plr, "RaceQueued", {})
+			serverEvent:FireClient(plr, "OpenHubDrawer", { drawer = "races" })
+		end
+		flushCallouts(serverEvent)
 	end, function(plr: Player, pedestalIndex: number)
 		serverEvent:FireClient(plr, "OpenHubDrawer", {
 			drawer = "shop",
@@ -334,6 +375,15 @@ function GameServer.start()
 				core.coopDemolitionGoal,
 				core.frenzy.activeUntil > os.time()
 			)
+			HubBuilder.updateRacePad(GameCore.getRacePadStatus(core, os.clock()))
+			local lobbyStarts = GameCore.tickRaceLobbies(core, os.clock())
+			for _, entry in lobbyStarts do
+				local startedPlayer = playersById[entry.userId]
+				if startedPlayer ~= nil then
+					buildRaceCourseForUser(entry.userId)
+					serverEvent:FireClient(startedPlayer, "RunStarted", entry.info)
+				end
+			end
 		end
 	end)
 
@@ -394,17 +444,78 @@ function GameServer.start()
 		return { ok = true, state = snap }
 	end
 
+	-- FP4 Section 3: race starts go through the lobby queue (bots backfill),
+	-- rematches re-queue the previous roster; solo/CotD starts are unchanged.
+	local function fireRaceStarted(entry: { userId: number, info: { [string]: any } })
+		local targetPlayer = playersById[entry.userId]
+		local targetSess = core.sessions[entry.userId]
+		if targetPlayer ~= nil and targetSess ~= nil and targetSess.activeRun ~= nil then
+			buildRaceCourseForUser(entry.userId)
+			Telemetry.logRunStart(
+				targetPlayer,
+				targetSess.activeRun.seed,
+				TrackSystem.formatTrackSummary(targetSess.profile.TrackLevels),
+				(targetSess.profile.ActiveLoadoutIndex :: number?) or 1,
+				targetSess.activeRun.isCotD,
+				targetSess.activeRun.isLoaner
+			)
+		end
+		if targetPlayer ~= nil then
+			serverEvent:FireClient(targetPlayer, "RunStarted", entry.info)
+		end
+	end
+
 	startRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
 		local isRaceReq = type(payload) == "table"
-			and (payload.raceMode == "ffa" or payload.raceMode == "team_2v2")
-		local openBuilds = type(payload) == "table" and payload.openBuilds == true
-
-		-- Shared-Course Multiplayer Race start (Rows 26-30)
-		local effectivePayload = if isRaceReq
-			then { isCotD = false, isRace = true, openBuilds = openBuilds }
-			else payload
+			and (
+				payload.raceMode == "ffa"
+				or payload.raceMode == "team_2v2"
+				or payload.raceMode == "bot_practice"
+				or payload.raceRematch == true
+			)
+		if isRaceReq then
+			local okQ: boolean
+			local reasonQ: string
+			local resQ: any
+			if payload.raceRematch == true then
+				okQ, reasonQ, resQ = GameCore.handleRaceRematch(
+					core,
+					player.UserId,
+					payload,
+					os.clock(),
+					getUtcDate()
+				)
+			else
+				okQ, reasonQ, resQ =
+					GameCore.handleQueueRace(core, player.UserId, payload, os.clock(), getUtcDate())
+			end
+			if not okQ or resQ == nil then
+				serverEvent:FireClient(
+					player,
+					"ActionRejected",
+					{ action = "StartRun", reason = reasonQ }
+				)
+				return
+			end
+			for _, entry in resQ.started do
+				fireRaceStarted(entry)
+			end
+			if #resQ.started == 0 then
+				serverEvent:FireClient(
+					player,
+					"RaceQueued",
+					if payload.raceRematch == true then resQ else (resQ.lobby or {})
+				)
+				local snapQ = makeStateSnapshot(player.UserId)
+				if snapQ ~= nil then
+					serverEvent:FireClient(player, "StateSync", snapQ)
+				end
+			end
+			flushCallouts(serverEvent)
+			return
+		end
 		local ok, reason, info =
-			GameCore.handleStartRun(core, player.UserId, effectivePayload, os.clock(), getUtcDate())
+			GameCore.handleStartRun(core, player.UserId, payload, os.clock(), getUtcDate())
 		if not ok or info == nil then
 			serverEvent:FireClient(
 				player,
@@ -415,33 +526,6 @@ function GameServer.start()
 		end
 		local sess = core.sessions[player.UserId]
 		if sess ~= nil and sess.activeRun ~= nil then
-			if isRaceReq then
-				local mode: RaceCore.RaceMode = if payload.raceMode == "team_2v2"
-					then "team_2v2"
-					else "ffa"
-				local match = RaceCore.createMatch(
-					"race_" .. tostring(sess.activeRun.seed),
-					mode,
-					openBuilds,
-					sess.activeRun.seed,
-					sess.courseIndex,
-					{
-						{
-							userId = player.UserId,
-							name = player.Name,
-							levels = sess.profile.TrackLevels,
-							condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
-						},
-					},
-					os.clock()
-				)
-				activeRaceByUser[player.UserId] = match
-				info.isRace = true
-				info.raceMode = mode
-				info.openBuilds = openBuilds
-			else
-				activeRaceByUser[player.UserId] = nil
-			end
 			local built = FieldBuilder.createCourseContainer(
 				sess.courseIndex,
 				player.UserId,
@@ -478,9 +562,19 @@ function GameServer.start()
 		if sess ~= nil and sess.activeRun ~= nil and built ~= nil then
 			local curSeg =
 				math.max(1, math.floor(sess.activeRun.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
-			for segIdx, plan in sess.activeRun.segments do
-				FieldBuilder.buildSegment(built, plan)
-				local _ = segIdx
+			local flightMatch = GameCore.getRaceMatchForUser(core, player.UserId)
+			if flightMatch ~= nil then
+				for segIdx = 1, curSeg + 6 do
+					FieldBuilder.buildSegment(
+						built,
+						RaceCore.ensureMatchSegment(flightMatch, segIdx)
+					)
+				end
+			else
+				for segIdx, plan in sess.activeRun.segments do
+					FieldBuilder.buildSegment(built, plan)
+					local _ = segIdx
+				end
 			end
 			FieldBuilder.despawnPassedSegments(built, math.max(1, curSeg - 2))
 
@@ -539,24 +633,64 @@ function GameServer.start()
 					serverEvent:FireClient(player, "ChainDropped", {})
 				end
 			end
+			if type(state.raceOrbClaims) == "table" and built ~= nil then
+				for _, orbClaim in state.raceOrbClaims do
+					if type(orbClaim) == "table" and type(orbClaim.orbId) == "string" then
+						FieldBuilder.removeWreckRefillOrb(built, orbClaim.orbId)
+					end
+				end
+			end
 			if type(state.contractToasts) == "table" then
 				for _, toast in state.contractToasts do
 					serverEvent:FireClient(player, "ContractToast", toast)
 				end
 			end
-			flushCallouts(serverEvent)
-		end
-		-- Enforce Emergency Refuel disabled & stream Live Standings Pill during Races (Rows 29-30)
-		local raceMatch = activeRaceByUser[player.UserId]
-		if raceMatch ~= nil then
-			state.awaitingContinue = false
-			state.isRace = true
-			local racer = raceMatch.racers[player.UserId]
-			if racer ~= nil and type(state.damageDealt) == "number" then
-				racer.score = math.floor(state.damageDealt)
+			if type(state.raceClaimEvents) == "table" then
+				local claimMatch = GameCore.getRaceMatchForUser(core, player.UserId)
+				if claimMatch ~= nil then
+					for _, claimEv in state.raceClaimEvents do
+						if claimEv.kind == "claim" then
+							-- FP4 row 66: glowing refill orb in the claimer's own
+							-- course too (removed below if they already drank it).
+							if claimEv.orbKind ~= nil and built ~= nil then
+								FieldBuilder.buildWreckRefillOrb(
+									built,
+									claimEv.pos,
+									tostring(claimEv.orbKind),
+									claimEv.orbId
+								)
+							end
+							for _, otherUid in claimMatch.racerOrder do
+								if otherUid ~= player.UserId then
+									local otherBuilt = builtCourses[otherUid]
+									if otherBuilt ~= nil then
+										FieldBuilder.applyCrackAndBreak(
+											otherBuilt,
+											claimEv.segmentIndex,
+											claimEv.partId,
+											3,
+											nil
+										)
+										if claimEv.orbKind ~= nil then
+											FieldBuilder.buildWreckRefillOrb(
+												otherBuilt,
+												claimEv.pos,
+												tostring(claimEv.orbKind),
+												claimEv.orbId
+											)
+										end
+									end
+									local otherPlayer = playersById[otherUid]
+									if otherPlayer ~= nil then
+										serverEvent:FireClient(otherPlayer, "RaceClaim", claimEv)
+									end
+								end
+							end
+						end
+					end
+				end
 			end
-			local standings = RaceCore.getStandings(raceMatch)
-			state.raceStandings = standings.individual
+			flushCallouts(serverEvent)
 		end
 		serverEvent:FireClient(player, "FlightTick", state)
 
@@ -599,11 +733,54 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "ImpactResolved", res)
+		if type(res.raceClaimEvents) == "table" then
+			local claimMatchRep = GameCore.getRaceMatchForUser(core, player.UserId)
+			if claimMatchRep ~= nil then
+				for _, claimEvRep in res.raceClaimEvents do
+					if claimEvRep.kind == "claim" then
+						if claimEvRep.orbKind ~= nil and built ~= nil then
+							FieldBuilder.buildWreckRefillOrb(
+								built,
+								claimEvRep.pos,
+								tostring(claimEvRep.orbKind),
+								claimEvRep.orbId
+							)
+						end
+						for _, otherUidRep in claimMatchRep.racerOrder do
+							if otherUidRep ~= player.UserId then
+								local otherBuiltRep = builtCourses[otherUidRep]
+								if otherBuiltRep ~= nil then
+									FieldBuilder.applyCrackAndBreak(
+										otherBuiltRep,
+										claimEvRep.segmentIndex,
+										claimEvRep.partId,
+										3,
+										nil
+									)
+									if claimEvRep.orbKind ~= nil then
+										FieldBuilder.buildWreckRefillOrb(
+											otherBuiltRep,
+											claimEvRep.pos,
+											tostring(claimEvRep.orbKind),
+											claimEvRep.orbId
+										)
+									end
+								end
+								local otherPlayerRep = playersById[otherUidRep]
+								if otherPlayerRep ~= nil then
+									serverEvent:FireClient(otherPlayerRep, "RaceClaim", claimEvRep)
+								end
+							end
+						end
+					end
+				end
+			end
+		end
 		-- Fix Pass 4 rows 4/7: a fatal impact ends the run here, between
 		-- FlightTicks — deliver the terminal event immediately (suppressed
 		-- in races) so the Emergency Refuel prompt can never be lost.
 		if type(res) == "table" and res.ended == true then
-			local awaiting = res.awaitingContinue == true and activeRaceByUser[player.UserId] == nil
+			local awaiting = res.awaitingContinue == true and res.isRace ~= true
 			serverEvent:FireClient(player, "RunEnded", {
 				ended = true,
 				awaitingContinue = awaiting,
@@ -629,16 +806,24 @@ function GameServer.start()
 		end
 	end)
 
-	settleRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+	local function settlePlayerRun(player: Player, payload: any)
 		if type(payload) == "table" and payload.abort == true then
-			GameCore.handleAbortRun(core, player.UserId)
+			GameCore.handleAbortRun(core, player.UserId, os.clock())
 		end
+		local raceMatchSettlePre = GameCore.getRaceMatchForUser(core, player.UserId)
 		local effPayload = if type(payload) == "table" then table.clone(payload) else payload
 		if type(effPayload) == "table" then
 			effPayload.hasFriendBonus = countFriendsInServer(player) > 0
 		end
 		local ok, reason, res =
 			GameCore.handleSettleRun(core, player.UserId, effPayload, os.clock(), getUtcDate())
+		if ok and res ~= nil and res.spectateRemaining == true then
+			local specStateNow = GameCore.getRaceSpectateState(core, player.UserId)
+			if specStateNow ~= nil then
+				serverEvent:FireClient(player, "RaceSpectate", specStateNow)
+			end
+			return
+		end
 		if not ok or res == nil then
 			serverEvent:FireClient(
 				player,
@@ -648,21 +833,12 @@ function GameServer.start()
 			return
 		end
 		local summary = res.summary
-		local raceMatch = activeRaceByUser[player.UserId]
-		if raceMatch ~= nil then
-			local bonus = RaceCore.computePlacementBonus(raceMatch, player.UserId)
-			if bonus > 0 then
-				local sess = core.sessions[player.UserId]
-				if sess ~= nil then
-					sess.profile.Rubble = (sess.profile.Rubble or 0) + bonus
-					summary.finalRubble = (summary.finalRubble or 0) + bonus
-					res.racePlacementBonus = bonus
-				end
-			end
-			-- FP4 row 53: first Race win of the day doubles the settled payout.
+		-- FP4 Section 3: placement + streak bonuses already folded into
+		-- finalRubble by GameCore; here the FIRST WIN OF THE DAY race bonus
+		-- (row 53) and the all-time Race Wins leaderboard update land.
+		if raceMatchSettlePre ~= nil then
 			local winSess = core.sessions[player.UserId]
-			if winSess ~= nil and RaceCore.isRaceWin(raceMatch, player.UserId) then
-				winSess.profile.RacesWon = math.floor((winSess.profile.RacesWon or 0) + 1)
+			if winSess ~= nil and RaceCore.isRaceWin(raceMatchSettlePre, player.UserId) then
 				local claimed, fwBonus = MetaSystem.claimFirstWinOfDay(
 					winSess.profile,
 					getUtcDate(),
@@ -672,8 +848,12 @@ function GameServer.start()
 					summary.finalRubble = (summary.finalRubble or 0) + fwBonus
 					res.firstWinBonusRubble = fwBonus
 				end
+				updateOrderedLeaderboard(
+					"RaceWinsAllTime",
+					player.UserId,
+					math.floor((winSess.profile.RacesWon :: number?) or 0)
+				)
 			end
-			activeRaceByUser[player.UserId] = nil
 		end
 		Telemetry.logRunEnd(
 			player,
@@ -719,6 +899,10 @@ function GameServer.start()
 			serverEvent:FireClient(player, "StateSync", snap)
 		end
 		flushCallouts(serverEvent)
+	end
+
+	settleRunEv.OnServerEvent:Connect(function(player: Player, payload: any)
+		settlePlayerRun(player, payload)
 	end)
 
 	upgradeLineFn.OnServerInvoke = function(player: Player, payload: any)
@@ -809,6 +993,33 @@ function GameServer.start()
 				if snap ~= nil then
 					serverEvent:FireClient(player, "StateSync", snap)
 				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "race_ready" then
+			local ok, reason, res =
+				GameCore.handleRaceReady(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "invite_racer" then
+			local ok, reason, res =
+				GameCore.handleInviteRacer(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "race_emote" then
+			local ok, reason, res =
+				GameCore.handleRaceEmote(core, player.UserId, payload, os.clock())
+			if ok then
+				flushCallouts(serverEvent)
 			end
 			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "equip_cosmetic" then
@@ -910,10 +1121,62 @@ function GameServer.start()
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	-- Heartbeat progressive unanchoring capped at 150 awake parts
-	RunService.Heartbeat:Connect(function()
+	-- Heartbeat progressive unanchoring capped at 150 awake parts, plus the
+	-- FP4 Section 3 race engine: bot ticks, claim broadcasts, spectate
+	-- streaming, and deferred settles for spectating racers.
+	RunService.Heartbeat:Connect(function(dt: number)
 		for _, built in builtCourses do
 			FieldBuilder.stepProgressiveUnanchor(built)
+		end
+		local botEvents = GameCore.tickRaceBots(core, dt, os.clock())
+		for _, pending in botEvents do
+			local ev = pending.event
+			for _, humanUid in pending.humanUserIds do
+				local humanPlayer = playersById[humanUid]
+				if humanPlayer ~= nil then
+					if ev.kind == "claim" then
+						local builtH = builtCourses[humanUid]
+						if builtH ~= nil then
+							FieldBuilder.applyCrackAndBreak(
+								builtH,
+								ev.segmentIndex,
+								ev.partId,
+								3,
+								nil
+							)
+							if ev.orbKind ~= nil then
+								FieldBuilder.buildWreckRefillOrb(
+									builtH,
+									ev.pos,
+									tostring(ev.orbKind),
+									ev.orbId
+								)
+							end
+						end
+					end
+					serverEvent:FireClient(humanPlayer, "RaceClaim", ev)
+				end
+			end
+		end
+		flushCallouts(serverEvent)
+		for uidHere, sessHere in core.sessions do
+			if sessHere.raceSpectate then
+				local specStateHere = GameCore.getRaceSpectateState(core, uidHere)
+				local specPlayerHere = playersById[uidHere]
+				if specStateHere ~= nil and specPlayerHere ~= nil then
+					serverEvent:FireClient(specPlayerHere, "RaceSpectate", specStateHere)
+				end
+			end
+		end
+		for _, pendingSettle in GameCore.getRacePendingSettles(core) do
+			local pendingPlayer = playersById[pendingSettle.userId]
+			local pendingSess = core.sessions[pendingSettle.userId]
+			if pendingPlayer ~= nil and pendingSess ~= nil and pendingSess.activeRun ~= nil then
+				settlePlayerRun(pendingPlayer, {
+					runId = pendingSess.runNonce,
+					forceSettle = true,
+				})
+			end
 		end
 	end)
 end

@@ -24,6 +24,8 @@ local FieldBuilder = require(script.Parent.FieldBuilder)
 local HubBuilder = {}
 
 local hubBuilt = false
+local racePadBorderRef: BasePart? = nil
+local racePadSignRef: TextLabel? = nil
 local jumbotronCycleIdx = 0
 local lastJumbotronCycleAt = 0
 
@@ -33,6 +35,7 @@ export type PodiumEntry = {
 	bestDistance: number,
 	bestScore: number,
 	cotdDistance: number,
+	racesWon: number,
 	trackLevels: { [string]: number }?,
 	equippedSkin: string?,
 	condemnLevel: number?,
@@ -529,6 +532,12 @@ function HubBuilder.ensureSocialHub(
 			title = "COURSE OF THE DAY",
 			color = Color3.fromRGB(246, 118, 24),
 		},
+		{
+			name = "Board_RaceWins",
+			x = 28,
+			title = "RACE WINS",
+			color = Color3.fromRGB(232, 54, 68),
+		},
 	}
 	for _, bSpec in boardSpecs do
 		local board = makeHubPart(
@@ -659,11 +668,14 @@ function HubBuilder.ensureSocialHub(
 	local raceBodyLbl = makeSurfaceBoard(
 		raceSignBoard,
 		Enum.NormalId.Left,
-		"RACE PAD • FFA / 2v2",
-		"STEP ON PAD TO QUEUE\n0 / 4 PLAYERS READY",
+		"RACE PAD",
+		"FFA / 2v2\n0/4 READY",
 		Color3.fromRGB(255, 198, 96),
 		75
 	)
+	raceBodyLbl.TextWrapped = true
+	racePadBorderRef = raceGlowBorder
+	racePadSignRef = raceBodyLbl
 	local racePrompt = Instance.new("ProximityPrompt")
 	racePrompt.ActionText = "Queue Race (FFA / 2v2)"
 	racePrompt.ObjectText = "Multiplayer Race Pad"
@@ -672,7 +684,7 @@ function HubBuilder.ensureSocialHub(
 	racePrompt.Parent = racePad
 	racePrompt.Triggered:Connect(function(plr: Player)
 		raceGlowBorder.Color = Color3.fromRGB(34, 214, 112)
-		raceBodyLbl.Text = "1 / 4 PLAYERS READY\nSTARTING LOBBY..."
+		raceBodyLbl.Text = "1/4 READY\nLOBBY OPEN..."
 		onPromptRacePad(plr)
 	end)
 
@@ -949,6 +961,15 @@ function HubBuilder.updateLeaderboardPlaza(entries: { PodiumEntry })
 	table.sort(byCotD, function(a, b)
 		return a.cotdDistance > b.cotdDistance
 	end)
+	local byWins = table.clone(entries)
+	table.sort(byWins, function(a, b)
+		local aw = a.racesWon or 0
+		local bw = b.racesWon or 0
+		if aw ~= bw then
+			return aw > bw
+		end
+		return b.name > a.name
+	end)
 
 	local function formatTop3(list: { PodiumEntry }, getVal: (PodiumEntry) -> string): string
 		local lines: { string } = {}
@@ -987,6 +1008,12 @@ function HubBuilder.updateLeaderboardPlaza(entries: { PodiumEntry })
 		"Board_CotD",
 		formatTop3(byCotD, function(e)
 			return tostring(math.floor(e.cotdDistance)) .. "m"
+		end)
+	)
+	setBoard(
+		"Board_RaceWins",
+		formatTop3(byWins, function(e)
+			return tostring(math.floor(e.racesWon or 0)) .. " wins"
 		end)
 	)
 
@@ -1272,6 +1299,37 @@ function HubBuilder.updatePedestalCountdown()
 		local mins = math.floor((rem % 3600) / 60)
 		local secs = rem % 60
 		body.Text = string.format("ROTATES IN %02d:%02d:%02d", hrs, mins, secs)
+	end
+end
+
+-- FP4 row 70: live Race Pad status from the lobby queue (lights the pad and
+-- shows "N/TARGET PLAYERS READY (STARTING IN Ns...)" with the bot backfill
+-- state). Short lines keep the sign unclipped (row 71).
+function HubBuilder.updateRacePad(status: { [string]: any })
+	local border = racePadBorderRef
+	local sign = racePadSignRef
+	if border == nil or sign == nil then
+		return
+	end
+	local queued = if type(status.queuedCount) == "number"
+		then math.floor(status.queuedCount :: number)
+		else 0
+	local target = if type(status.targetCount) == "number"
+		then math.max(1, math.floor(status.targetCount :: number))
+		else 4
+	local secondsLeft = if type(status.secondsLeft) == "number"
+		then math.floor(status.secondsLeft :: number)
+		else 15
+	local backfillOn = status.autoBackfill == true
+	if queued == 0 then
+		border.Color = Color3.fromRGB(232, 54, 68)
+		sign.Text = "FFA / 2v2\n0/" .. tostring(target) .. " READY"
+	else
+		border.Color = Color3.fromRGB(34, 214, 112)
+		local tail = if backfillOn
+			then "STARTING IN " .. tostring(secondsLeft) .. "s"
+			else "WAITING..."
+		sign.Text = string.format("%d/%d READY\n%s", queued, target, tail)
 	end
 end
 

@@ -265,4 +265,19 @@ function AudioController.playOdometerTick()
 	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.25, 1.4)
 end
 
+-- FP4 row 89: podium fanfare -- trumpet-style blast for 1st place, a punchy
+-- upbeat chord for 2nd/3rd.
+function AudioController.playPodiumFanfare(rank: number?)
+	if rank == 1 then
+		playOneShot(AudioController.SOUND_IDS.gateChime, 0.7, 1.8)
+		playOneShot(AudioController.SOUND_IDS.pickup, 0.55, 1.9)
+		task.delay(0.12, function()
+			playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 2.1)
+		end)
+	elseif rank == 2 or rank == 3 then
+		playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.35)
+		playOneShot(AudioController.SOUND_IDS.pickup, 0.5, 1.55)
+	end
+end
+
 return AudioController

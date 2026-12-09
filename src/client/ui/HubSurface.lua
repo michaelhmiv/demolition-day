@@ -38,7 +38,9 @@ export type HubCallbacks = {
 	onRerollContract: ((number) -> ())?,
 	onEquipCosmetic: ((string, string) -> ())?,
 	onBuyRubbleSink: ((string) -> ())?,
-	onQueueRace: ((string, boolean) -> ())?,
+	onQueueRace: ((string, boolean, boolean?, string?) -> ())?,
+	onRaceReady: ((boolean) -> ())?,
+	onInviteRacer: ((number) -> ())?,
 	onNotice: (string) -> (),
 }
 
@@ -86,6 +88,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local topInset = UiTheme.getSafeTopInset()
 	local latestFlyers: { { [string]: any } } = {}
 	local raceOpenBuilds = false
+	local raceAutoBackfill = true
+	local raceKind = "sprint"
 	local pendingGiftItemId = ""
 	local selectedShopTab = "featured"
 	local activePreviewItem: { [string]: any }? = nil
@@ -2104,8 +2108,17 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			UiTheme.styleButton(cancelBtn, C.CARD_ROW, C.BORDER_SUBTLE, 10)
 			cancelBtn.Activated:Connect(closeDrawer)
 		elseif activeDrawerName == "races" then
-			-- v2.3 Rows 95, 96, 233: FFA, 2v2 Teams, and Solo/Bot Practice Race
+			-- FP4 Section 3 (rows 67-73/79): live party lobby with build-mode and
+			-- format pills, party members, server invites, ready + backfill
+			-- toggles, join-existing-queue, and the three launch buttons.
 			drawerTitle.Text = "SHARED-COURSE MULTIPLAYER RACES"
+			local raceLobby = if type(lastState.raceLobby) == "table"
+				then lastState.raceLobby
+				else {}
+			local myUserId = if type(lastState.userId) == "number" then lastState.userId else 0
+			local hubList = if type(lastState.hubPlayers) == "table"
+				then lastState.hubPlayers
+				else {}
 
 			local modeBtn = Instance.new("TextButton")
 			modeBtn.Name = "RaceBuildModeToggle"
@@ -2125,9 +2138,301 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				refreshDrawerContent()
 			end)
 
+			local buildExplain = Instance.new("TextLabel")
+			buildExplain.LayoutOrder = 2
+			buildExplain.Size = UDim2.new(1, 0, 0, 20)
+			buildExplain.BackgroundTransparency = 1
+			buildExplain.Font = UiTheme.FONT_BOLD
+			buildExplain.Text = if raceOpenBuilds
+				then "OPEN BUILDS: Bring your own Garage upgrades"
+				else "EQUALIZED LOANERS: Everyone flies the same maxed rocket"
+			buildExplain.TextColor3 = if raceOpenBuilds then C.ORANGE else C.CYAN
+			buildExplain.TextSize = 12
+			buildExplain.TextScaled = true
+			buildExplain.ZIndex = 19
+			buildExplain.Parent = drawerBody
+
+			local kindBtn = Instance.new("TextButton")
+			kindBtn.Name = "RaceKindToggle"
+			kindBtn.LayoutOrder = 3
+			kindBtn.Size = UDim2.new(1, 0, 0, 40)
+			kindBtn.Font = UiTheme.FONT_DISPLAY
+			kindBtn.Text = if raceKind == "blitz"
+				then "FORMAT: 90-SECOND SCORE BLITZ (Most Points Wins)"
+				else "FORMAT: 2,000m SPRINT (Checkered Finish Arch)"
+			kindBtn.TextColor3 = C.TEXT_WHITE
+			kindBtn.TextSize = 13
+			kindBtn.ZIndex = 19
+			kindBtn.Parent = drawerBody
+			UiTheme.styleButton(
+				kindBtn,
+				if raceKind == "blitz" then C.BLUE else C.GREEN_DARK,
+				nil,
+				10
+			)
+			kindBtn.Activated:Connect(function()
+				raceKind = if raceKind == "blitz" then "sprint" else "blitz"
+				refreshDrawerContent()
+			end)
+
+			local partyCard = Instance.new("Frame")
+			partyCard.Name = "RacePartyLobby"
+			partyCard.LayoutOrder = 4
+			partyCard.Size = UDim2.new(1, 0, 0, 92)
+			partyCard.BackgroundColor3 = C.CARD_DARK
+			partyCard.ZIndex = 19
+			partyCard.Parent = drawerBody
+			UiTheme.styleCard(partyCard, C.CYAN, 10, 1.5)
+
+			local partyTitle = Instance.new("TextLabel")
+			partyTitle.Size = UDim2.new(1, -16, 0, 20)
+			partyTitle.Position = UDim2.fromOffset(10, 6)
+			partyTitle.BackgroundTransparency = 1
+			partyTitle.Font = UiTheme.FONT_DISPLAY
+			partyTitle.Text = "PARTY LOBBY"
+			partyTitle.TextColor3 = C.CYAN
+			partyTitle.TextSize = 13
+			partyTitle.TextXAlignment = Enum.TextXAlignment.Left
+			partyTitle.ZIndex = 20
+			partyTitle.Parent = partyCard
+
+			local partyBody = Instance.new("TextLabel")
+			partyBody.Size = UDim2.new(1, -16, 1, -32)
+			partyBody.Position = UDim2.fromOffset(10, 28)
+			partyBody.BackgroundTransparency = 1
+			partyBody.Font = UiTheme.FONT_BOLD
+			partyBody.TextColor3 = C.TEXT_WHITE
+			partyBody.TextSize = 12
+			partyBody.TextXAlignment = Enum.TextXAlignment.Left
+			partyBody.TextYAlignment = Enum.TextYAlignment.Top
+			partyBody.TextWrapped = true
+			partyBody.ZIndex = 20
+			partyBody.Parent = partyCard
+			do
+				local lines: { string } = {}
+				if raceLobby.queued == true and type(raceLobby.members) == "table" then
+					for _, member in raceLobby.members do
+						local readyMk = if member.ready == true then "READY" else "waiting"
+						local youMk = if member.userId == myUserId then " (YOU)" else ""
+						table.insert(
+							lines,
+							string.format("%s%s - %s", tostring(member.name), youMk, readyMk)
+						)
+					end
+				else
+					for idx, hp in hubList do
+						if 6 >= idx then
+							local youMk = if hp.userId == myUserId then " (YOU)" else ""
+							local wins = if type(hp.racesWon) == "number" then hp.racesWon else 0
+							table.insert(
+								lines,
+								string.format(
+									"%s%s - %dm best - %d race wins",
+									tostring(hp.name),
+									youMk,
+									math.floor(hp.bestDistance or 0),
+									math.floor(wins)
+								)
+							)
+						end
+					end
+				end
+				if #lines == 0 then
+					table.insert(lines, "Step on the RACE PAD or queue below!")
+				end
+				partyBody.Text = table.concat(lines, "\n")
+			end
+
+			if type(raceLobby.pendingInvite) == "table" then
+				local invite = raceLobby.pendingInvite
+				local inviteCard = Instance.new("Frame")
+				inviteCard.Name = "RaceInviteCard"
+				inviteCard.LayoutOrder = 5
+				inviteCard.Size = UDim2.new(1, 0, 0, 44)
+				inviteCard.BackgroundColor3 = Color3.fromRGB(64, 48, 12)
+				inviteCard.ZIndex = 19
+				inviteCard.Parent = drawerBody
+				UiTheme.styleCard(inviteCard, C.GOLD, 10, 1.5)
+
+				local inviteLbl = Instance.new("TextLabel")
+				inviteLbl.Size = UDim2.new(0.62, -8, 1, 0)
+				inviteLbl.Position = UDim2.fromOffset(10, 0)
+				inviteLbl.BackgroundTransparency = 1
+				inviteLbl.Font = UiTheme.FONT_BOLD
+				inviteLbl.Text = string.format(
+					"@%s invited you to a Race!",
+					tostring(invite.fromName or "A racer")
+				)
+				inviteLbl.TextColor3 = C.GOLD
+				inviteLbl.TextSize = 13
+				inviteLbl.TextScaled = true
+				inviteLbl.TextXAlignment = Enum.TextXAlignment.Left
+				inviteLbl.ZIndex = 20
+				inviteLbl.Parent = inviteCard
+
+				local joinInviteBtn = Instance.new("TextButton")
+				joinInviteBtn.Name = "JoinInviteButton"
+				joinInviteBtn.Size = UDim2.new(0.34, -8, 1, -12)
+				joinInviteBtn.Position = UDim2.new(0.66, 0, 0, 6)
+				joinInviteBtn.Font = UiTheme.FONT_DISPLAY
+				joinInviteBtn.Text = "JOIN RACE"
+				joinInviteBtn.TextColor3 = C.TEXT_WHITE
+				joinInviteBtn.TextSize = 13
+				joinInviteBtn.ZIndex = 20
+				joinInviteBtn.Parent = inviteCard
+				UiTheme.styleButton(joinInviteBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 8)
+				local inviteMode = tostring(invite.mode or "ffa")
+				joinInviteBtn.Activated:Connect(function()
+					closeDrawer()
+					if callbacks.onQueueRace ~= nil then
+						callbacks.onQueueRace(
+							inviteMode,
+							raceOpenBuilds,
+							raceAutoBackfill,
+							raceKind
+						)
+					end
+				end)
+			end
+
+			local inviteRows = 0
+			for _, hp in hubList do
+				if hp.userId ~= myUserId and 3 > inviteRows then
+					inviteRows += 1
+					local inviteRow = Instance.new("Frame")
+					inviteRow.LayoutOrder = 10 + inviteRows
+					inviteRow.Size = UDim2.new(1, 0, 0, 34)
+					inviteRow.BackgroundColor3 = C.CARD_ROW
+					inviteRow.ZIndex = 19
+					inviteRow.Parent = drawerBody
+					UiTheme.styleCard(inviteRow, C.BORDER_SUBTLE, 8, 1)
+
+					local inviteName = Instance.new("TextLabel")
+					inviteName.Size = UDim2.new(0.6, -8, 1, 0)
+					inviteName.Position = UDim2.fromOffset(10, 0)
+					inviteName.BackgroundTransparency = 1
+					inviteName.Font = UiTheme.FONT_BOLD
+					inviteName.Text = "@" .. tostring(hp.name)
+					inviteName.TextColor3 = C.TEXT_WHITE
+					inviteName.TextSize = 13
+					inviteName.TextXAlignment = Enum.TextXAlignment.Left
+					inviteName.ZIndex = 20
+					inviteName.Parent = inviteRow
+
+					local inviteBtn = Instance.new("TextButton")
+					inviteBtn.Name = "InviteRacerButton"
+					inviteBtn.Size = UDim2.new(0.3, -8, 1, -8)
+					inviteBtn.Position = UDim2.new(0.7, 0, 0, 4)
+					inviteBtn.Font = UiTheme.FONT_DISPLAY
+					inviteBtn.Text = "INVITE"
+					inviteBtn.TextColor3 = C.TEXT_WHITE
+					inviteBtn.TextSize = 12
+					inviteBtn.ZIndex = 20
+					inviteRow.Parent = inviteRow
+					UiTheme.styleButton(inviteBtn, C.CYAN_DARK, C.CYAN, 8)
+					local targetUid = hp.userId
+					inviteBtn.Activated:Connect(function()
+						if callbacks.onInviteRacer ~= nil then
+							callbacks.onInviteRacer(targetUid)
+						else
+							callbacks.onNotice("Invite sent!")
+						end
+					end)
+				end
+			end
+
+			if raceLobby.queued == true then
+				local queueLbl = Instance.new("TextLabel")
+				queueLbl.LayoutOrder = 20
+				queueLbl.Size = UDim2.new(1, 0, 0, 22)
+				queueLbl.BackgroundTransparency = 1
+				queueLbl.Font = UiTheme.FONT_DISPLAY
+				queueLbl.Text = string.format(
+					"QUEUED %s %d/%d - STARTING IN %ds",
+					if raceLobby.mode == "team_2v2" then "2v2" else "FFA",
+					math.floor(raceLobby.queuedCount or 0),
+					math.floor(raceLobby.targetCount or 4),
+					math.floor(raceLobby.startsInSeconds or 15)
+				)
+				queueLbl.TextColor3 = C.GREEN
+				queueLbl.TextSize = 13
+				queueLbl.ZIndex = 19
+				queueLbl.Parent = drawerBody
+			end
+
+			local readyBtn = Instance.new("TextButton")
+			readyBtn.Name = "RaceReadyToggle"
+			readyBtn.LayoutOrder = 21
+			readyBtn.Size = UDim2.new(1, 0, 0, 40)
+			readyBtn.Font = UiTheme.FONT_DISPLAY
+			readyBtn.Text = if raceLobby.ready == true
+				then "READY! (tap to unready)"
+				else "READY UP"
+			readyBtn.TextColor3 = C.TEXT_WHITE
+			readyBtn.TextSize = 14
+			readyBtn.ZIndex = 19
+			readyBtn.Parent = drawerBody
+			UiTheme.styleButton(
+				readyBtn,
+				if raceLobby.ready == true then C.GREEN else C.CARD_ROW,
+				C.BORDER_SUBTLE,
+				10
+			)
+			readyBtn.Activated:Connect(function()
+				if callbacks.onRaceReady ~= nil then
+					callbacks.onRaceReady(raceLobby.ready ~= true)
+				end
+			end)
+
+			local backfillBtn = Instance.new("TextButton")
+			backfillBtn.Name = "RaceAutoBackfillToggle"
+			backfillBtn.LayoutOrder = 22
+			backfillBtn.Size = UDim2.new(1, 0, 0, 40)
+			backfillBtn.Font = UiTheme.FONT_DISPLAY
+			backfillBtn.Text = if raceAutoBackfill
+				then "AUTO-BACKFILL WITH BOTS: ON (starts in 15s)"
+				else "AUTO-BACKFILL WITH BOTS: OFF (wait for players)"
+			backfillBtn.TextColor3 = C.TEXT_WHITE
+			backfillBtn.TextSize = 13
+			backfillBtn.ZIndex = 19
+			backfillBtn.Parent = drawerBody
+			UiTheme.styleButton(
+				backfillBtn,
+				if raceAutoBackfill then C.GREEN_DARK else C.CARD_ROW,
+				nil,
+				10
+			)
+			backfillBtn.Activated:Connect(function()
+				raceAutoBackfill = not raceAutoBackfill
+				refreshDrawerContent()
+			end)
+
+			local joinQueueBtn = Instance.new("TextButton")
+			joinQueueBtn.Name = "JoinExistingQueueButton"
+			joinQueueBtn.LayoutOrder = 23
+			joinQueueBtn.Size = UDim2.new(1, 0, 0, 44)
+			joinQueueBtn.Font = UiTheme.FONT_DISPLAY
+			local anyQueued = if type(raceLobby.anyQueuedCount) == "number"
+				then math.floor(raceLobby.anyQueuedCount)
+				else 0
+			joinQueueBtn.Text = if anyQueued > 0
+				then string.format("JOIN EXISTING QUEUE (%d waiting)", anyQueued)
+				else "JOIN EXISTING QUEUE (FFA)"
+			joinQueueBtn.TextColor3 = C.TEXT_WHITE
+			joinQueueBtn.TextSize = 14
+			joinQueueBtn.ZIndex = 19
+			joinQueueBtn.Parent = drawerBody
+			UiTheme.styleButton(joinQueueBtn, C.CYAN_DARK, C.CYAN, 10)
+			joinQueueBtn.Activated:Connect(function()
+				closeDrawer()
+				if callbacks.onQueueRace ~= nil then
+					callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind)
+				end
+			end)
+
 			local ffaBtn = Instance.new("TextButton")
 			ffaBtn.Name = "QueueFFAButton"
-			ffaBtn.LayoutOrder = 2
+			ffaBtn.LayoutOrder = 24
 			ffaBtn.Size = UDim2.new(1, 0, 0, 54)
 			ffaBtn.Font = UiTheme.FONT_ARCADE
 			ffaBtn.Text = "START FREE-FOR-ALL (2-6 RACERS)"
@@ -2140,13 +2445,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			ffaBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("ffa", raceOpenBuilds)
+					callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind)
 				end
 			end)
 
 			local teamBtn = Instance.new("TextButton")
 			teamBtn.Name = "Queue2v2Button"
-			teamBtn.LayoutOrder = 3
+			teamBtn.LayoutOrder = 25
 			teamBtn.Size = UDim2.new(1, 0, 0, 54)
 			teamBtn.Font = UiTheme.FONT_ARCADE
 			teamBtn.Text = "START 2v2 TEAM DEMOLITION"
@@ -2159,14 +2464,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			teamBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("team_2v2", raceOpenBuilds)
+					callbacks.onQueueRace("team_2v2", raceOpenBuilds, raceAutoBackfill, raceKind)
 				end
 			end)
 
-			-- Solo / Bot Practice Race option for 1-player servers (Row 96)
 			local botBtn = Instance.new("TextButton")
 			botBtn.Name = "SoloBotPracticeRaceButton"
-			botBtn.LayoutOrder = 4
+			botBtn.LayoutOrder = 26
 			botBtn.Size = UDim2.new(1, 0, 0, 50)
 			botBtn.Font = UiTheme.FONT_DISPLAY
 			botBtn.Text = "SOLO / BOT PRACTICE RACE (vs 3 AI Rivals)"
@@ -2179,17 +2483,17 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			botBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("ffa", raceOpenBuilds)
+					callbacks.onQueueRace("bot_practice", raceOpenBuilds, true, raceKind)
 				end
 			end)
 
 			local rulesLbl = Instance.new("TextLabel")
-			rulesLbl.LayoutOrder = 5
-			rulesLbl.Size = UDim2.new(1, 0, 0, 48)
+			rulesLbl.LayoutOrder = 27
+			rulesLbl.Size = UDim2.new(1, 0, 0, 56)
 			rulesLbl.BackgroundTransparency = 1
 			rulesLbl.Font = UiTheme.FONT_BOLD
 			rulesLbl.Text =
-				"First-Hit Shared Destruction Claim • Per-Player Instanced Pickups (Zero Starvation)\nNon-Colliding Racers • Emergency Refuel Disabled • Placement Bonus Rubble!"
+				"First-Hit Claims - Per-Player Pickups - 8s Refill Orbs\nPodium pays +500/+250/+100 RBL - Emergency Refuel off - Fair Play!"
 			rulesLbl.TextColor3 = C.TEXT_MUTED
 			rulesLbl.TextSize = 11
 			rulesLbl.TextWrapped = true

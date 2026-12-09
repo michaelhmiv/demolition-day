@@ -1288,6 +1288,183 @@ local function checkV24EconomyRebalance2(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 3 row 90: end-to-end race SelfTest — 2+ racers spawn (solo +
+-- named bots), the shared course generates past 3,000m with no void cutoff,
+-- first-hit claims pay once, fuel cells refill every racer, and the Podium
+-- Results payload from settlement carries ranked entries with bonuses.
+local function checkV24RaceOverhaul(): SelfTest.CheckResult
+	local name = "FP4 race overhaul end-to-end"
+	local core = GameCore.create()
+	local profile = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9101, "SelfTestRacer", profile)
+	local okQ, _reasonQ, resQ =
+		GameCore.handleQueueRace(core, 9101, { raceMode = "bot_practice" }, 7000, "2026-12-09")
+	if not okQ or resQ == nil or #resQ.started ~= 1 then
+		return { name = name, passed = false, detail = "bot practice queue did not start a race" }
+	end
+	local match = GameCore.getRaceMatchForUser(core, 9101)
+	if match == nil or #match.racerOrder ~= 4 then
+		return {
+			name = name,
+			passed = false,
+			detail = "race did not spawn 4 racers (human + 3 bots)",
+		}
+	end
+	local botIds: { number } = {}
+	local laneSeen: { [number]: boolean } = {}
+	for _, uid in match.racerOrder do
+		local racer = match.racers[uid]
+		if racer == nil then
+			return { name = name, passed = false, detail = "missing racer entry" }
+		end
+		if racer.isBot then
+			table.insert(botIds, uid)
+		end
+		if laneSeen[racer.run.pos[1]] == true then
+			return { name = name, passed = false, detail = "starting grid lanes collide" }
+		end
+		laneSeen[racer.run.pos[1]] = true
+	end
+	if #botIds ~= 3 then
+		return { name = name, passed = false, detail = "expected exactly 3 AI bot racers" }
+	end
+	if match.segments[32] == nil then
+		return {
+			name = name,
+			passed = false,
+			detail = "sprint course stops before the 2,000m arch (void bug)",
+		}
+	end
+	local farPlan = RaceCore.ensureMatchSegment(match, 45)
+	if farPlan.distanceStart < 2992 then
+		return {
+			name = name,
+			passed = false,
+			detail = "shared course does not generate past 3,000m",
+		}
+	end
+
+	-- Bots fly the shared course live (row 61) well past the old 680m cutoff.
+	local now = 7004
+	for _step = 1, 200 do
+		RaceCore.stepBots(match, 0.1, now)
+		now += 0.1
+	end
+	local bestBotDistance = 0
+	for _, uid in botIds do
+		local racer = match.racers[uid]
+		if racer ~= nil and racer.run.distance > bestBotDistance then
+			bestBotDistance = racer.run.distance
+		end
+	end
+	if 680 >= bestBotDistance then
+		return {
+			name = name,
+			passed = false,
+			detail = "bots died before the old void cutoff: " .. tostring(
+				math.floor(bestBotDistance)
+			) .. "m",
+		}
+	end
+
+	-- First-hit shared destruction pays exactly once (row 64).
+	local panelSeg: number? = nil
+	local panelId: string? = nil
+	local fuelSeg: number? = nil
+	local fuelId: string? = nil
+	for segIdx = 1, 30 do
+		local seg = RaceCore.ensureMatchSegment(match, segIdx)
+		if panelId == nil and #seg.parts > 0 then
+			panelSeg = segIdx
+			panelId = seg.parts[1].id
+		end
+		if fuelId == nil then
+			for _, slot in seg.pickups do
+				if slot.kind == "fuel" then
+					fuelSeg = segIdx
+					fuelId = slot.id
+					break
+				end
+			end
+		end
+	end
+	if panelId == nil or fuelId == nil or panelSeg == nil or fuelSeg == nil then
+		return {
+			name = name,
+			passed = false,
+			detail = "seeded race course lacks panel/fuel fixtures",
+		}
+	end
+	local okClaim, ptsClaim = RaceCore.claimPartBreak(match, 9101, panelSeg, panelId, now)
+	if not okClaim or 0 >= ptsClaim then
+		return { name = name, passed = false, detail = "first hit did not claim the part" }
+	end
+	local botVictim = botIds[1]
+	local okLate, ptsLate =
+		RaceCore.reconcileBreak(match, botVictim, panelSeg, panelId, 10, now + 1)
+	if okLate or ptsLate ~= 0 then
+		return { name = name, passed = false, detail = "trailing racer was paid for a claimed part" }
+	end
+
+	-- Per-player instanced fuel (row 65): human and bot both refill.
+	match.racers[9101].run.fuel = 40
+	match.racers[botVictim].run.fuel = 40
+	local fOk1 = RaceCore.claimPickup(match, 9101, fuelSeg, fuelId)
+	local fOk2 = RaceCore.claimPickup(match, botVictim, fuelSeg, fuelId)
+	if not fOk1 or not fOk2 then
+		return { name = name, passed = false, detail = "fuel cell starved a racer" }
+	end
+
+	-- Finish + podium: ranked entries with placement bonuses (rows 58/59/90).
+	match.racers[9101].score = 500
+	match.racers[botIds[1]].score = 200
+	match.racers[botIds[2]].score = 100
+	match.racers[botIds[3]].score = 50
+	match.racers[9101].run.distance = 2005
+	local finishRank = RaceCore.checkFinish(match, 9101, now + 5)
+	if finishRank ~= 1 then
+		return { name = name, passed = false, detail = "sprint finish did not record rank 1" }
+	end
+	for _, uid in botIds do
+		RaceCore.noteRacerEnded(match, uid, now + 6)
+	end
+	local podium = RaceCore.buildPodium(match, 9101)
+	if #podium.entries ~= 4 or podium.entries[1].userId ~= 9101 then
+		return { name = name, passed = false, detail = "podium ranking wrong" }
+	end
+	if podium.entries[1].placementBonus ~= 500 or podium.entries[2].placementBonus ~= 250 then
+		return {
+			name = name,
+			passed = false,
+			detail = "podium placement bonuses wrong (want 500/250)",
+		}
+	end
+
+	local runId = resQ.started[1].info.runId
+	local okSettle, _reasonSettle, resSettle = GameCore.handleSettleRun(
+		core,
+		9101,
+		{ runId = runId, forceSettle = true },
+		now + 10,
+		"2026-12-09"
+	)
+	if not okSettle or resSettle == nil or resSettle.racePodium == nil then
+		return { name = name, passed = false, detail = "race settle missing podium payload" }
+	end
+	if resSettle.racePodium.entries[1].placementBonus ~= 500 then
+		return { name = name, passed = false, detail = "settled podium bonus missing" }
+	end
+	if (profile.RacesWon :: number?) ~= 1 then
+		return { name = name, passed = false, detail = "race win not tracked on profile" }
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "4 racers spawned with lanes, course past 3,000m, bots flew deep, first-hit paid once, fuel instanced, podium 500/250/100 in settle payload",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1302,6 +1479,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24CurrencyAndMonetization)
 	SelfTest.RegisterCheck(checkV24EconomyRebalance)
 	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
+	SelfTest.RegisterCheck(checkV24RaceOverhaul)
 end
 
 return DemolitionSelfTest
