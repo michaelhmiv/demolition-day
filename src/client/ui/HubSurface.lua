@@ -1328,9 +1328,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				else
 					for _, it in balance.MONETIZATION do
 						if it.category == "cosmetic" then
-							if selectedShopTab == "skins" and it.cosmeticSlot == "skin" then
-								table.insert(itemsToShow, it)
-							elseif selectedShopTab == "trails" and it.cosmeticSlot ~= "skin" then
+							if
+								(selectedShopTab == "skins" and it.cosmeticSlot == "skin")
+								or (selectedShopTab == "trails" and it.cosmeticSlot ~= "skin")
+							then
 								table.insert(itemsToShow, it)
 							end
 						end
