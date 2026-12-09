@@ -1,0 +1,30 @@
+{
+  "savedVersion": 7,
+  "task": {
+    "path": "universes/10781248815/places/93527447120514/versions/7/luau-execution-sessions/dc8705ef-97c8-480a-9f1c-21a1e5e70b67/tasks/dc8705ef-97c8-480a-9f1c-21a1e5e70b67",
+    "createTime": "2026-12-08T22:16:41.475Z",
+    "updateTime": "2026-12-08T22:16:43.693Z",
+    "user": "12118355702",
+    "state": "COMPLETE",
+    "output": {
+      "results": [
+        {
+          "failed": 0,
+          "passed": 7,
+          "failures": []
+        }
+      ]
+    },
+    "enableBinaryOutput": false
+  },
+  "logs": {
+    "luauExecutionSessionTaskLogs": [
+      {
+        "path": "universes/10781248815/places/93527447120514/versions/7/luau-execution-sessions/dc8705ef-97c8-480a-9f1c-21a1e5e70b67/tasks/dc8705ef-97c8-480a-9f1c-21a1e5e70b67/logs/1",
+        "messages": [
+          "[SelfTest] 7 passed, 0 failed"
+        ]
+      }
+    ]
+  }
+}

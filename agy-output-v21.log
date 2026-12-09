@@ -1,0 +1,81 @@
+Demolition Day **v2.1** (Slices 0–6) has been implemented end-to-end and paused cleanly at the **§9D.13 Mockup Gate**, with v5 untouched on the live place and [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md) updated with **MOCKUPS READY FOR OWNER**.
+
+### What Was Built
+- **Slice 0 (Foundations):**
+  - [balance.luau](file:///home/hatch/workspace/demolition-day/src/shared/balance.luau) (single server-read config table: 4 tracks / 18 lines, 8 qualitative tier behaviors, 4 escalating distance bands, honest material table, Destruction Chain, §6.11 payout constants, §8 zero-power monetization catalog with `productId = 0` placeholders, 2 pre-built live-ops updates)
+  - [TrackSystem.lua](file:///home/hatch/workspace/demolition-day/src/shared/TrackSystem.lua), [ProfileCore.lua](file:///home/hatch/workspace/demolition-day/src/server/Data/ProfileCore.lua) (schema v3 + `v5 → v2.1` migration), [DamageModel.lua](file:///home/hatch/workspace/demolition-day/src/shared/DamageModel.lua), [HitDetection.lua](file:///home/hatch/workspace/demolition-day/src/shared/HitDetection.lua), [Telemetry.lua](file:///home/hatch/workspace/demolition-day/src/shared/Telemetry.lua), [Version.lua](file:///home/hatch/workspace/demolition-day/src/shared/Version.lua) (`2.1.0`)
+- **Slice 1 (Procedural Canyon Generator):**
+  - [CanyonGenerator.lua](file:///home/hatch/workspace/demolition-day/src/shared/CanyonGenerator.lua) (fixed 5-theme rotation, 10 authored archetypes with guaranteed >8-segment spacing, pickup slots + fuel tankers/shield depots, propane explosives, thermal updrafts, fresh-profile teaching stretch, daily CotD seed)
+  - [generator_quality.spec.lua](file:///home/hatch/workspace/demolition-day/tests/generator_quality.spec.lua) (§9A.3, 10,000 segments)
+- **Slice 2 (Run Core & Anti-Infinite Gate):**
+  - [RunCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/RunCore.lua) (server-authoritative flight, Destruction Chain `1x→5x`, all 3 end reasons, locked §6.11 payout formula, guarded 1x/run Emergency Refuel)
+  - [run_core.spec.lua](file:///home/hatch/workspace/demolition-day/tests/run_core.spec.lua), [monte_carlo.spec.lua](file:///home/hatch/workspace/demolition-day/tests/monte_carlo.spec.lua) (§9C.10 CI gate), [balance.lua](file:///home/hatch/workspace/demolition-day/tests/balance.lua) (§9C.11 4-build divergence)
+- **Slices 3 & 4 (Meta & Monetization):**
+  - [MetaSystem.lua](file:///home/hatch/workspace/demolition-day/src/shared/MetaSystem.lua) (3 active Demolition Contracts, CONDEMN +25%/level, Course of the Day, holographic Distance Gates, dynamic Scaled Rubble Packs, redeem codes)
+  - [Monetization.lua](file:///home/hatch/workspace/demolition-day/src/shared/Monetization.lua) (full §8 receipt processing, deduplication, Starter Pack 1x, Server Frenzy timer, Emergency Refuel guardrails, rotating daily pedestals)
+  - [tracks_meta_monetization.spec.lua](file:///home/hatch/workspace/demolition-day/tests/tracks_meta_monetization.spec.lua), [abuse_matrix.spec.lua](file:///home/hatch/workspace/demolition-day/tests/abuse_matrix.spec.lua)
+- **Slice 5 (World, Hub, Rocket Morphs & SelfTest):**
+  - [default.project.json](file:///home/hatch/workspace/demolition-day/default.project.json) (CFrame-only, 0 origin parts; 10-player Hub with 10 Rocket Pads, 4 Cosmetic Pedestals, Upgrade Station, CotD Board, Spectate Overlook, CONDEMN Arch; 10 instanced canyon courses + `Course_1/ShowcaseField`; 12 v2.1 Remotes)
+  - [FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua), [GameCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/GameCore.lua), [GameServer.lua](file:///home/hatch/workspace/demolition-day/src/server/GameServer.lua), [DemolitionSelfTest.lua](file:///home/hatch/workspace/demolition-day/src/server/DemolitionSelfTest.lua) (§9B.4–8), [ProfileRoundTripSelfTest.lua](file:///home/hatch/workspace/demolition-day/src/server/Data/ProfileRoundTripSelfTest.lua) (§9B.9), [build_structure.lua](file:///home/hatch/workspace/demolition-day/tests/build_structure.lua), [ror-render.yml](file:///home/hatch/workspace/demolition-day/.github/workflows/ror-render.yml)
+- **Slice 6 (Wireframe Client & §9D.13 UI Mockups):**
+  - Wireframe-only [HudController.lua](file:///home/hatch/workspace/demolition-day/src/client/HudController.lua) + [FlightController.lua](file:///home/hatch/workspace/demolition-day/src/client/FlightController.lua) + [ClientBootstrap.client.lua](file:///home/hatch/workspace/demolition-day/src/client/ClientBootstrap.client.lua)
+  - Rendered & visually inspected mockups ready for owner approval:
+    1. [01_run_hud.png](file:///home/hatch/workspace/demolition-day/renders/mockups/01_run_hud.png)
+    2. [02_run_end.png](file:///home/hatch/workspace/demolition-day/renders/mockups/02_run_end.png)
+    3. [03_four_track_shop.png](file:///home/hatch/workspace/demolition-day/renders/mockups/03_four_track_shop.png)
+    4. [04_hub_pedestals_spectate.png](file:///home/hatch/workspace/demolition-day/renders/mockups/04_hub_pedestals_spectate.png)
+
+### Gate & Verification Status
+- **Gates obeyed:** Zero Published publishes (v5 stays live); all 4 UI surfaces held at wireframe placeholders pending mockup approval.
+- **Evidence note:** Anti-infinite Monte Carlo (§9C.10) and 4-build divergence (§9C.11) math were executed in Python against the exact `balance.luau` constants and passed (all 12 build×band nets strictly negative; medians 47.0s / 72.1s / 90.9s; all 4 builds win 1 band each). Persistence checklist, CFrame-only/zero-origin-part invariants, and relative `require()` resolution were statically checked. Because this offline sandbox has no cached Rokit binaries (`rojo`/`lune`/`stylua`/`selene`/`luau-lsp`), CI execution, `--version-type Saved` publish, version-pinned SelfTest, and `ror` stills are marked **prepared-not-run** in [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md) for the supervisor's push/CI pass.
+Implemented all four owner-approved §9D.13 UI surfaces and completed Slice 7 verification & delivery prep in [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md).
+
+### What Was Built
+
+1. **Shared UI Theme & Monetization Helper** — [UiTheme.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/UiTheme.lua)
+   - Approved dark-navy/orange/cyan/gold palette, corner/stroke/number formatting helpers, and `promptMonetizationItem` wrapper (gracefully displays a Stage 5 notice banner when `productId == 0`).
+2. **Surface 1 — Flight Run HUD & Phone Touch Controls** — [RunHudSurface.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/RunHudSurface.lua) (`01_run_hud.png`)
+   - 3 persistent elements: Fuel bar with red 15% sputter mark, Hull Integrity bar, Run Score + live estimated Rubble.
+   - Transient Destruction Chain badge (`Nx CHAIN!` + live window countdown).
+   - Phone-first touch controls: circular Steer Stick, 88px `THROTTLE`, 80px `AIR-BRAKE`, plus a top Spectate Exit bar.
+3. **Surface 2 — Run-End Screen** — [RunEndSurface.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/RunEndSurface.lua) (`02_run_end.png`)
+   - End-reason header, conditional `NEW PERSONAL BEST!` pill, §6.11 breakdown rows, gold `TOTAL RUBBLE EARNED` box, conditional `CONTRACT COMPLETE!` card, conditional `2x THIS RUN` (25 R$) offer button, instant `FLY AGAIN`, and `HUB / UPGRADES` with pulsing red `!` dot when an upgrade is affordable.
+4. **Surface 3 — 4-Track Upgrade Shop & Live Rocket Morph Preview** — [ShopSurface.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/ShopSurface.lua) (`03_four_track_shop.png`)
+   - Live Rocket Morph Preview updating chassis tier color, nose scale/glow, armor collar bands, stabilizer fins, and engine nozzles in real time, plus Build Loadouts (2 free + `+4 SLOTS` pass), 4 track tabs (`ENGINE`/`HULL`/`WARHEAD`/`GUIDANCE`), qualitative Tier Behavior milestone banner, and scrollable upgrade rows wired to `UpgradeLine`.
+5. **Surface 4 — 10-Player Hub, Pedestals, Contracts, CotD & 1-Tap Spectate** — [HubSurface.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/HubSurface.lua) (`04_hub_pedestals_spectate.png`)
+   - 3-column layout: 3 active Demolition Contracts + Course of the Day card (`FLY DAILY COURSE`), 2×2 daily Rotating Cosmetic Pedestals + `LAUNCH!` + `2x SERVER FRENZY 15m` + `ROCKET GARAGE / UPGRADES` + conditional `CONDEMN`, and scrollable `LIVE FLYERS — 1-TAP SPECTATE` list.
+6. **Client & Server Wiring**
+   - Replaced wireframe [HudController.lua](file:///home/hatch/workspace/demolition-day/src/client/HudController.lua) with the 4-surface orchestrator + top transient `ServerCalloutBanner`.
+   - Extended [FlightController.lua](file:///home/hatch/workspace/demolition-day/src/client/FlightController.lua) with touch steer/throttle/air-brake hooks and spectate camera tracking (`onSpectateTick` / `stopSpectating`), and wired all remotes in [ClientBootstrap.client.lua](file:///home/hatch/workspace/demolition-day/src/client/ClientBootstrap.client.lua).
+   - Extended [GameCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/GameCore.lua) (`chainWindowRemaining`, `estimatedRubble` in `FlightTick`) and [GameServer.lua](file:///home/hatch/workspace/demolition-day/src/server/GameServer.lua) (`chainMultiplier` in `activeFlyers`, `canCondemn` in `StateSync`, `courseIndex` in `SpectateTick`, automatic `StateSync` push after mutations).
+   - Updated [build_structure.lua](file:///home/hatch/workspace/demolition-day/tests/build_structure.lua) to assert all 5 client UI modules exist in built `build.rbxl`.
+
+### Slice 7 Verification & Publishing Status
+
+- **Statically checked (PASS):** 0 formatting/line-length (>100 col)/CRLF/trailing-whitespace issues across all 11 touched files, 0 unresolved `require()`s, 0 `Position` keys, 0 `(0,0,0)` parts in [default.project.json](file:///home/hatch/workspace/demolition-day/default.project.json), and persistence checklist (`BindToClose`, 0 unreasoned `:SetAsync(`) across all 41 Luau files.
+- **Prepared-not-run (pending CI):** Offline sandbox lacks Rokit tool binaries (`stylua`, `selene`, `luau-lsp`, `lune`, `rojo`), so `build.rbxl` on disk is still the older v5 artifact and was **intentionally not uploaded**.
+- **Publishing discipline preserved:** v5 remains Published and untouched on place `93527447120514`. [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md) is updated and marked **READY FOR §9E DELIVERY GATE** with §9C.11 balance output attached for supervisor push → CI build → `--version-type Saved` upload → version-pinned SelfTest (§9B.4–9) & `ror` stills (§9D.15) → owner phone playtest (§9D.16).
+Fixed all 7 remaining `luau-lsp` strict TypeErrors and the 2 `DemolitionSelfTest.lua` warnings listed in [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L139-L147):
+
+1. **[balance.luau](file:///home/hatch/workspace/demolition-day/src/shared/balance.luau#L27-L57) & [FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua#L58-L68):** Typed `COLLISION_MATRIX` at declaration as `{ [string]: { [string]: boolean? }? }` and narrowed `row`/`collides` in `balance.groupsCollide` and `FieldBuilder.ensureCollisionGroups` (fixes `FieldBuilder.lua:59` `Cannot call a value of type unknown`).
+2. **[FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua#L40-L41):** Typed `BuiltCourse.segmentFolders` as `{ [number]: Folder? }` and `BuiltCourse.partsByKey` as `{ [string]: BasePart? }`, with matching nil-guards in [despawnPassedSegments](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua#L273-L287) (fixes `FieldBuilder.lua:133` and `298`).
+3. **[GameServer.lua](file:///home/hatch/workspace/demolition-day/src/server/GameServer.lua#L91-L98):** Annotated the `OrderedDataStore:UpdateAsync` callback return type as `number?` so returning `nil` to cancel an update satisfies strict typing (fixes `GameServer.lua:97`).
+4. **[GameServer.lua](file:///home/hatch/workspace/demolition-day/src/server/GameServer.lua#L33):** Typed `playersById` as `{ [number]: Player? }` so miss checks (`~= nil`) at lines 281 and 459 are valid.
+5. **[HudController.lua](file:///home/hatch/workspace/demolition-day/src/client/HudController.lua#L37-L52):** Captured narrowed `banner` and `label` locals in `showServerCallout` and removed the redundant `calloutBanner ~= nil` comparison inside `task.delay` (fixes `HudController.lua:46`).
+6. **[DemolitionSelfTest.lua](file:///home/hatch/workspace/demolition-day/src/server/DemolitionSelfTest.lua#L58-L65):** Renamed loop index `_` to `idx` to clear the `LocalShadow` / `PlaceholderRead` warnings.
+7. **[GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L149-L159):** Logged the fixes and current evidence status.
+
+**Evidence:** Formatting on edited lines was statically checked (tabs, LF, zero trailing whitespace, ≤100 cols). `luau-lsp`, Lune tests, Rojo build, `--version-type Saved` upload, and SelfTest remain **prepared-not-run** pending supervisor commit/push and CI. v5 remains live with zero Published publishes.
+Fixed the remaining `luau-lsp` strict-mode conflict on `COLLISION_MATRIX` at the source (no `:: any`, no strict-mode loosening), ran all available local gates and Slice 7 static checks, and updated [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L165-L175).
+
+### Code Changes
+- [balance.luau](file:///home/hatch/workspace/demolition-day/src/shared/balance.luau#L27-L64): Declared `export type CollisionRow = { [string]: boolean }` and `export type CollisionMatrix = { [string]: CollisionRow }`, typed each row literal (`projectileRow`, `structureRow`, `debrisRow`) directly as `CollisionRow` with non-optional `boolean` values, assembled `collisionMatrix: CollisionMatrix`, and annotated lookup locals in `balance.groupsCollide` as `row: CollisionRow?` and `collides: boolean?` so runtime `nil` guards remain type-safe.
+- [FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua#L58-L64): Removed the now-redundant `row ~= nil` and `collides ~= nil` checks inside `FieldBuilder.ensureCollisionGroups` so generalized iteration over `balance.COLLISION_MATRIX` and `row` does not compare non-optional `CollisionRow`/`boolean` values against `nil`.
+
+### Local Gates & Slice 7 Verification Prep
+- **Executed — PASS:** Persistence checklist (`DataStoreService`/`BindToClose` and `:SetAsync(` reason check across `src/`).
+- **Statically checked — PASS:**
+  - Formatting & strictness on edited files (tabs, LF, ≤100 cols, zero trailing whitespace, `--!strict`, zero `:: any`).
+  - [default.project.json](file:///home/hatch/workspace/demolition-day/default.project.json) against [build_structure.lua](file:///home/hatch/workspace/demolition-day/tests/build_structure.lua): 76 tagged CFrames, 0 `Position` keys, 0 bare CFrames, 0 `(0,0,0)` parts, all 12 remotes, 4 pedestals, 10 rocket pads, 10 courses, and `ShowcaseField` `CanQuery`/`CollisionGroup = Structure`.
+  - All relative `require()` paths in `tests/`, all 5 client UI modules in `src/client/ui/`, and no unguarded `game:GetService` calls in Lune-tested shared modules.
+- **Prepared-not-run (offline sandbox lacks cached Rokit binaries):** `stylua`, `selene`, `luau-lsp`, `lune run tests/run_tests`, `lune run tests/balance`, `rojo build`, `lune run tests/build_structure`, `--version-type Saved` upload, and version-pinned SelfTest. Ready for supervisor push & CI; v5 remains live with zero Published publishes.

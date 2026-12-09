@@ -577,4 +577,4 @@ Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.lu
 ## Listing assets — Michael's picks (2026-12-09)
 - **Cover / thumbnail #1:** Michael-supplied header ("ENDLESS ROCKET RUN!" lockup) — `renders/discovery/final/thumbnail-1-cover.png` (1920x1080 export; source 1888x1062 kept alongside).
 - **Game icon:** Michael-supplied square art (logo lockup + rocket smashing brick building, 5X CHAIN!) — `renders/discovery/final/icon-512.png` (512x512 export; source 1706x1706). Supersedes the generated rocket-burst icon candidate.
-- Thumbnails #2-4: generated candidates A/C/B in `renders/discovery/candidates/` — Michael has not yet ruled on these.
+- Thumbnail #2: Michael-supplied races art ("2v2 - Thumbnails #2-4: generated candidates A/C/B in `renders/discovery/candidates/` — Michael has not yet ruled on these. FFA MULTIPLAYER RACES!") — `renders/discovery/final/thumbnail-2-races.png`. Thumbnails #3-4: generated candidates A/C/B in `renders/discovery/candidates/` — Michael has not yet ruled on these.

@@ -1,0 +1,18 @@
+Completed the Fix Pass 3 narrow types fix, preserving and building on Builder #5's partial diff without committing, pushing, or publishing.
+
+### Summary of Fixes (all 19 CI `luau-lsp` errors)
+
+1. **[balance.luau](file:///home/hatch/workspace/demolition-day/src/shared/balance.luau#L959-L1022)** (lines 970/980/990/1000 — 4 errors): Preserved Builder #5's `export type MilestoneDef` (`cosmeticSlot: string?`, `cosmeticId: string?`) and typed `local milestones: { MilestoneDef }` assigned to `balance.MILESTONES`, resolving the literal `nil`-vs-`string` mismatches.
+2. **[MetaSystem.lua](file:///home/hatch/workspace/demolition-day/src/shared/MetaSystem.lua#L277-L328)** (lines 308/313 — 2 errors): With `balance.MILESTONES` typed as `{ MilestoneDef }`, `m.cosmeticSlot` now has type `string?` at its source instead of narrowing to `never?`, so the `"trail"` and `"shatter_fx"` comparisons type-check cleanly.
+3. **[MetaSystem.lua](file:///home/hatch/workspace/demolition-day/src/shared/MetaSystem.lua#L399-L410)** & **[GameCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/GameCore.lua#L661-L673)** (lines 664/668 — 2 errors): Preserved Builder #5's `export type MilestoneUnlock` and expanded `MetaSystem.applyRunSummary`'s return type with `pbDistanceDelta: number` and `newMilestones: { MilestoneUnlock }`, matching what `applyRunSummary` returns and `GameCore.lua` reads.
+4. **[DemolitionSelfTest.lua](file:///home/hatch/workspace/demolition-day/src/server/DemolitionSelfTest.lua#L701-L815)** (lines 733, 767, 772, 773, 780, 786, 791 — 11 errors) & matching **[v23_regression.spec.lua](file:///home/hatch/workspace/demolition-day/tests/v23_regression.spec.lua#L25-L135)**: Rewrote the Row 247 regression checks against the real existing APIs while keeping every assertion intact:
+   - Replaced `kind` with real `ContractState.metric` (`"tankers_destroyed"`, `"cores_destroyed"`, `"explosives_detonated"`) and supplied a full `RunCore.RunSummary` literal (all 27 fields).
+   - Replaced `balance.TRACK_LINES` with `balance.UPGRADE_LINES` (`maxLevels[line.id] = line.maxLevel`).
+   - Replaced `DamageModel.computeImpactIntegrityCost` with `DamageModel.computeHullCost("stone", stoneImpulse, maxStats, false, false, 3000)` using `RunCore.lua`'s server impulse formula (`maxStats.massClass * math.max(15, maxStats.cruiseSpeed) * 0.52`).
+   - Replaced `maxStats.integrityRegenPerSec` with `maxStats.hullRegenPerSec`.
+   - Fixed `RunCore.createRun` to its 5-argument signature `(1, 9002, TrackSystem.defaultLevels(), false, false)` (and set `run.pos[2] = 60` for deterministic open-air chain decay) and fixed `RunCore.step` argument order to `(run, 0.1, intent)`.
+
+### Local Gates & Documentation
+- **StyLua** (`~/.cache/roblox-tools/stylua/stylua`): ran two write passes on `src tests`, then `--check src tests` passed (exit 0).
+- **Selene** (`~/.cache/roblox-tools/selene/selene src tests`): **0 errors, 0 warnings, 0 parse errors** (exit 0).
+- **`luau-lsp`**: not installed locally and `rokit install` / `globalTypes.d.luau` cannot fetch from GitHub in this offline sandbox; noted in [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md) along with the full error/fix list.

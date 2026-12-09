@@ -37,5 +37,6 @@ How far can YOU fly before the ground says hello?
 ## Asset checklist
 - [x] Icon 512x512 — icon-512.png (Michael's pick)
 - [x] Thumbnail #1 (cover) 1920x1080 — thumbnail-1-cover.png (Michael's header)
-- [ ] Thumbnails #2-4 — candidates A/C/B awaiting Michael's ruling
+- [x] Thumbnail #2 (races) 1920x1080 — thumbnail-2-races.png (Michael-supplied)
+- [ ] Thumbnails #3-4 — candidates A/C/B awaiting Michael.*
 - [ ] Maturity questionnaire: Ages 9+ / Mild (currently AGE_RATING_13_PLUS placeholder)

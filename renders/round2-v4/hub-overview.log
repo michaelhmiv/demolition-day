@@ -1,0 +1,103 @@
+{
+  "bounds": [
+    [
+      -586.5,
+      -4.0,
+      -710.0
+    ],
+    [
+      586.5,
+      20.5,
+      70.0
+    ]
+  ],
+  "guis": {
+    "drawn": [],
+    "skipped": []
+  },
+  "lights": 0,
+  "out": "/home/runner/work/demolition-day/demolition-day/renders/raw/hub-overview",
+  "parts": 133,
+  "stats": {
+    "assetsMs": 93.11236099999999,
+    "beams": 0,
+    "drawMs": 273.38552799999997,
+    "draws": 133,
+    "emitters": 0,
+    "framed": [
+      [
+        -586.5,
+        -4.0,
+        -710.0
+      ],
+      [
+        586.5,
+        20.5,
+        70.0
+      ]
+    ],
+    "geometryReused": false,
+    "guiMs": 0.0,
+    "guis": 0,
+    "lightGridMs": 16.094322000000002,
+    "lightShadowMs": 0.00011,
+    "missing": [
+      "Organic pattern noise: rbxasset://textures/noise.dds: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)",
+      "sky: rbxasset://textures/sky/sky512_bk.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_dn.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_ft.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_lf.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_rt.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_up.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder) (using a gradient sky)",
+      "rbxasset://sky/sun.jpg: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)"
+    ],
+    "particles": 0,
+    "parts": 133,
+    "prepareMs": 124.38717000000001,
+    "readbackMs": 3880.964307,
+    "skinMs": 0.0,
+    "skinUploadBytes": 0,
+    "skinUploadMs": 0.0,
+    "skinned": 0,
+    "sunShadowMs": 0.00016999999999999999,
+    "trails": 0,
+    "triangles": 1596,
+    "untrustedStampHashes": 0
+  },
+  "timings": {
+    "encodeMs": 8.549137,
+    "gpuWaitMs": 0.00037,
+    "guiMs": 0.044448,
+    "loadMs": 10.018303,
+    "renderMs": 5753.826973,
+    "sceneCached": false,
+    "totalMs": 5772.404758000001,
+    "warmMs": 1474.2776470000001
+  },
+  "views": [
+    {
+      "camera": [
+        0.0,
+        46.0,
+        84.0,
+        1.0,
+        0.0,
+        -0.0,
+        -0.0,
+        0.9161573648452759,
+        0.4008188545703888,
+        0.0,
+        -0.4008188545703888,
+        0.9161573648452759
+      ],
+      "file": "/home/runner/work/demolition-day/demolition-day/renders/raw/hub-overview/render.png",
+      "fov": 60.0,
+      "height": 720,
+      "name": "render",
+      "near": 0.10000000149011612,
+      "width": 1280
+    }
+  ],
+  "warnings": [],
+  "weightless": {
+    "count": 0,
+    "emitters": [],
+    "flying": 0,
+    "share": 0.0
+  }
+}

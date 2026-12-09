@@ -1,0 +1,103 @@
+{
+  "bounds": [
+    [
+      -1038.0,
+      -2.0,
+      -1780.0
+    ],
+    [
+      1038.0,
+      40.0,
+      75.0
+    ]
+  ],
+  "guis": {
+    "drawn": [],
+    "skipped": []
+  },
+  "lights": 0,
+  "out": "/home/runner/work/demolition-day/demolition-day/renders/raw/canyon-overview",
+  "parts": 56,
+  "stats": {
+    "assetsMs": 0.09859899999999999,
+    "beams": 0,
+    "drawMs": 251.35588599999997,
+    "draws": 56,
+    "emitters": 0,
+    "framed": [
+      [
+        -1038.0,
+        -2.0,
+        -1780.0
+      ],
+      [
+        1038.0,
+        40.0,
+        75.0
+      ]
+    ],
+    "geometryReused": true,
+    "guiMs": 0.0,
+    "guis": 0,
+    "lightGridMs": 0.0,
+    "lightShadowMs": 0.00002,
+    "missing": [
+      "Organic pattern noise: rbxasset://textures/noise.dds: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)",
+      "sky: rbxasset://textures/sky/sky512_bk.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_dn.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_ft.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_lf.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_rt.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_up.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder) (using a gradient sky)",
+      "rbxasset://sky/sun.jpg: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)"
+    ],
+    "particles": 0,
+    "parts": 56,
+    "prepareMs": 5.776797,
+    "readbackMs": 2635.2499549999998,
+    "skinMs": 0.0,
+    "skinUploadBytes": 0,
+    "skinUploadMs": 0.0,
+    "skinned": 0,
+    "sunShadowMs": 0.00033099999999999997,
+    "trails": 0,
+    "triangles": 672,
+    "untrustedStampHashes": 0
+  },
+  "timings": {
+    "encodeMs": 8.947581999999999,
+    "gpuWaitMs": 0.00023,
+    "guiMs": 0.002904,
+    "loadMs": 0.06958500000000001,
+    "renderMs": 2892.5590039999997,
+    "sceneCached": true,
+    "totalMs": 2901.588731,
+    "warmMs": 0.0
+  },
+  "views": [
+    {
+      "camera": [
+        -990.0,
+        26.0,
+        -145.0,
+        1.0,
+        0.0,
+        -0.0,
+        -0.0,
+        0.9973657727241516,
+        0.0725356936454773,
+        0.0,
+        -0.0725356936454773,
+        0.9973657727241516
+      ],
+      "file": "/home/runner/work/demolition-day/demolition-day/renders/raw/canyon-overview/render.png",
+      "fov": 58.0,
+      "height": 1080,
+      "name": "render",
+      "near": 0.10000000149011612,
+      "width": 1920
+    }
+  ],
+  "warnings": [],
+  "weightless": {
+    "count": 0,
+    "emitters": [],
+    "flying": 0,
+    "share": 0.0
+  }
+}

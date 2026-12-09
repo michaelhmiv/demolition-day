@@ -1,0 +1,11 @@
+Completed [AGY_TASK_FIX1_TYPES.md](file:///home/hatch/workspace/demolition-day/AGY_TASK_FIX1_TYPES.md) and left the tree uncommitted:
+
+- **Fixed `MorphDescriptor` field reads at the source** (no `:: any` casts, `--!strict` untouched):
+  - [RocketVisuals.lua](file:///home/hatch/workspace/demolition-day/src/client/RocketVisuals.lua#L103-L157): renamed `morph.armorPlates` → `morph.hullArmorPlates`, `morph.engineNozzles` → `morph.engineNozzleCount`, `morph.warheadNoseScale` → `morph.warheadTipScale`, and `morph.guidanceFins` → `morph.guidanceStabilizers` (13 reads).
+  - [FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua#L938-L991): renamed the same four fields in `buildRocketMorphModel` (10 reads).
+  - Verified all other `morph.*` accesses across `src/` and `tests/` (`HubSurface.lua`, `ShopSurface.lua`) already match [TrackSystem.lua](file:///home/hatch/workspace/demolition-day/src/shared/TrackSystem.lua#L60-L72).
+- **Updated [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L214-L221)** with the `Builder Type-Fix Note` section.
+- **Verification:**
+  - `grep -rn "warheadNoseScale\|engineNozzles\|\.armorPlates\|guidanceFins" src/` → no matches.
+  - `stylua --check src tests` (StyLua 2.6.0) → PASS.
+  - `selene src tests` (Selene 0.33.0) → 0 errors, 0 warnings, 0 parse errors.

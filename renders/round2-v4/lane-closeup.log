@@ -1,0 +1,103 @@
+{
+  "bounds": [
+    [
+      -586.5,
+      -4.0,
+      -710.0
+    ],
+    [
+      586.5,
+      20.5,
+      70.0
+    ]
+  ],
+  "guis": {
+    "drawn": [],
+    "skipped": []
+  },
+  "lights": 0,
+  "out": "/home/runner/work/demolition-day/demolition-day/renders/raw/lane-closeup",
+  "parts": 133,
+  "stats": {
+    "assetsMs": 0.212639,
+    "beams": 0,
+    "drawMs": 178.083838,
+    "draws": 133,
+    "emitters": 0,
+    "framed": [
+      [
+        -586.5,
+        -4.0,
+        -710.0
+      ],
+      [
+        586.5,
+        20.5,
+        70.0
+      ]
+    ],
+    "geometryReused": true,
+    "guiMs": 0.0,
+    "guis": 0,
+    "lightGridMs": 0.0,
+    "lightShadowMs": 0.00009999999999999999,
+    "missing": [
+      "Organic pattern noise: rbxasset://textures/noise.dds: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)",
+      "sky: rbxasset://textures/sky/sky512_bk.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_dn.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_ft.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_lf.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_rt.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_up.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder) (using a gradient sky)",
+      "rbxasset://sky/sun.jpg: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)"
+    ],
+    "particles": 0,
+    "parts": 133,
+    "prepareMs": 0.31867799999999996,
+    "readbackMs": 2093.480257,
+    "skinMs": 0.0,
+    "skinUploadBytes": 0,
+    "skinUploadMs": 0.0,
+    "skinned": 0,
+    "sunShadowMs": 0.00029099999999999997,
+    "trails": 0,
+    "triangles": 1596,
+    "untrustedStampHashes": 0
+  },
+  "timings": {
+    "encodeMs": 5.108566,
+    "gpuWaitMs": 0.000171,
+    "guiMs": 0.0030340000000000002,
+    "loadMs": 0.010476,
+    "renderMs": 2272.115213,
+    "sceneCached": true,
+    "totalMs": 2277.242638,
+    "warmMs": 0.0
+  },
+  "views": [
+    {
+      "camera": [
+        -540.0,
+        14.0,
+        -138.0,
+        1.0,
+        0.0,
+        -0.0,
+        -0.0,
+        0.9946461319923401,
+        0.10333985835313797,
+        0.0,
+        -0.10333985835313797,
+        0.9946461319923401
+      ],
+      "file": "/home/runner/work/demolition-day/demolition-day/renders/raw/lane-closeup/render.png",
+      "fov": 55.0,
+      "height": 720,
+      "name": "render",
+      "near": 0.10000000149011612,
+      "width": 1280
+    }
+  ],
+  "warnings": [],
+  "weightless": {
+    "count": 0,
+    "emitters": [],
+    "flying": 0,
+    "share": 0.0
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "out": "/home/runner/work/demolition-day/demolition-day/renders/raw/lane-closeup",
+  "views": [
+    {
+      "name": "render",
+      "file": "/home/runner/work/demolition-day/demolition-day/renders/raw/lane-closeup/render.png",
+      "width": 1280,
+      "height": 720,
+      "camera": [
+        -540.0,
+        14.0,
+        -138.0,
+        1.0,
+        0.0,
+        -0.0,
+        -0.0,
+        0.99464613,
+        0.10333986,
+        0.0,
+        -0.10333986,
+        0.99464613
+      ],
+      "fov": 55.0,
+      "near": 0.1
+    }
+  ],
+  "parts": 133,
+  "lights": 0,
+  "bounds": [
+    [
+      -586.5,
+      -4.0,
+      -710.0
+    ],
+    [
+      586.5,
+      20.5,
+      70.0
+    ]
+  ],
+  "stats": {
+    "prepareMs": 0.31867799999999996,
+    "geometryReused": true,
+    "sunShadowMs": 0.00029099999999999997,
+    "lightShadowMs": 0.00009999999999999999,
+    "assetsMs": 0.212639,
+    "lightGridMs": 0.0,
+    "drawMs": 178.083838,
+    "readbackMs": 2093.480257,
+    "skinned": 0,
+    "skinMs": 0.0,
+    "skinUploadMs": 0.0,
+    "skinUploadBytes": 0,
+    "parts": 133,
+    "draws": 133,
+    "triangles": 1596,
+    "missing": [
+      "Organic pattern noise: rbxasset://textures/noise.dds: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)",
+      "sky: rbxasset://textures/sky/sky512_bk.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_dn.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_ft.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_lf.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_rt.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder); rbxasset://textures/sky/sky512_up.tex: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder) (using a gradient sky)",
+      "rbxasset://sky/sun.jpg: no Roblox Studio or Player install found to read it from (install one, or set ROR_ROBLOX_CONTENT to a Roblox content folder)"
+    ],
+    "untrustedStampHashes": 0,
+    "guis": 0,
+    "guiMs": 0.0,
+    "particles": 0,
+    "emitters": 0,
+    "beams": 0,
+    "trails": 0,
+    "framed": [
+      [
+        -586.5,
+        -4.0,
+        -710.0
+      ],
+      [
+        586.5,
+        20.5,
+        70.0
+      ]
+    ]
+  },
+  "guis": {
+    "drawn": [],
+    "skipped": []
+  },
+  "weightless": {
+    "count": 0,
+    "flying": 0,
+    "share": 0.0,
+    "emitters": []
+  },
+  "warnings": [],
+  "timings": {
+    "loadMs": 0.010476,
+    "guiMs": 0.0030340000000000002,
+    "warmMs": 0.0,
+    "renderMs": 2272.115213,
+    "encodeMs": 5.108566,
+    "totalMs": 2277.242638,
+    "sceneCached": true,
+    "gpuWaitMs": 0.000171
+  }
+}

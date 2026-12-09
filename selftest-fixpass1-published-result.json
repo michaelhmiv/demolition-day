@@ -1,0 +1,33 @@
+{
+  "publishedVersion": 8,
+  "task": {
+    "path": "universes/10781248815/places/93527447120514/versions/8/luau-execution-sessions/f8c0695f-8c21-49df-a2e3-208501bed316/tasks/f8c0695f-8c21-49df-a2e3-208501bed316",
+    "createTime": "2026-12-08T23:00:51.901Z",
+    "updateTime": "2026-12-08T23:00:53.524Z",
+    "user": "12118355702",
+    "state": "COMPLETE",
+    "output": {
+      "results": [
+        {
+          "failed": 1,
+          "passed": 6,
+          "failures": [
+            "\u00a79B.8 teaching stretch: teaching stretch invariant failed"
+          ]
+        }
+      ]
+    },
+    "enableBinaryOutput": false
+  },
+  "logs": {
+    "luauExecutionSessionTaskLogs": [
+      {
+        "path": "universes/10781248815/places/93527447120514/versions/8/luau-execution-sessions/f8c0695f-8c21-49df-a2e3-208501bed316/tasks/f8c0695f-8c21-49df-a2e3-208501bed316/logs/1",
+        "messages": [
+          "[SelfTest] 6 passed, 1 failed",
+          "[SelfTest] FAIL \u00a79B.8 teaching stretch: teaching stretch invariant failed"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,759 @@
+I1208 21:31:54.965296       1 resolver.go:85] Model ID gemini-4-neon-medium not in local config, defaulting to CCPA
+I1208 21:31:54.965473       1 resolver.go:111] Model resolved via default
+I1208 21:31:55.037886      53 server.go:3103] Starting language server process with pid 3441
+I1208 21:31:55.138261      53 workflow_python.go:21] run_workflow Python: interpreter "", embedded true
+I1208 21:31:55.138863      53 server.go:3178] Language server version: 1.5.27
+I1208 21:31:55.138890      53 server.go:1463] Language server will attempt to listen on host localhost
+I1208 21:31:55.139483      53 server.go:1478] Language server listening on random port at 35663 for HTTPS (gRPC)
+I1208 21:31:55.139968      53 server.go:1486] Language server listening on random port at 37591 for HTTP
+W1208 21:31:55.270260      57 cache.go:272] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1208 21:31:55.270401      57 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+W1208 21:31:55.271981       6 cache.go:272] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+I1208 21:31:55.269411      37 model_configs.go:239] Auth mode is unspecified, skipping fetchAvailableModels and returning empty response
+E1208 21:31:55.274410      28 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+W1208 21:31:55.369949      86 cache.go:272] Cache(peopleInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1208 21:31:55.370050      86 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+I1208 21:31:55.372830      53 auth_store.go:180] Using file-based secret storage at /home/hatch/.config/antigravity/plugin-secrets.json
+I1208 21:31:55.372894      53 auth_store.go:180] Using file-based secret storage at /home/hatch/.config/antigravity/plugin-secrets.json
+W1208 21:31:55.374194      53 defaults.go:715] failed to get cs path: cs path /usr/bin/cs invalid
+I1208 21:31:55.374248      53 manager.go:172] Creating trajectory store manager with proto store and SQLite store
+I1208 21:31:55.542429      53 work_efficiently_override.go:26] work_efficiently prompt section and reminder disabled for this session
+I1208 21:31:55.544203     106 manager.go:98] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled
+I1208 21:31:55.544396     106 manager.go:107] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:55.544413     106 manager.go:98] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] is enabled
+I1208 21:31:55.544481     106 manager.go:107] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:55.544489     106 manager.go:98] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] is enabled
+I1208 21:31:55.544553     106 manager.go:107] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:55.544567     106 manager.go:95] Migration [MIGRATION_ID_LIN_BUILTIN_TO_MARKETPLACE] is disabled, skipping entirely
+I1208 21:31:55.544592     106 manager.go:95] Migration [MIGRATION_ID_ADOPT_BWG_INSTALLS] is disabled, skipping entirely
+I1208 21:31:55.544635     106 manager.go:95] Migration [MIGRATION_ID_GDRIVE_BUILTIN_PLUGIN] is disabled, skipping entirely
+I1208 21:31:55.544643     106 manager.go:98] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] is enabled
+I1208 21:31:55.544714     106 manager.go:107] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:55.544725     106 manager.go:95] Migration [MIGRATION_ID_SPLIT_SCIENCE_PLUGIN] is disabled, skipping entirely
+I1208 21:31:55.544732     106 manager.go:95] Migration [MIGRATION_ID_PERMISSION_GRANTS_V2] is disabled, skipping entirely
+I1208 21:31:55.544738     106 manager.go:95] Migration [MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP] is disabled, skipping entirely
+I1208 21:31:56.447897      53 server.go:4797] initialized server successfully in 1.409526239s
+I1208 21:31:56.453024       1 auto_updater.go:319] Last check was less than 15 minutes ago, skipping update (fast path)
+I1208 21:31:56.453136       1 common.go:196] Launching CLI mode
+E1208 21:31:56.463760       1 launchsteps.go:122] Failed to resolve GeminiDir ".gemini": .gemini must be an absolute path: path is not absolute, falling back to default
+I1208 21:31:56.537963     109 server.go:5861] Auth succeeded, refreshing features and managers
+W1208 21:31:56.540635       7 rpcs_plugin_auth.go:110] Not reloading plugin MCP servers: cannot get the signed-in user: error getting token source: You are not logged into Antigravity.
+W1208 21:31:56.568158       9 cache.go:272] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1208 21:31:56.568345       9 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+E1208 21:31:56.568592     109 errorreport.go:282] Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.
+I1208 21:31:56.568732     109 server.go:5898] State refresh took 30ms
+I1208 21:31:56.568774     109 server.go:5915] [RemoteControl] Subscription callback triggered.
+I1208 21:31:56.569121     109 server.go:5918] [RemoteControl] RemoteControlEnabled value: false
+I1208 21:31:56.569136     109 server.go:7856] [RemoteControl] Session toggle is off, staying disconnected
+I1208 21:31:56.569148     109 server.go:7141] [RemoteControl] Resolved proxyServerURL: ""
+I1208 21:31:56.569322     109 profiler.go:261] Continuous pprof profiling is disabled.
+I1208 21:31:56.569373     136 manager.go:98] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled
+I1208 21:31:56.569512     136 manager.go:107] Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:56.569525     136 manager.go:98] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] is enabled
+I1208 21:31:56.569627     136 manager.go:107] Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:56.569636     136 manager.go:98] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] is enabled
+I1208 21:31:56.569698     136 manager.go:107] Migration [MIGRATION_ID_BUILTIN_SIDECARS_TO_PLUGINS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:56.569710     136 manager.go:95] Migration [MIGRATION_ID_LIN_BUILTIN_TO_MARKETPLACE] is disabled, skipping entirely
+I1208 21:31:56.569720     136 manager.go:95] Migration [MIGRATION_ID_ADOPT_BWG_INSTALLS] is disabled, skipping entirely
+I1208 21:31:56.569756     136 manager.go:95] Migration [MIGRATION_ID_GDRIVE_BUILTIN_PLUGIN] is disabled, skipping entirely
+I1208 21:31:56.569763     136 manager.go:98] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] is enabled
+I1208 21:31:56.569845     136 manager.go:107] Migration [MIGRATION_ID_RESET_MAGIC_WORKSPACE_VCS] already has status MIGRATION_STATUS_COMPLETED, skipping
+I1208 21:31:56.569856     136 manager.go:95] Migration [MIGRATION_ID_SPLIT_SCIENCE_PLUGIN] is disabled, skipping entirely
+I1208 21:31:56.569864     136 manager.go:95] Migration [MIGRATION_ID_PERMISSION_GRANTS_V2] is disabled, skipping entirely
+I1208 21:31:56.569870     136 manager.go:95] Migration [MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP] is disabled, skipping entirely
+I1208 21:31:56.570845     130 reconcile_summaries.go:127] [Summaries] reconcile checked 84 conversations, restored 0, cached 84, skipped 0, dropped 0, pruned 0, cancelled false in 1ms (resident: 0 -> 0)
+I1208 21:31:56.575018       1 common.go:217] CLI app data directory: /home/hatch/.gemini/antigravity-cli
+I1208 21:31:56.575107       1 server.go:332] Creating CLI server backend: product=antigravity workspaceDirs=[/home/hatch/workspace/demolition-day /home/hatch/workspace/demolition-day /home/hatch/workspace/ror-trial-cybercache /home/hatch/workspace/custom-connectors/custom.roblox-open-cloud] appDataDir=/home/hatch/.gemini/antigravity-cli languageServer=true codeAssist=true
+I1208 21:31:56.638043       1 auth_provider.go:1323] [AuthProvider] SetEnableBusinessLogin called with enable: true
+I1208 21:31:56.647307       1 server.go:2532] Backend project ID updated dynamically to: default-cli-project
+I1208 21:31:56.647384       1 analytics.go:256] CLI startup completed (took 1.693694532s, phases [main_entered=1ms ls_start=17ms ls_ready=1496ms launch_cli=1510ms backend_created=1693ms project_resolved=1693ms])
+I1208 21:31:56.647448       1 printmode.go:209] Print mode: starting (promptLength=510, model="gemini-4-neon-medium", conversationID="")
+I1208 21:31:56.647485       1 manager.go:701] Initializing CLI store manager for workspace /home/hatch/workspace/demolition-day
+I1208 21:31:56.655466       1 cli_setting_manager.go:173] applyUserSettings: no shared config permissions from /home/hatch/.gemini/config/config.json
+I1208 21:31:56.655559       1 cli_setting_manager.go:99] CLI settings initialized: permissions=<nil>, toolPermission=request-review
+I1208 21:31:56.739367       1 hooks_manager.go:53] loaded 0 named hooks from 0 hooks.json file(s)
+I1208 21:31:56.739464       1 manager.go:889] CLI store manager initialized successfully
+I1208 21:31:56.739489       1 session.go:83] Print mode: --dangerously-skip-permissions set, auto-approving all tool permissions
+I1208 21:31:56.739551       1 printmode.go:427] Print mode: not authenticated, trying silent auth
+I1208 21:31:56.739660     229 composite_token_storage.go:149] Using file-based token storage because no D-Bus session bus detected
+I1208 21:31:56.739709     170 server.go:4147] GetG1Credits: starting fetch
+W1208 21:31:56.739882     147 cache.go:272] Cache(loadCodeAssistResponse): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.
+E1208 21:31:56.739927     147 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+I1208 21:31:56.739917     229 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-08 22:17:46.767804526 -0500 EST expired=false
+I1208 21:31:56.739962       1 auth.go:180] ChainedAuth: authenticated via keyring (effective: keyring)
+I1208 21:31:56.739979       1 server_oauth.go:251] applyAuthResult: email=michaelhmiv@gmail.com, authMethod=consumer, quotaProject=
+I1208 21:31:56.739996       1 server_oauth.go:258] OAuth: authenticated successfully as michaelhmiv@gmail.com
+I1208 21:31:56.740005       1 server_oauth.go:267] b.codeAssistClient.AuthProvider (0x1899b8337500) is same as b.cliAuth (0x1899b8337500)
+I1208 21:31:57.939124     242 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x52131cb17c5d3d23
+I1208 21:31:58.140833     244 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x1f1a0af476e43dd4
+I1208 21:31:58.273926       1 model_resolver.go:107] Resolving model gemini-4-neon-medium
+I1208 21:31:58.276903       1 model_config_manager.go:379] Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"
+I1208 21:31:58.492351       1 printmode.go:429] Print mode: silent auth succeeded
+I1208 21:31:58.494814     174 experiment_manager.go:73] Starting experiment refresh after login
+W1208 21:31:58.499661       1 store.go:34] Terminal sandbox unavailable: AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns = 1; fix: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 or add an AppArmor profile granting userns)
+I1208 21:31:59.343818     288 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x6b54e2013322d4f8
+W1208 21:32:00.039417     283 aicode_fallback.go:117] AICode request for fetch_config failed (failed to make AI Code FetchConfig request: Get "https://aicode.googleapis.com/v1alpha:fetchConfig": context deadline exceeded); falling back to CCPA
+I1208 21:32:00.054755     174 http_helpers.go:109] UseAICodeMendel routing switch changed: false -> true
+I1208 21:32:00.139039     174 server.go:7856] [RemoteControl] Session toggle is off, staying disconnected
+I1208 21:32:00.139081     174 server.go:7141] [RemoteControl] Resolved proxyServerURL: ""
+I1208 21:32:00.139108     174 experiment_manager.go:77] Experiments refreshed after login
+I1208 21:32:00.140424     267 server.go:6752] [RemoteControl] Mendel flags or policy changed (remote-control-setting-enabled=true, remote-control-proxy-server-url="jetski-webchannel.googleapis.com:443", enable-desktop-remote-control-federation=false, remote-control-webrtc-mesh=false, admin_disabled=false), re-evaluating the connection
+I1208 21:32:00.141407     267 server.go:7856] [RemoteControl] Session toggle is off, staying disconnected
+I1208 21:32:00.141722     267 server.go:7141] [RemoteControl] Resolved proxyServerURL: ""
+I1208 21:32:00.146816     272 manager.go:1831] Reloading system slash commands
+I1208 21:32:00.150326     157 model_config_manager.go:379] Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"
+I1208 21:32:00.150404     174 experiment_manager.go:73] Starting experiment refresh after login
+I1208 21:32:00.151587     339 model_config_manager.go:379] Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"
+I1208 21:32:00.151647       1 model_resolver.go:107] Resolving model gemini-4-neon-medium
+I1208 21:32:00.151663       1 conversation_manager.go:983] Starting new conversation (agent=false, agentView=false)
+I1208 21:32:00.151703       1 server.go:1321] Creating new cascade trajectory (agentScript=false)
+I1208 21:32:00.151715       1 server.go:1348] Conversation using project ID: default-cli-project
+I1208 21:32:00.452920     174 server.go:7856] [RemoteControl] Session toggle is off, staying disconnected
+I1208 21:32:00.452996     174 server.go:7141] [RemoteControl] Resolved proxyServerURL: ""
+I1208 21:32:00.453039     174 experiment_manager.go:77] Experiments refreshed after login
+I1208 21:32:00.453275     174 experiment_manager.go:73] Starting experiment refresh after login
+I1208 21:32:00.458783     351 manager.go:1831] Reloading system slash commands
+I1208 21:32:00.478234     174 server.go:7856] [RemoteControl] Session toggle is off, staying disconnected
+I1208 21:32:00.478293     174 server.go:7141] [RemoteControl] Resolved proxyServerURL: ""
+I1208 21:32:00.478335     174 experiment_manager.go:77] Experiments refreshed after login
+I1208 21:32:00.478610     390 manager.go:1831] Reloading system slash commands
+I1208 21:32:00.582710     338 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x4fc2945571e830f1
+I1208 21:32:00.653347     351 manager.go:1843] Slash commands unchanged, skipping update
+I1208 21:32:00.656271     390 manager.go:1843] Slash commands unchanged, skipping update
+I1208 21:32:01.344206       1 server.go:1368] Created conversation 5620c7f6-4a45-4cdf-877e-fd7f77585f36 (backend=BACKEND_TYPE_UNSPECIFIED)
+I1208 21:32:01.355946       1 server.go:3815] GetConversationDetail: found conversation 5620c7f6-4a45-4cdf-877e-fd7f77585f36 (active=true)
+I1208 21:32:01.356069       1 conversation_manager.go:1163] project: switching to conversation belonging to project ID: default-cli-project
+I1208 21:32:01.356188       1 server.go:2532] Backend project ID updated dynamically to: default-cli-project
+I1208 21:32:01.356202       1 cli_setting_manager.go:243] ApplyProjectPermissionGrants: no grants for project "CLI Project", cleared project permissions
+I1208 21:32:01.356222       1 conversation_manager.go:1179] project: synced active project to "CLI Project" (id=default-cli-project) from conversation switch
+I1208 21:32:01.356251       1 conversation_manager.go:1639] Streaming conversation 5620c7f6-4a45-4cdf-877e-fd7f77585f36
+I1208 21:32:01.356466       1 server.go:1386] Starting conversation update stream for 5620c7f6-4a45-4cdf-877e-fd7f77585f36
+I1208 21:32:01.356524       1 session.go:211] Print mode: conversation=5620c7f6-4a45-4cdf-877e-fd7f77585f36, sending message
+I1208 21:32:01.356636       1 manager.go:1831] Reloading system slash commands
+I1208 21:32:01.356897     320 manager.go:1878] Reloading system slash commands and skills
+I1208 21:32:01.356961     320 manager.go:1831] Reloading system slash commands
+I1208 21:32:01.448171     320 manager.go:1843] Slash commands unchanged, skipping update
+I1208 21:32:01.469570       1 manager.go:1843] Slash commands unchanged, skipping update
+I1208 21:32:01.470061       1 conversation_manager.go:1396] Forwarding user message to conversation 5620c7f6-4a45-4cdf-877e-fd7f77585f36 (items=1, media=0)
+I1208 21:32:01.470092       1 server.go:2011] Sending user message to conversation 5620c7f6-4a45-4cdf-877e-fd7f77585f36 (items=1, media=0)
+I1208 21:32:01.541031       1 latency_breakdown.go:168] SEND_USER_CASCADE_MESSAGE_LATENCY latency breakdown: map[active_user_state_latency_ms:0 blocking:false cascade_id:5620c7f6-4a45-4cdf-877e-fd7f77585f36 cascade_send_latency_ms:65 hydrate_slash_commands_latency_ms:0 load_trajectory_latency_ms:0 media_count:0 media_summaries_latency_ms:0 message_origin:AGENT_MESSAGE_ORIGIN_UNSPECIFIED resolve_agent_config_latency_ms:0 save_media_latency_ms:0 saved_media_count:0 status:OK total_latency_ms:65 trajectory_id:7102d975-e892-4514-a8b7-63abd2a7534d user_prompt_submit_hooks_latency_ms:0]
+I1208 21:32:01.740509     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:06.239598     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x2dce93e35f78e192 ResponseID: o70Ya42fDtuiuMYPsKKl0A0
+I1208 21:32:06.843367     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:11.538383     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x80e5e52fda001308 ResponseID: qb0Ya7LECPTUiLMPyeCB4Aw
+I1208 21:32:12.061171     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:16.941923     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x72373e3b7d433149 ResponseID: rr0Ya5HkI9DeytMP4OSB6Qg
+I1208 21:32:17.365666     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:31.838235     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x95b2cd97c4bb9f58 ResponseID: s70Ya7-vPKjgytMP1_C5-QY
+I1208 21:32:31.839917     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:37.366642     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:40.338329     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xce2846f8e494fd24 ResponseID: xr0Ya6LMOdf7ytMP1Z2usA8
+I1208 21:32:43.349909     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:48.172394     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x56d88c8547883df1 ResponseID: zb0Ya9rVCP2EytMPqbenwAk
+I1208 21:32:48.538903     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:32:54.538227     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc6f86bdac9a7761d ResponseID: 0r0Ya9_0IoWFytMP7_im2Ao
+I1208 21:32:54.542143     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:01.168921     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:06.218903     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:10.441175     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x84b3ddc28c751ac9 ResponseID: 470Ya--6K5rbytMPjrSHcQ
+I1208 21:33:11.542145     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:19.049052     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xd117e0e889552ed8 ResponseID: 6b0Ya6iuGtDP5NoPvLWUkA0
+I1208 21:33:19.050247     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:25.538166     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbf9bf23ebcc07f34 ResponseID: 8b0Ya6DeJMXHxdIP8oOSIA
+I1208 21:33:25.539346     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:34.166291     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x6673adcfa92cf4e2 ResponseID: -70Ya-jDF97l5NoP7Zai6Ao
+I1208 21:33:34.178030     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:39.247734     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:45.138212     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x7e8fed1deeca2c1e ResponseID: Br4Ya-_MDJ-3iLMPw8HjwAU
+I1208 21:33:45.139360     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:52.346009     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:33:59.159791     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:34:05.948397     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:34:15.038333     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x1b72f61e49c5dc22 ResponseID: I74Ya-_2Meyjo_UPivDZgAs
+I1208 21:34:15.039668     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:34:21.475967     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:34:43.648709     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:35:04.438501     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:35:09.539609     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:35:16.441254     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x32af147d78b95e41 ResponseID: Yb4Ya5LZCuTcytMPqrvc0QU
+I1208 21:35:16.442873     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:35:34.752389     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:35:57.768071     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:11.672930     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:19.838303     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x7b2a7b32f0ba5d62 ResponseID: n74Ya7GAIorhytMPpN7byQc
+I1208 21:36:19.842619     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:34.655318     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:41.741611     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc31c04d3fb38c2af ResponseID: tr4Ya7WWNOCE1sgPiaDhuQM
+I1208 21:36:41.749174     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:56.758765     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:36:59.538787    2557 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x311e8b19456ab851
+I1208 21:36:59.983606    2531 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x7a16bf8404a81abc
+I1208 21:37:04.938165     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xe844861e64454f25 ResponseID: zb4Ya_LoKZfCxdIPoY7e2Ak
+I1208 21:37:04.946879     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:11.771965     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:26.454168     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:31.455380     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:35.964998     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc2fbb1b78938ce4e ResponseID: 7b4Ya_e8G5OE1sgPgrvJOQ
+I1208 21:37:36.539021     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:50.338276     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x10440b6274305864 ResponseID: 9L4Ya_GhM86qytMPw8vaqQo
+I1208 21:37:50.350332     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:37:56.365019     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:03.749079     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x2636401dff7d779 ResponseID: CL8Ya9m7Jdyjo_UPwfmkoQU
+I1208 21:38:03.756289     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:10.751091     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:15.840870     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:26.863981     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x989446edcd41014 ResponseID: G78Ya7jUEp-3iLMPw8HjwAU
+I1208 21:38:26.938862     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:32.338648     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xf365070973aac6f0 ResponseID: Jb8Ya8nQHOKko_UPgPTN0Qs
+I1208 21:38:32.343366     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:37.552947     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xeae6259046b1411c ResponseID: K78Ya-_vDruho_UPpMHfsAI
+I1208 21:38:37.569752     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:44.156685     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:38:52.756217     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:39:05.643807     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:39:11.738224     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xfa16aa3e32bb8a32 ResponseID: Tb8Ya8yZAtDP5NoPvoGImAo
+I1208 21:39:11.769562     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:40:12.044761     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:40:31.253668     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:41:54.278309     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xb11cd5d67e5cbe8e ResponseID: or8Ya_-NI_S3xdIPndybyQE
+I1208 21:41:54.541099     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:11.957492     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:13.537931    3084 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x3b97091c283295fa
+I1208 21:42:35.039999     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:40.339619     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:40.947194    3139 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x3168852d062163ee
+I1208 21:42:47.238452     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xe01ea3f505a99a08 ResponseID: I8AYa6euML_jytMPyYyeqQ4
+I1208 21:42:47.239813     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:53.438326     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x66f5783a9dc1794f ResponseID: KcAYa7CrMY6E1sgPmIX4wAo
+I1208 21:42:53.439561     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:42:58.938195     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x84fbf0fbb156ff12 ResponseID: L8AYa9P-IKLI0_gPoKKFiQI
+I1208 21:42:58.939391     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:43:34.242678     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:43:39.244165     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:43:44.638765     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x2a082f8b008ff871 ResponseID: XcAYa5O6ItDP5NoPvoGImAo
+I1208 21:43:44.640010     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:43:52.338288     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x3fab23b7ec01bc59 ResponseID: ZMAYa_7YMf2YuMYP_4iUqA4
+I1208 21:43:52.339502     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:43:58.739228     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:44:04.839155     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:45:04.972270     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:45:21.750351     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:45:27.161823     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:01.767147     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:11.041010     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xdae67f21d1d1c752 ResponseID: 7sAYa6mIGr_8ytMPqbPiyA8
+I1208 21:46:11.044716     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:18.461749     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:24.138685     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x2944ea6bf014b25e ResponseID: _sAYa8f0DLuAiLMPsNCViQM
+I1208 21:46:24.140083     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:29.839409     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x86aeb41842abaf6c ResponseID: AsEYa7fTMfuvuMYP2IKoyA0
+I1208 21:46:29.848803     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:46:37.239134     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:03.741925     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:12.438212     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc024ed82c8babb0d ResponseID: LcEYa7KHJfejo_UP2u-G8Q4
+I1208 21:47:12.439564     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:15.438012    3831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x1e4c2bd3b1a6da0b
+I1208 21:47:21.738212     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xda967066f2823f70 ResponseID: NcEYa9ibDOqA1sgPw53ZyAc
+I1208 21:47:21.739431     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:28.641359     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:36.868733     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x518bf033fb07c239 ResponseID: RMEYa4rBOs770_gPhpub6A0
+I1208 21:47:36.872815     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:47:55.550397    3864 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0xb0d16eb8e5225436
+I1208 21:48:40.340757     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:48:47.942492     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:48:56.750984     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:49:56.868214     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:50:02.046201     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:50:11.841050     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xb8b5e9b5bcd82408 ResponseID: 3sEYa6HTK_nnytMPmu2n6Qc
+I1208 21:50:11.842419     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:50:54.438639     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:51:06.741887     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xedf3af50e7046b39 ResponseID: FsIYa8Jfj6jk2g_igtPwDA
+I1208 21:51:06.743442     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:51:17.959867     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x8714e69f9aeb9981 ResponseID: HsIYa8W9JrPgytMP6N688AE
+I1208 21:51:17.974851     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:51:24.639193     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:52:24.741879     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:52:25.938117    4134 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0xa694d25bf1703158
+I1208 21:53:24.738395     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:53:28.840940    4142 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x351d29d62fd76155
+I1208 21:53:39.338398     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x7cf4ed99258bcf97 ResponseID: rMIYa4nMKMX45NoPj9CBsA0
+I1208 21:53:39.339435     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:08.787139     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:13.944786     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:22.954600     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x38966b455cfd39d8 ResponseID: 28IYa_7-FPnnytMP8rCokQo
+I1208 21:54:22.955864     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:29.342023     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x8f2124392926a1ac ResponseID: 4sIYa6LHGr_jytMPn6CZSQ
+I1208 21:54:29.343462     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:43.159118     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:54:59.840107     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:55:21.738385     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x52d55092d4807568 ResponseID: CsMYa6PGE7aMytMPm-jmwQ4
+I1208 21:55:21.740124     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:55:29.338289     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x336270c897693f32 ResponseID: HcMYa-W2LauqxdIPqIKS6A8
+I1208 21:55:29.339798     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:55:38.940267     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:55:57.859540     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:56:08.560111     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x68c756ace6e2d9a9 ResponseID: RMMYa_DDKvaao_UP95OtiAc
+I1208 21:56:08.568495     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:56:18.691085     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x378868d838ad6420 ResponseID: TsMYa8PmDdDP5NoPpoOImAo
+I1208 21:56:18.693142     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:56:25.574652     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:56:34.145965     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x8aee7737ddfc3171 ResponseID: X8MYa6HTC_PNytMP0pyhsQM
+I1208 21:57:07.460179     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:10.973134     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc8bb1a6dd5c24292 ResponseID: hcMYa7PcAtDP5NoPvoGImAo
+I1208 21:57:12.545841     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:16.462038     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x34bb4b190c120fac ResponseID: icMYa8DHMOCE1sgPmMuu8Qs
+I1208 21:57:19.638240     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x80e38e7425fd8a37 ResponseID: jcMYa-PYNsX45NoPldCBsA0
+I1208 21:57:19.639510     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:26.538386     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x31767a6e28073ed6 ResponseID: k8MYa6-EHI6g5NoPwdbxiQU
+I1208 21:57:26.539911     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:27.443824    4828 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0x2b37f3fe630390af
+I1208 21:57:30.059449     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xb4d5a3bd8b425b2f ResponseID: mMMYa_SfEIrhytMPpN7byQc
+I1208 21:57:33.739292     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x23fbc3645c0c74b6 ResponseID: m8MYa63ZI9DP5NoP6eOUuA0
+I1208 21:57:33.740786     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:37.751991     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x6199386422bad2a6 ResponseID: n8MYa7TmBYvCytMP4Jic0A8
+I1208 21:57:43.669925     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbee47ffe695f942e ResponseID: o8MYa_mIGsjBxdIP8Y2HyAM
+I1208 21:57:43.671214     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:57:49.149291     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:58:47.741241     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:58:48.070560    5000 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0xe877d29206fa186e
+I1208 21:59:02.357400     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x75ed0ee008040b04 ResponseID: 6cMYa_30I4O-uMYP1OSqsAM
+I1208 21:59:02.358846     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:11.739544     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:16.538382     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x3de11102f23aa89e ResponseID: AsQYa42uEYGQytMPlPu20AE
+I1208 21:59:16.740215     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:21.282841     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xc3582ac4a58cacbe ResponseID: BsQYa9nNPLy9ytMPg7OMuQg
+I1208 21:59:21.947777     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:31.146633     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x5c93f0f4779d7340 ResponseID: C8QYa-fhJPuvuMYP2IKoyA0
+I1208 21:59:31.148015     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:41.377990     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xd4793ba859b199de ResponseID: FsQYa4SpEtz7ytMP1uPzqA8
+I1208 21:59:41.379347     170 server.go:4147] GetG1Credits: starting fetch
+I1208 21:59:45.758942     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x71fce3ca7490e516 ResponseID: H8QYa46uMs3a0_gPsdbl0Ao
+I1208 22:01:37.238599     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:01:41.441019     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x3b24806220c9a5a2 ResponseID: k8QYa4oP0oHWyA_j58iQDw
+I1208 22:01:42.469665     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:01:46.165839     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x68048ed9545d9cad ResponseID: mMQYa9PlDfmFytMP_6fP0AY
+I1208 22:01:50.724795     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbdddd64287b9fd55 ResponseID: m8QYa5T6KKjgytMP1_C5-QY
+I1208 22:01:50.726982     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:01.575105     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:11.662512     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:16.753829     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:20.741165     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xb4e0adfc77169848 ResponseID: usQYa6L7E9W_xdIPvqfhiAc
+I1208 22:02:25.647897     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:54.439007     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:02:54.846107    5578 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist Trace: 0xf7fbaa2c05f0f1ec
+I1208 22:03:03.041238     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x8644e0d3988a6eea ResponseID: 4cQYa4moD5v7ytMP05Hw4Qk
+I1208 22:03:03.043638     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:10.244038     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbc6138d65b1a0fd3 ResponseID: 6sQYa67uCLPgytMP6N688AE
+I1208 22:03:10.251672     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:17.538332     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbbe935e3e76decbe ResponseID: 8cQYa7ipMKmG1sgPncGhuAk
+I1208 22:03:17.540884     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:22.138406     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x574b65e405a752ae ResponseID: -MQYa4iOBbKKiLMP_dXe0As
+I1208 22:03:22.840621     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:31.438334     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0x7238e4dafea0e1bf ResponseID: _cQYa6yFHuirxdIPruiOqQk
+I1208 22:03:31.440071     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:38.455602     831 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse Trace: 0xbd09183ae6df6d28 ResponseID: B8UYa_abK7_PiLMPoNeN0AU
+I1208 22:03:38.456881     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:43.938263     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:48.946187     170 server.go:4147] GetG1Credits: starting fetch
+I1208 22:03:51.643749    6121 http_helpers.go:818] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x39b54fa85f29cfed
+I1208 22:03:52.088803       1 manager.go:1124] CLI store manager shutting down
+I1208 22:03:52.139084       1 conversation_manager.go:1561] Stopping conversation stream
+I1208 22:03:52.243872     627 server.go:1450] Stream goroutine exited for 5620c7f6-4a45-4cdf-877e-fd7f77585f36, sending completion signal
+E1208 22:03:56.261464    6196 telemetry.go:142] error recording trajectory segment analytics: context canceled
+I1208 22:03:56.563883    6201 server.go:5382] Language server shutting down
+I1208 22:03:56.637769    6201 server.go:5442] Waiting for migrations to complete to prevent partial migration state...
+E1208 22:03:56.862501      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862647      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862657      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862665      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862671      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862677      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862682      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862698      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862712      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862718      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862723      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862729      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862734      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862740      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862745      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862751      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862756      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862762      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862767      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862772      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862777      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862782      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862788      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862793      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862798      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862803      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862809      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862814      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862819      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862824      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862832      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862837      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862842      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862848      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862853      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862858      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862863      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862868      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862873      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862879      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862884      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862890      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862895      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862900      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862905      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862910      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862917      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862923      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862929      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862934      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862939      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862944      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862949      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862955      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862960      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862965      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862971      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862976      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862985      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.862994      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863000      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863005      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863012      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863018      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863023      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863028      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863034      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863039      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863044      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863050      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863055      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863060      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863065      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863071      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863076      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863081      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863087      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863092      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863097      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863104      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863110      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863115      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863121      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863126      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863132      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863137      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863143      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863148      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863153      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863159      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863164      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863170      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863175      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863180      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863186      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863191      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863196      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863202      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863207      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863212      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863218      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863223      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863228      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863234      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863239      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863244      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863249      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863255      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863263      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863270      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863277      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863282      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863287      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863293      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863298      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863304      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863309      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863314      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863319      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863325      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863330      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863337      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863342      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863348      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863353      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863359      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863364      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863369      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863375      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863702      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863711      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863717      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863722      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863728      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863733      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863739      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863744      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863749      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863755      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863760      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863766      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863772      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863779      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863784      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863789      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863795      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863800      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863805      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863811      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863816      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863821      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863827      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863832      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863837      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863842      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863848      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863853      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863858      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863864      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863873      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863881      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863886      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863891      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863898      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863903      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863909      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863914      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863919      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863925      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863930      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863935      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863941      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863946      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863951      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863958      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863963      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863968      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863974      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863980      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863985      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863991      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.863996      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864167      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864173      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864178      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864184      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864189      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864195      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864200      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864206      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864211      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864255      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864260      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864266      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864271      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864276      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864282      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864287      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864293      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864299      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864305      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864310      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864317      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864322      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864328      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864333      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864339      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864344      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864349      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864355      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864364      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864371      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864379      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864547      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864553      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864558      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864564      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864591      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864596      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864602      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864607      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864612      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864618      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864623      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864629      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864634      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864640      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864645      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864651      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864656      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864662      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864668      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864674      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864679      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864684      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864689      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864695      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864700      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864705      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864710      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864716      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864721      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864726      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864732      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864737      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864742      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864747      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864753      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864758      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864763      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864769      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864774      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864781      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864787      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864792      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864797      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864803      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864808      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864813      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864820      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864829      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864836      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864842      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864847      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864852      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864858      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864863      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864868      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864874      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864880      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864886      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864891      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864896      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864901      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864907      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864912      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864917      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864922      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864928      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864933      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864938      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864944      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864949      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864954      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864960      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864965      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864971      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864976      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864981      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864987      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864992      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.864997      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865003      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865008      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865013      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865018      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865024      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865029      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865034      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865039      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865046      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865051      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865056      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865062      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865067      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865072      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865078      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865083      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865088      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865093      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865099      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865107      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865113      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865120      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865125      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865131      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865136      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865141      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865147      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865152      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865157      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865163      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865168      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865173      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865178      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865184      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865189      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865194      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865202      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865207      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865214      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865219      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865225      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865230      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865236      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865241      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865246      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865253      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865258      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865265      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865270      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865275      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865281      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865286      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865291      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865296      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865302      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865307      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865312      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865318      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865323      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865328      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865334      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865339      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865345      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865350      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865357      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865362      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865367      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865373      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865378      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865386      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865393      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865398      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865403      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865409      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865414      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865419      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865425      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865430      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865437      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865442      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865447      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865453      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865458      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865463      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865469      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865475      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865481      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865486      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865492      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865497      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865502      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865508      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865513      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865519      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865524      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865529      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865535      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865540      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865545      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865551      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865556      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865561      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.865567      41 file_watcher.go:194] skipping empty or temp file: 
+E1208 22:03:56.867611      41 file_watcher.go:194] skipping empty or temp file: 

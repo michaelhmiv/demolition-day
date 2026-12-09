@@ -1,0 +1,9 @@
+Executed [AGY_TASK_FIX1_TEACH.md](file:///home/hatch/workspace/demolition-day/AGY_TASK_FIX1_TEACH.md):
+
+- **Fixed teaching arch post materials:** Changed `arch_post_L` and `arch_post_R` in `CanyonGenerator.generateTeachingSegment` from `"wood"` to `"glass"` in [CanyonGenerator.lua](file:///home/hatch/workspace/demolition-day/src/shared/CanyonGenerator.lua#L238-L269). All positions, sizes, load-bearing flags, `supportedBy` wiring, the segment-2 `wood_frame`, and `DemolitionSelfTest.lua` remain untouched.
+- **Documented change:** Added a `Builder Teaching-Fix Note` section to [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L231-L236).
+- **Verified:**
+  - `grep -n '"wood"' src/shared/CanyonGenerator.lua` shows no `"wood"` in `generateTeachingSegment`'s segment-1 arch (only segment-2 `wood_frame` at line 336 remains inside `generateTeachingSegment`).
+  - Pinned `stylua 2.6.0 --check src tests` passed clean.
+  - Pinned `selene 0.33.0 src tests` passed clean (`0 errors`, `0 warnings`, `0 parse errors`).
+- **Git state:** Tree left uncommitted with only `src/shared/CanyonGenerator.lua` and `GAME.md` modified.

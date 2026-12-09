@@ -1,0 +1,29 @@
+root agent idle; waiting for 1 background task(s) to finish
+I've finished wiring the GitHub Actions `ror` render workflow (`.github/workflows/ror-render.yml`) with pinned, checksum-verified `ror` v0.22.0 + `rur` v0.23.0 + Mesa Lavapipe and three named cameras (`hub-overview`, `lane-closeup`, `field-preshot`). The full local gate suite is running now — I'll review the results as soon as it completes.
+Fixed the 3 strict Luau `BasePart?` type annotations in `AimController.lua` and `GameServer.lua`; re-running the full local gate suite now.
+Round 2 is complete and marked **READY TO PUBLISH — round 2** in [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md).
+
+### Root Causes Diagnosed
+1. **Un-swept center-distance hit check + non-colliding projectile** in [AimController.lua](file:///home/hatch/workspace/demolition-day/src/client/AimController.lua): fast shots (up to `17.5` studs/frame at 30fps) tunneled cleanly through `2`-stud-thick glass walls, and shots near the left/right edges of wide panels missed `hitRadius`.
+2. **No deflection on non-breaking hits** in [AimController.lua](file:///home/hatch/workspace/demolition-day/src/client/AimController.lua): every hit unconditionally ran `vel *= 0.82` and passed straight through unbroken wood/stone/steel walls.
+3. **Glass threshold & crack visibility** in [BalanceConfig.lua](file:///home/hatch/workspace/demolition-day/src/shared/BalanceConfig.lua) and [DamageModel.lua](file:///home/hatch/workspace/demolition-day/src/shared/DamageModel.lua): glass (`impulseThreshold = 12`, `baseHealth = 25`, no brittle-shatter rule) took tiny chip damage on partial-draw/rolling Pebble hits, keeping `crackState == 0` with zero visual feedback.
+4. **Missing collision groups, shatter visuals, and knockback** in [FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua): no `PhysicsService` collision groups were configured, broken glass unanchored as an intact translucent rectangle, and broken parts received zero knockback velocity.
+
+### Key Changes
+- **Collision groups & material table** ([BalanceConfig.lua](file:///home/hatch/workspace/demolition-day/src/shared/BalanceConfig.lua), [DamageModel.lua](file:///home/hatch/workspace/demolition-day/src/shared/DamageModel.lua)): Added explicit `Projectile` / `Structure` / `Debris` / `Default` collision matrix, `brittleShatter` for glass (`impulseThreshold = 4` → immediate shatter), `wood` (`impulseThreshold = 14` → cracks at 66%/33% then breaks), resistant `stone` (`105`, class 3+) and `steel` (`320`, class 5+), and pure `DamageModel.evaluateReaction()`.
+- **Swept hit detection & velocity resolution** ([HitDetection.lua](file:///home/hatch/workspace/demolition-day/src/shared/HitDetection.lua), [AimController.lua](file:///home/hatch/workspace/demolition-day/src/client/AimController.lua), [ClientBootstrap.client.lua](file:///home/hatch/workspace/demolition-day/src/client/ClientBootstrap.client.lua)): Combined swept sphere-vs-AABB with `Workspace:Spherecast` along `[prevPos, pos]`, enforced deflection/bounce off surface normals on `"crack"` / `"deflect"` hits (zero pass-through), and added material-distinct VFX (flying glass shards, wood/stone/steel chunks, crack chips, and deflect sparks).
+- **Server validation & knockback** ([FieldBuilder.lua](file:///home/hatch/workspace/demolition-day/src/server/FieldBuilder.lua), [GameCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/GameCore.lua), [GameServer.lua](file:///home/hatch/workspace/demolition-day/src/server/GameServer.lua)): Registered `PhysicsService` collision groups, assigned `CanCollide = true`, `CanQuery = true`, `CollisionGroup = "Structure"` on all generated parts, added high-contrast `SelectionBox` crack outlines, instant glass shatter cleanup, and knockback `AssemblyLinearVelocity` / `AssemblyAngularVelocity` on progressive unanchor.
+- **Pre-shot structure field & test coverage** ([default.project.json](file:///home/hatch/workspace/demolition-day/default.project.json), [damage_model.spec.lua](file:///home/hatch/workspace/demolition-day/tests/damage_model.spec.lua), [build_structure.lua](file:///home/hatch/workspace/demolition-day/tests/build_structure.lua), [DemolitionSelfTest.lua](file:///home/hatch/workspace/demolition-day/src/server/DemolitionSelfTest.lua)): Added a 9-part pre-shot `Lane_1/ActiveField` (replaced on player join), per-material threshold & swept-hit Lune specs, `build_structure` collision-group assertions over all structure parts, and a logic-level hit-registration check in `DemolitionSelfTest`.
+- **Render workflow** ([ror-render.yml](file:///home/hatch/workspace/demolition-day/.github/workflows/ror-render.yml)): Added `workflow_dispatch` GitHub Actions workflow using Mesa Lavapipe, checksum-verified `ror` v0.22.0 + `rur` v0.23.0, and 3 named cameras (`hub-overview`, `lane-closeup`, `field-preshot`) uploaded as the `ror-renders` artifact.
+
+### Local Verification (All Green)
+- `stylua --check src tests ci`: **PASS** (0 diffs)
+- `selene src tests ci`: **PASS** (0 errors, 0 warnings)
+- Persistence checklist (`BindToClose`, no unreasoned `SetAsync`): **PASS**
+- `luau-lsp analyze --platform roblox src`: **PASS** (0 diagnostics)
+- `lune run tests/run_tests`: **PASS** (42 passed, 0 failed)
+- `lune run tests/balance`: **PASS** (first upgrade 28s < 60s; Main Street 224s <= 600s)
+- `rojo build` + `lune run tests/build_structure`: **PASS** (49/49 assertions, 0 origin parts, 9 structure parts collision-verified)
+- `.github/workflows/ror-render.yml` YAML validation: **PASS**
+
+Stopping here at **READY TO PUBLISH — round 2** for the supervisor to handle push, PR/CI, publish, Stage 2 SelfTest, and `ror-render.yml` dispatch.

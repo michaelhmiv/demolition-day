@@ -1,0 +1,17 @@
+Completed all strict type fixes specified in [AGY_TASK_FIX2_TYPES.md](file:///home/hatch/workspace/demolition-day/AGY_TASK_FIX2_TYPES.md) at the source, with strict mode preserved, zero `:: any` casts, and SelfTest untouched:
+
+- [RaceCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/RaceCore.lua):
+  - Replaced `TrackSystem.cotdLoanerLevels()` with `TrackSystem.getPresetBuild("cotd_loaner")`.
+  - Replaced `RunCore.create({...})` with `RunCore.createRun(idx, seed, effectiveLevels, false, useLoaner)` (open-builds racers with own levels pass `isCotD = false`; loaner racers pass `isCotD = true`).
+  - Replaced `CanyonGenerator.PartSpec?` with `DamageModel.FieldPartSpec?` (requiring `./DamageModel` and matching `./...` relative requires across `src/shared/` for Lune compatibility) and removed writes to non-existent `targetPart.destroyed` / `targetPart.health` fields (`match.claimedParts[key]` is the authoritative claimed map).
+  - Replaced `CanyonGenerator.PickupSlot?` with `CanyonGenerator.PickupSlotSpec?` and updated `claimPickup` to apply `slot.value` directly for fuel (clamped to `maxFuel`), shield (clamped to `maxIntegrity`), and score/rubble, preserving per-player claim instancing.
+- [GameCore.lua](file:///home/hatch/workspace/demolition-day/src/shared/GameCore.lua#L40-L44): extended `ServerCallout.kind` to include `"server_king"` and `"coop_frenzy"`.
+- [HubSurface.lua](file:///home/hatch/workspace/demolition-day/src/client/ui/HubSurface.lua#L588): wrapped `string.gsub(codeInput.Text, "%s+", "")` in parentheses inside `string.upper((...))`; audited `src/` for other multi-return expansion patterns (none found).
+- [GAME.md](file:///home/hatch/workspace/demolition-day/GAME.md#L296-L307): added the **Builder Type-Fix Note — Fix Pass 2** section.
+
+**Verification:**
+- Grep confirmed zero remaining references to `cotdLoanerLevels`, `RunCore.create(`, bare `PartSpec`, bare `PickupSlot`, `FUEL_REFILL_FRACTION`, `SHIELD_REFILL_FRACTION`, or `SCORE_BONUS_RUBBLE`.
+- Pinned `stylua 2.6.0 --check src tests` passed clean.
+- Pinned `selene 0.33.0 src tests` passed clean (`0 errors`, `0 warnings`, `0 parse errors`).
+- `luau-lsp` is not installed locally (noted in `GAME.md`).
+- Working tree left uncommitted on `demolition-day-v22`.
