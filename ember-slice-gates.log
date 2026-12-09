@@ -41,7 +41,7 @@ PASS FP4 rows 9-10: 2x This Run bonus locked to final post-multiplier total
 PASS FP4 rows 11-12: Starter Pack surfaces after Run 3, hides once claimed
 PASS FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks
 PASS FP4 rows 14-16: pass prices, launch-week strikethrough, pack tags
-[fp4-econ] teaching=78/83 starter777=99 medianVals=359,456,636,837,853,1349 loanerVals=1206,1702,2471,3820,4216,7881
+[fp4-econ] teaching=81/81 starter777=77 medianVals=508,558,660,806,1001,1141 loanerVals=1133,2001,2134,4882,5155,7233
 PASS FP4 rows 26/27: centre-line payouts land in row-27 bands (starter 40-120, deep 2000-5000)
 PASS FP4 rows 26/28/29/30: anchor costs exact, 20-level depth, denominators match, maxing takes sessions
 PASS FP4 rows 31/32: tier behaviors spaced 8/18/30/40 across every track with working effects
@@ -125,7 +125,17 @@ PASS FP4 rows 229/230/231/243: 1.0s pad takeoff + hover-bob, 0.6s crash beat, 0.
 PASS FP4 rows 232/233/237/238: debris lens fade, damage progression, ground skim, boundary shimmer+graze
 PASS FP4 row 236: tier-behavior firings surface kinds + server flags (ablative/shockwave/ignition/core-lock)
 PASS FP4 rows 239/241/242/244 + tick telemetry: tapered ribbons, locked flight camera, keyboard/gamepad parity, CONDENM helix
-116 passed, 0 failed
+PASS FP4 rows 252/254/275: per-theme sun/ambient/fog + deep sunset + bloom policy
+PASS FP4 rows 246/248/249/250/268: pooled exterior plans, palettes, soft contrast
+PASS FP4 row 247/253: localized hex boundary shimmer + horizon fog fade-in
+PASS FP4 rows 261/272: theme roads + painted 500m distance markers
+PASS FP4 rows 258/266: no unsupported parts, no building-to-building clipping
+PASS FP4 rows 263/264/265: breather clearings, verticality, risk pockets
+PASS FP4 rows 262/267/271: landmark variants, teaching stretch, endless generator
+PASS FP4 rows 255/256/257/259/270/273: building architecture, cores, roofs, materials, shadows
+PASS FP4 rows 248/269/274: pooled recycling + zero-physics background animation
+PASS FP4 rows 251/260: daytime skybox/clouds + roadside dressing present
+126 passed, 0 failed
 == rojo ==
 Building project 'demolition-day'
 Built project to ember-slice-build.rbxl

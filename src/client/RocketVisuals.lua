@@ -14,6 +14,7 @@ local Workspace = game:GetService("Workspace")
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
+local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
 
 local RocketVisuals = {}
 
@@ -42,6 +43,7 @@ export type RocketRig = {
 	shadowPart: Part,
 	altWarnRing: Part,
 	boundaryShimmer: Part,
+	boundaryHexCells: { Part },
 	windPart: Part,
 	windEmitter: ParticleEmitter,
 	noseGlowTimer: number,
@@ -1084,6 +1086,23 @@ function RocketVisuals.create(
 		folder
 	)
 	boundaryShimmer.Transparency = 1
+	-- FP4 row 247: the contact patch is a localized 4x3 hex-cell grid
+	-- (Landscape.BOUNDARY_HEX_COLS x ROWS), invisible past 15 studs.
+	local boundaryHexCells: { Part } = {}
+	for rowI = 1, Landscape.BOUNDARY_HEX_ROWS do
+		for colI = 1, Landscape.BOUNDARY_HEX_COLS do
+			local cell = makePart(
+				"BoundaryHexCell_" .. tostring(rowI) .. "_" .. tostring(colI),
+				Vector3.new(0.25, 5.2, 5.2),
+				Color3.fromRGB(56, 189, 248),
+				Enum.Material.ForceField,
+				folder,
+				Enum.PartType.Cylinder
+			)
+			cell.Transparency = 1
+			table.insert(boundaryHexCells, cell)
+		end
+	end
 
 	-- Wind-streak speed lines around perimeter when flying >100 m/s (Row 144)
 	local windPart = makePart(
@@ -1145,6 +1164,7 @@ function RocketVisuals.create(
 		shadowPart = shadowPart,
 		altWarnRing = altWarnRing,
 		boundaryShimmer = boundaryShimmer,
+		boundaryHexCells = boundaryHexCells,
 		windPart = windPart,
 		windEmitter = windEmitter,
 		noseTip = noseTipPart,
@@ -1468,7 +1488,9 @@ function RocketVisuals.update(
 	rig.windEmitter.Rate = math.clamp((speed - 75) * 1.1, 0, 68)
 	rig.windEmitter.Speed = NumberRange.new(speed * 1.15, speed * 1.5)
 end
--- Localized reactive boundary shimmer when within 15 studs of flight walls/ceiling (Row 179)
+-- FP4 row 247: localized reactive boundary shimmer -- a hex-grid patch
+-- that fades in only within ~15 studs of the side/ceiling contact point
+-- (zero full-length glass tunnel). Dimensions/transparency from Landscape.
 function RocketVisuals.updateBoundaryShimmer(
 	rig: RocketRig,
 	localX: number,
@@ -1480,25 +1502,63 @@ function RocketVisuals.updateBoundaryShimmer(
 	if rig.destroyed then
 		return
 	end
+	local function placeCells(
+		ceiling: boolean,
+		cx: number,
+		cy: number,
+		cz: number,
+		color: Color3,
+		transp: number
+	)
+		for idx, cell in rig.boundaryHexCells do
+			local rowI = math.floor((idx - 1) / Landscape.BOUNDARY_HEX_COLS)
+			local colI = (idx - 1) % Landscape.BOUNDARY_HEX_COLS
+			local offA = (colI - (Landscape.BOUNDARY_HEX_COLS - 1) * 0.5) * 6.5
+			local offB = (rowI - (Landscape.BOUNDARY_HEX_ROWS - 1) * 0.5) * 6.0
+			if ceiling then
+				cell.CFrame = CFrame.new(cx + offA, cy, cz + offB)
+					* CFrame.Angles(0, 0, math.rad(90))
+			else
+				cell.CFrame = CFrame.new(cx, cy + offB, cz + offA)
+			end
+			cell.Color = color
+			cell.Transparency = transp
+		end
+	end
 	local distWall = halfWidth - math.abs(localX)
 	local distCeil = ceilingY - localY
-	if distWall < FlightFeel.BOUNDARY_SHIMMER_DISTANCE then
+	if distWall < Landscape.BOUNDARY_SHIMMER_DISTANCE then
 		local t = FlightFeel.boundaryShimmerT(distWall)
 		local wallSign = if localX >= 0 then 1 else -1
 		local wallWorldX = worldPos.X + (wallSign * halfWidth - localX)
-		rig.boundaryShimmer.Size = Vector3.new(0.25, 18, 26)
+		local shimmerColor = Color3.fromRGB(56, 189, 248):Lerp(Color3.fromRGB(246, 118, 24), t)
 		rig.boundaryShimmer.CFrame = CFrame.new(wallWorldX, worldPos.Y, worldPos.Z)
-		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
-			:Lerp(Color3.fromRGB(246, 118, 24), t)
-		rig.boundaryShimmer.Transparency = 1 - t * 0.58
-	elseif distCeil < FlightFeel.BOUNDARY_SHIMMER_DISTANCE then
+		rig.boundaryShimmer.Transparency = 1
+		placeCells(
+			false,
+			wallWorldX,
+			worldPos.Y,
+			worldPos.Z,
+			shimmerColor,
+			Landscape.boundaryShimmerTransparency(distWall)
+		)
+	elseif distCeil < Landscape.BOUNDARY_SHIMMER_DISTANCE then
 		local t = FlightFeel.boundaryShimmerT(distCeil)
-		rig.boundaryShimmer.Size = Vector3.new(26, 0.25, 26)
+		local shimmerColor = Color3.fromRGB(56, 189, 248):Lerp(Color3.fromRGB(246, 118, 24), t)
 		rig.boundaryShimmer.CFrame = CFrame.new(worldPos.X, ceilingY, worldPos.Z)
-		rig.boundaryShimmer.Color = Color3.fromRGB(56, 189, 248)
-			:Lerp(Color3.fromRGB(246, 118, 24), t)
-		rig.boundaryShimmer.Transparency = 1 - t * 0.52
+		rig.boundaryShimmer.Transparency = 1
+		placeCells(
+			true,
+			worldPos.X,
+			ceilingY,
+			worldPos.Z,
+			shimmerColor,
+			Landscape.boundaryShimmerTransparency(distCeil)
+		)
 	else
+		for _, cell in rig.boundaryHexCells do
+			cell.Transparency = 1
+		end
 		rig.boundaryShimmer.Transparency = 1
 	end
 end
@@ -1532,6 +1592,9 @@ function RocketVisuals.setWrecked(rig: RocketRig)
 	rig.coreLockPart.Transparency = 1
 	rig.ablativeShieldPart.Transparency = 1
 	rig.boundaryShimmer.Transparency = 1
+	for _, cell in rig.boundaryHexCells do
+		cell.Transparency = 1
+	end
 	rig.windEmitter.Enabled = false
 end
 

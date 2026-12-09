@@ -22,6 +22,7 @@ local DamageModel = require(Shared:WaitForChild("DamageModel"))
 local FlightFeel = require(Shared:WaitForChild("FlightFeel"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
 local HitDetection = require(Shared:WaitForChild("HitDetection"))
+local Landscape = require(Shared:WaitForChild("Landscape"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
@@ -1788,6 +1789,180 @@ local function checkV24FlightFeel(): SelfTest.CheckResult
 	}
 end
 
+-- FP4 Section 9 (rows 246-275): open-air landscape & world architecture --
+-- per-theme lighting/bloom policy, pooled exterior budgets, generator
+-- plan integrity (support/clipping/breather/risk/landmark/teaching),
+-- endless generation, road defs, material/shadow policy, crane/beacon
+-- animation curves, and the hex shimmer + horizon fade bands.
+local function checkV24Landscape(): SelfTest.CheckResult
+	local name = "FP4 Landscape & World Architecture (rows 246-275)"
+	if not Landscape.lightingPolicyOk() then
+		return {
+			name = name,
+			passed = false,
+			detail = "lighting/bloom policy fails verification (row 275)",
+		}
+	end
+	if
+		Landscape.THEME_LIGHTING.suburbia.clockTime
+			>= Landscape.THEME_LIGHTING.landmark.clockTime
+		or Landscape.DEEP_BAND_LIGHTING.clockTime <= Landscape.THEME_LIGHTING.landmark.clockTime
+	then
+		return { name = name, passed = false, detail = "theme sun sweep broken (row 254)" }
+	end
+	if
+		Landscape.lightingForDistance("downtown", 7000).clockTime
+		~= Landscape.DEEP_BAND_LIGHTING.clockTime
+	then
+		return { name = name, passed = false, detail = "deep-band sunset override broken (row 254)" }
+	end
+	for _, themeId in { "suburbia", "construction", "main_street", "downtown", "landmark" } do
+		if Landscape.exteriorTotalFor(themeId) > Landscape.MAX_EXTERIOR_PER_SEGMENT then
+			return { name = name, passed = false, detail = "exterior plan over budget: " .. themeId }
+		end
+	end
+	if not Landscape.exteriorContrastOk() then
+		return {
+			name = name,
+			passed = false,
+			detail = "exterior saturation ceiling violated (row 268)",
+		}
+	end
+	if
+		Landscape.boundaryShimmerTransparency(15) ~= 1
+		or Landscape.boundaryShimmerTransparency(0) > 0.5
+	then
+		return { name = name, passed = false, detail = "boundary shimmer band broken (row 247)" }
+	end
+	if
+		Landscape.horizonFadeTransparency(380) ~= 0
+		or Landscape.horizonFadeTransparency(450) < 0.4
+	then
+		return { name = name, passed = false, detail = "horizon fade band broken (row 253)" }
+	end
+	if Landscape.distanceMarkerForSegment(1450, 1518) ~= 1500 then
+		return {
+			name = name,
+			passed = false,
+			detail = "500m tarmac marker cadence broken (row 261)",
+		}
+	end
+	if #Landscape.roadForTheme("downtown").laneDashXs ~= 3 then
+		return { name = name, passed = false, detail = "downtown 4-lane dashes broken (row 272)" }
+	end
+	if
+		Landscape.castShadowFor("glass", 40, "wall")
+		or not Landscape.castShadowFor("steel", 4, "wall")
+	then
+		return {
+			name = name,
+			passed = false,
+			detail = "selective CastShadow policy broken (row 270)",
+		}
+	end
+	if Landscape.beaconOnAt(0) ~= true or Landscape.beaconOnAt(0.6) == true then
+		return { name = name, passed = false, detail = "beacon blink curve broken (row 269)" }
+	end
+	if math.abs(Landscape.craneJibYaw(4, 0)) <= 0.01 then
+		return { name = name, passed = false, detail = "crane jib sway curve flat (row 269)" }
+	end
+
+	-- Generator plan integrity across sampled seeds (rows 258/262/263/265/266/267).
+	local breatherChecked, riskChecked = 0, 0
+	for _, seed in { 4242, 999, 777, 12345, 2024 } do
+		for segIdx = 1, 120 do
+			local plan = CanyonGenerator.generateSegment(seed, segIdx, false)
+			if #Landscape.unsupportedParts(plan) > 0 then
+				return {
+					name = name,
+					passed = false,
+					detail = "unsupported parts seed=" .. tostring(seed) .. " seg=" .. tostring(
+						segIdx
+					),
+				}
+			end
+			if #Landscape.buildingClips(plan) > 0 then
+				return {
+					name = name,
+					passed = false,
+					detail = "building clipping seed=" .. tostring(seed) .. " seg=" .. tostring(
+						segIdx
+					),
+				}
+			end
+			if plan.archetypeId == "breather_gap" then
+				breatherChecked += 1
+				if not Landscape.isBreatherClear(plan) then
+					return {
+						name = name,
+						passed = false,
+						detail = "breather clearing intruded (row 263)",
+					}
+				end
+			end
+			local hasRisk = false
+			for _, slot in plan.pickups do
+				if slot.lineType == "risk" and slot.kind ~= "empty" then
+					hasRisk = true
+				end
+			end
+			if hasRisk then
+				riskChecked += 1
+				if not Landscape.hasRiskPocket(plan) then
+					return {
+						name = name,
+						passed = false,
+						detail = "risk pocket unguarded (row 265)",
+					}
+				end
+			end
+			if
+				Landscape.isLandmarkSegment(plan.segmentIndex, plan.archetypeId)
+				and not Landscape.landmarkSegmentOk(plan)
+			then
+				return {
+					name = name,
+					passed = false,
+					detail = "landmark segment without core (row 262)",
+				}
+			end
+		end
+	end
+	if breatherChecked == 0 or riskChecked == 0 then
+		return { name = name, passed = false, detail = "plan sample missed breather/risk fixtures" }
+	end
+	for segIdx = 1, Landscape.TEACHING_SEGMENTS do
+		local teach = CanyonGenerator.generateSegment(4242, segIdx, true)
+		if not teach.isTeaching or not Landscape.teachingPlanOk(teach) then
+			return {
+				name = name,
+				passed = false,
+				detail = "teaching stretch broken seg=" .. tostring(segIdx),
+			}
+		end
+	end
+
+	-- Row 271: endless generation past 3,000m (solo + lookahead contract).
+	local run = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(run, 45, Landscape.LOOKAHEAD_SEGMENTS)
+	if run.highestSegmentGenerated < 51 or run.segments[45] == nil then
+		return { name = name, passed = false, detail = "solo course stops generating (row 271)" }
+	end
+	if Landscape.requiredLastSegment(3000, balance.SEGMENT_LENGTH_STUDS) ~= 51 then
+		return {
+			name = name,
+			passed = false,
+			detail = "required-last-segment contract drifted (row 271)",
+		}
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "lighting/bloom policy, theme sun sweep + deep sunset, 14-instance exterior plans, soft contrast, hex shimmer + horizon fade bands, 500m markers, 600-segment support/clip/breather/risk/landmark scan, teaching stretch, endless generation past 3000m verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -1806,6 +1981,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
 	SelfTest.RegisterCheck(checkV24GarageMorphing)
 	SelfTest.RegisterCheck(checkV24FlightFeel)
+	SelfTest.RegisterCheck(checkV24Landscape)
 end
 
 return DemolitionSelfTest

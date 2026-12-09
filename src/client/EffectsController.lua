@@ -16,13 +16,14 @@ local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
+local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
 local EffectsController = {}
 
 local activeCourseIndex = 1
-local currentTheme = "suburbia"
+local currentLightingKey = ""
 local shatteredGates: { [string]: boolean } = {}
 local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
@@ -215,35 +216,41 @@ function EffectsController.startGoldenGhost(
 	ghostTag = bb
 end
 
-local THEME_LIGHTING: {
-	[string]: { clockTime: number, ambient: Color3, atmColor: Color3 },
-} = {
-	suburbia = {
-		clockTime = 10.0, -- bright morning (#80)
-		ambient = Color3.fromRGB(102, 114, 134),
-		atmColor = Color3.fromRGB(190, 222, 250),
-	},
-	main_street = {
-		clockTime = 12.5,
-		ambient = Color3.fromRGB(112, 116, 128),
-		atmColor = Color3.fromRGB(205, 226, 248),
-	},
-	construction = {
-		clockTime = 14.5,
-		ambient = Color3.fromRGB(122, 114, 102),
-		atmColor = Color3.fromRGB(224, 206, 184),
-	},
-	downtown = {
-		clockTime = 16.5, -- golden afternoon (#80)
-		ambient = Color3.fromRGB(128, 108, 96),
-		atmColor = Color3.fromRGB(242, 198, 162),
-	},
-	landmark = {
-		clockTime = 17.6, -- warm sunset (#80)
-		ambient = Color3.fromRGB(126, 94, 96),
-		atmColor = Color3.fromRGB(246, 168, 138),
-	},
-}
+-- FP4 row 251: endless distant horizon silhouettes (mountain ridges in
+-- the country, city skyline slabs downtown) trailing the rocket so the
+-- canyon never ends in flat cyan. Client-only decor, zero physics.
+local horizonL: Part? = nil
+local horizonR: Part? = nil
+local horizonFar: Part? = nil
+local horizonHeight = 34
+local horizonColor = Color3.fromRGB(96, 140, 110)
+
+local function rgb3(rgb: { number }): Color3
+	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+end
+
+local function ensureHorizonParts()
+	if horizonL ~= nil then
+		return
+	end
+	local function ridge(name: string, transp: number): Part
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Color = horizonColor
+		part.Material = Enum.Material.SmoothPlastic
+		part.Transparency = transp
+		part.Parent = Workspace
+		return part
+	end
+	horizonL = ridge("HorizonRidgeL", 0.18)
+	horizonR = ridge("HorizonRidgeR", 0.18)
+	horizonFar = ridge("HorizonFar", 0.3)
+end
 
 local function makeFxHost(worldPos: Vector3, lifetime: number): Part
 	local p = Instance.new("Part")
@@ -755,28 +762,53 @@ function EffectsController.spawnPickupPopup(localPos: { number }, kind: string, 
 	end
 end
 
--- Smoothly shifts ambient lighting per theme stretch (#80)
-function EffectsController.setThemeLighting(themeId: string)
-	if themeId == currentTheme then
+-- FP4 rows 252/254: smoothly shift sun/time, ambient, fog and atmosphere
+-- per theme stretch (and to sunset in the deepest band) from Landscape.
+function EffectsController.setThemeLighting(themeId: string, distance: number?)
+	local cfg = Landscape.lightingForDistance(themeId, distance or 0)
+	local key = themeId .. "|" .. tostring(cfg.clockTime)
+	if key == currentLightingKey then
 		return
 	end
-	local cfg = THEME_LIGHTING[themeId]
-	if cfg == nil then
-		return
+	currentLightingKey = key
+	if themeId == "suburbia" then
+		horizonHeight = 34
+		horizonColor = Color3.fromRGB(96, 140, 110)
+	elseif themeId == "construction" then
+		horizonHeight = 30
+		horizonColor = Color3.fromRGB(150, 132, 104)
+	else
+		horizonHeight = 66
+		horizonColor = Color3.fromRGB(72, 86, 106)
 	end
-	currentTheme = themeId
-	TweenService:Create(
-		Lighting,
-		TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-		{ ClockTime = cfg.clockTime, Ambient = cfg.ambient }
-	):Play()
+	if horizonL ~= nil then
+		horizonL.Color = horizonColor
+	end
+	if horizonR ~= nil then
+		horizonR.Color = horizonColor
+	end
+	if horizonFar ~= nil then
+		horizonFar.Color = horizonColor
+	end
+	TweenService
+		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			ClockTime = cfg.clockTime,
+			Ambient = rgb3(cfg.ambientRgb),
+			OutdoorAmbient = rgb3(cfg.outdoorRgb),
+			FogStart = cfg.fogStart,
+			FogEnd = cfg.fogEnd,
+		})
+		:Play()
 	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
 	if atm ~= nil and atm:IsA("Atmosphere") then
-		TweenService:Create(
-			atm,
-			TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-			{ Color = cfg.atmColor }
-		):Play()
+		TweenService
+			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				Color = rgb3(cfg.atmosphereRgb),
+				Decay = rgb3(cfg.atmosphereDecayRgb),
+				Glare = cfg.glare,
+				Haze = cfg.haze,
+			})
+			:Play()
 	end
 end
 
@@ -849,20 +881,78 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 		local cam = Workspace.CurrentCamera
 		local camPos = if cam ~= nil then cam.CFrame.Position else nil
 
+		-- Row 251: horizon silhouettes trail the rocket so the far end of
+		-- the canyon always closes into mountains/skyline, never void.
+		if rocketWorldPosRef ~= nil then
+			ensureHorizonParts()
+			local centerW = LaneLayout.toWorld(activeCourseIndex, { 0, 0, 0 })
+			local centerX = centerW[1]
+			local rocketZ = rocketWorldPosRef.Z
+			if horizonL ~= nil then
+				horizonL.Size = Vector3.new(90, horizonHeight, 760)
+				horizonL.CFrame = CFrame.new(centerX - 185, horizonHeight * 0.5 - 4, rocketZ - 320)
+				horizonL.Color = horizonColor
+			end
+			if horizonR ~= nil then
+				horizonR.Size = Vector3.new(90, horizonHeight, 760)
+				horizonR.CFrame = CFrame.new(centerX + 185, horizonHeight * 0.5 - 4, rocketZ - 320)
+				horizonR.Color = horizonColor
+			end
+			if horizonFar ~= nil then
+				horizonFar.Size = Vector3.new(560, horizonHeight * 0.8, 70)
+				horizonFar.CFrame = CFrame.new(centerX, horizonHeight * 0.4 - 3, rocketZ - 470)
+				horizonFar.Color = horizonColor
+			end
+		end
+
 		-- Bob & spin 3D pickups + magnet lerp pull (Row 214) + hide CoreBullseye within 25 studs (Row 201)
 		-- + horizon fade-in (Row 183) + blinking rooftop beacons (Row 199) + fade exploding debris within 12 studs
 		local focusPos = rocketWorldPosRef or camPos
-		local beaconOn = (math.floor(t * 2) % 2) == 0
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
 				local ext = seg:FindFirstChild("ExteriorScenery")
 				if ext ~= nil then
 					for _, ePart in ext:GetChildren() do
-						if
-							ePart:IsA("BasePart")
-							and ePart:GetAttribute("BlinkingBeacon") == true
-						then
-							ePart.Transparency = if beaconOn then 0.05 else 0.85
+						if ePart:IsA("BasePart") then
+							-- Row 269: blinking rooftop beacons + slow crane sway.
+							if ePart:GetAttribute("BlinkingBeacon") == true then
+								ePart.Transparency = Landscape.beaconTransparency(t)
+							end
+							if ePart:GetAttribute("RotatingCraneBoom") == true then
+								local pivotX = ePart:GetAttribute("CranePivotX")
+								local pivotZ = ePart:GetAttribute("CranePivotZ")
+								local baseX = ePart:GetAttribute("CraneBaseOffsetX")
+								local baseZ = ePart:GetAttribute("CraneBaseOffsetZ")
+								local phase = ePart.Position.Z * 0.013
+								local yaw = Landscape.craneJibYaw(t, phase)
+								if
+									type(pivotX) == "number"
+									and type(pivotZ) == "number"
+									and type(baseX) == "number"
+									and type(baseZ) == "number"
+								then
+									-- Row 269: jib sweeps around the mast pivot from its
+									-- stored base offset, so it never detaches or spins up.
+									local cosY = math.cos(yaw)
+									local sinY = math.sin(yaw)
+									local offX = baseX * cosY + baseZ * sinY
+									local offZ = -baseX * sinY + baseZ * cosY
+									ePart.CFrame = CFrame.new(
+										pivotX + offX,
+										ePart.Position.Y,
+										pivotZ + offZ
+									) * CFrame.Angles(0, yaw, 0)
+								else
+									ePart.CFrame = CFrame.new(ePart.Position)
+										* CFrame.Angles(0, yaw, 0)
+								end
+							end
+							-- Row 253: pooled scenery fog-fades in like structures.
+							if focusPos ~= nil then
+								local extDist = (ePart.Position - focusPos).Magnitude
+								ePart.LocalTransparencyModifier =
+									Landscape.horizonFadeTransparency(extDist)
+							end
 						end
 					end
 				end
@@ -909,9 +999,9 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							-- Smooth horizon fade-in for far segments (v2.3 Row 183)
 							if focusPos ~= nil then
 								local distHoriz = (child.Position - focusPos).Magnitude
-								if distHoriz > 380 then
+								if distHoriz > Landscape.HORIZON_FADE_START_STUDS then
 									child.LocalTransparencyModifier =
-										math.clamp((distHoriz - 380) / 140, 0, 0.95)
+										Landscape.horizonFadeTransparency(distHoriz)
 								elseif child.LocalTransparencyModifier > 0 then
 									child.LocalTransparencyModifier = 0
 								end

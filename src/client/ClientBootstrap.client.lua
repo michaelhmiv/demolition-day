@@ -204,7 +204,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			FlightController.getEffectiveThrottle()
 		)
 		if type(payload.themeId) == "string" then
-			EffectsController.setThemeLighting(payload.themeId)
+			-- FP4 rows 252/254: theme + distance drive the lighting tween
+			-- (deep-band sunset arrives from distance alone).
+			EffectsController.setThemeLighting(
+				payload.themeId,
+				if type(payload.distance) == "number" then payload.distance else 0
+			)
 		end
 		if type(payload.distance) == "number" then
 			local rPos = FlightController.getRocketWorldPosition()

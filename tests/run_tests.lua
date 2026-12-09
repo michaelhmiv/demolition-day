@@ -27,6 +27,7 @@ local specs = {
 	require("./v24_garage.spec"),
 	require("./v24_cosmetic_shop.spec"),
 	require("./v24_flight_feel.spec"),
+	require("./v24_landscape.spec"),
 }
 
 local passed = 0

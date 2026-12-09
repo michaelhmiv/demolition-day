@@ -681,8 +681,9 @@ function FlightController.onRunStarted(
 		RocketVisuals.destroy(spectateRig)
 		spectateRig = nil
 	end
-	activeRig = RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail)
-	RocketVisuals.setLaunching(activeRig)
+	local launchedRig = RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail)
+	activeRig = launchedRig
+	RocketVisuals.setLaunching(launchedRig)
 end
 
 -- Keeps smoking wreck visible in the canyon behind Run Complete modal (#42)
