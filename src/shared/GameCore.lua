@@ -24,6 +24,7 @@ local TextSafety = require("./TextSafety")
 local Retention = require("./Retention")
 local LiveEvents = require("./LiveEvents")
 local MobilePerf = require("./MobilePerf")
+local SecurityGuards = require("./SecurityGuards") -- FP5 Section 14 anti-exploit guards
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -62,6 +63,8 @@ export type PlayerSession = {
 	lastRaceOpenBuilds: boolean,
 	alive: boolean,
 	notifiedContracts: { [string]: boolean },
+	-- FP5 item 332: per-player economy/social token buckets.
+	tokenBuckets: { [string]: SecurityGuards.TokenBucket },
 }
 
 export type ServerCallout = {
@@ -156,6 +159,36 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	TogglePBGhost = 0.1,
 }
 
+-- FP5 item 332: economy & social remotes draw from a per-player token
+-- bucket on top of the cooldown above. Hot-path flight remotes
+-- (FlightIntent/ReportImpact/CollectPickup/SettleRun) keep only their
+-- cooldowns + RunCore guards. BUY MAX is one atomic remote, so it
+-- costs exactly 1 token however many levels it buys.
+local TOKEN_BUCKET_ACTIONS: { [string]: boolean } = {
+	StartRun = true,
+	UpgradeLine = true,
+	SelectLoadout = true,
+	SelectSpecialization = true,
+	RaceQueue = true,
+	RaceReady = true,
+	RaceRematch = true,
+	RaceEmote = true,
+	RaceInvite = true,
+	BuyRubbleSink = true,
+	SaveLoadout = true,
+	RenameLoadout = true,
+	RespecTracks = true,
+	Condemn = true,
+	RedeemCode = true,
+	EquipCosmetic = true,
+	SpectateTarget = true,
+	StartCosmeticTrial = true,
+	TogglePBGhost = true,
+	ToggleRandomizeCosmetics = true,
+	SetWishlist = true,
+	ClaimVipDailyBonus = true,
+}
+
 function GameCore.create(): CoreState
 	return {
 		sessions = {},
@@ -194,6 +227,20 @@ local function checkBurst(session: PlayerSession, action: string, now: number): 
 		return false
 	end
 	session.lastActionAt[action] = now
+	-- FP5 item 332: token bucket layer for economy/social actions.
+	if TOKEN_BUCKET_ACTIONS[action] == true then
+		if session.tokenBuckets == nil then
+			session.tokenBuckets = {}
+		end
+		local bucket = session.tokenBuckets[action]
+		if bucket == nil then
+			bucket = SecurityGuards.newTokenBucket(now)
+			session.tokenBuckets[action] = bucket
+		end
+		if not SecurityGuards.tryTakeToken(bucket, now, 1) then
+			return false
+		end
+	end
 	return true
 end
 
@@ -245,6 +292,7 @@ function GameCore.addPlayer(
 		lastRaceOpenBuilds = false,
 		alive = true,
 		notifiedContracts = {},
+		tokenBuckets = {},
 	}
 	core.sessions[userId] = session
 	local pb = (profile.BestDistance :: number?) or 0
@@ -1615,12 +1663,9 @@ function GameCore.handleFlightIntent(
 			chainDropped = false,
 		}
 	else
-		RunCore.step(run, dt, {
-			steerX = payload.steerX,
-			steerY = payload.steerY,
-			throttle = payload.throttle,
-			airBrake = payload.airBrake == true,
-		})
+		-- FP5 item 331: clamp every client vector before RunCore sees it
+		-- (NaN/Inf already rejected above; this bounds finite extremes).
+		RunCore.step(run, dt, SecurityGuards.clampIntent(payload))
 	end
 	if run.ended then
 		run.terminalTickDelivered = true
@@ -1929,6 +1974,11 @@ function GameCore.handleFlightIntent(
 			airBrakeChargeRatio = run.airBrakeCharge
 				/ balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
 			airBrakeOverheatedRemaining = run.airBrakeOverheatedRemaining,
+			-- FP5 item 326: authoritative capacitor telemetry for the HUD.
+			airBrakeRechargeRate = run.airBrakeRechargeRate,
+			airBrakeOverheatUntil = run.airBrakeOverheatUntil,
+			airBrakeUsageSeconds = run.airBrakeUsageSeconds,
+			airBrakeOverheatCount = run.overheatCount,
 			bankingActive = run.bankingUntil > run.elapsed,
 			launchBoostActive = run.launchBoostRemaining > 0,
 			slingshotActive = run.slingshotRemaining > 0,
@@ -2022,6 +2072,18 @@ function GameCore.handleReportImpact(
 	local run = session.activeRun
 	if run == nil or run.ended then
 		return false, "no_active_run", nil
+	end
+	-- FP5 item 329: segment/part claim shape + range vs the deterministic
+	-- segment table window (RunCore re-checks duplicates and hit rate).
+	local curSegImp329 = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local rangeOk329, rangeReason329 = SecurityGuards.validateImpactClaim(
+		math.floor(payload.segmentIndex :: number),
+		payload.partId :: string,
+		curSegImp329,
+		run.highestSegmentGenerated
+	)
+	if not rangeOk329 then
+		return false, rangeReason329, nil
 	end
 
 	local outcome = RunCore.reportImpact(
@@ -2169,6 +2231,32 @@ function GameCore.handleCollectPickup(
 				end
 			end
 			if segIdxPk ~= nil then
+				-- FP5 item 328: race pickup claims validate against the
+				-- server-known rocket position + magnet window too.
+				local raceSegPk = rmPk.segments[segIdxPk :: number]
+				local raceSlotPosPk: { number }? = nil
+				if raceSegPk ~= nil then
+					for _, slotRacePk in raceSegPk.pickups do
+						if slotRacePk.id == payload.pickupId then
+							raceSlotPosPk = slotRacePk.position
+							break
+						end
+					end
+				end
+				if raceSlotPosPk ~= nil then
+					local curSegPk =
+						math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+					local claimOkPk, claimReasonPk = SecurityGuards.validatePickupClaim(
+						run.pos,
+						raceSlotPosPk :: { number },
+						run.stats.magnetRadius,
+						segIdxPk :: number,
+						curSegPk
+					)
+					if not claimOkPk then
+						return false, claimReasonPk, nil
+					end
+				end
 				local okPk, kindPk, appliedPk =
 					RaceCore.claimPickup(rmPk, userId, segIdxPk :: number, payload.pickupId)
 				return okPk,
@@ -2180,6 +2268,50 @@ function GameCore.handleCollectPickup(
 						integrity = run.integrity,
 						isRace = true,
 					}
+			end
+		end
+	end
+	-- FP5 item 328: validate every client pickup claim against the
+	-- server-known rocket position, magnet radius + tolerance (hard cap
+	-- 40 studs), and the despawn plane before RunCore.collectPickup.
+	do
+		local foundPos328: { number }? = nil
+		local foundSeg328: number? = nil
+		local function scanSeg328(segIdx328: number)
+			local seg328 = run.segments[segIdx328]
+			if seg328 ~= nil then
+				for _, slot328 in seg328.pickups do
+					if slot328.id == payload.pickupId then
+						foundPos328 = slot328.position
+						foundSeg328 = segIdx328
+						break
+					end
+				end
+			end
+		end
+		if segHint ~= nil then
+			scanSeg328(segHint :: number)
+		end
+		if foundPos328 == nil then
+			for segIdxAll328, _segAll328 in run.segments do
+				scanSeg328(segIdxAll328)
+				if foundPos328 ~= nil then
+					break
+				end
+			end
+		end
+		if foundPos328 ~= nil and foundSeg328 ~= nil then
+			local curSeg328 =
+				math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+			local claimOk328, claimReason328 = SecurityGuards.validatePickupClaim(
+				run.pos,
+				foundPos328 :: { number },
+				run.stats.magnetRadius,
+				foundSeg328 :: number,
+				curSeg328
+			)
+			if not claimOk328 then
+				return false, claimReason328, nil
 			end
 		end
 	end
@@ -2262,7 +2394,11 @@ function GameCore.handleSettleRun(
 	local has2x = Monetization.hasActive2xRubble(session.profile, now)
 	local hasFrenzy = Monetization.isFrenzyActive(core.frenzy, now)
 	local hasFriendBonus = payload.hasFriendBonus == true
-	local summary = RunCore.settleRun(run, condemnMult, has2x, hasFrenzy, hasFriendBonus)
+	-- FP5 item 347: verified group members (GroupPerkClaimed is only set
+	-- through the server-verified claim path) bank +10% Rubble.
+	local hasGroupBonus = session.profile.GroupPerkClaimed == true
+	local summary =
+		RunCore.settleRun(run, condemnMult, has2x, hasFrenzy, hasFriendBonus, hasGroupBonus)
 	if summary == nil then
 		return false, "already_settled", nil
 	end
@@ -2464,6 +2600,11 @@ function GameCore.handleSettleRun(
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
 			rubbleBalance = session.profile.Rubble,
 			friendBonusActive = hasFriendBonus,
+			groupBonusMult = if hasGroupBonus then balance.PAYOUT.GROUP_BONUS_MULT else 1.0,
+			groupBonusPercent = if hasGroupBonus
+				then math.floor((balance.PAYOUT.GROUP_BONUS_MULT - 1.0) * 100 + 0.5)
+				else 0,
+			groupBonusActive = hasGroupBonus,
 			cosmeticTrialConsumed = cosmeticTrialConsumed,
 			isRace = summary.isRace == true,
 			racePodium = racePodiumSettle,

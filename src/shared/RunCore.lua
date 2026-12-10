@@ -17,6 +17,7 @@ local FlightMechanics = require("./FlightMechanics")
 local DestructionPhysics = require("./DestructionPhysics")
 local HitDetection = require("./HitDetection")
 local PickupJuice = require("./PickupJuice")
+local SecurityGuards = require("./SecurityGuards") -- FP5 Section 14 anti-exploit guards
 local TrackSystem = require("./TrackSystem")
 local LiveEvents = require("./LiveEvents")
 local MobilePerf = require("./MobilePerf")
@@ -103,6 +104,10 @@ export type RunSummary = {
 	fastest1000mSplitSeconds: number?,
 	distanceByTheme: { [string]: number }?,
 	liveEventMultiplier: number?,
+	-- FP5 items 326/340: Air-Brake telemetry carried into settlement.
+	airBrakeUsageSeconds: number?,
+	overheatCount: number?,
+	groupBonusActive: boolean?,
 }
 
 export type StepImpactEvent = {
@@ -253,6 +258,16 @@ export type RunState = {
 	-- FP5 Section 2 flight-mechanics state (items 26-49).
 	airBrakeCharge: number,
 	airBrakeOverheatedRemaining: number,
+	-- FP5 item 326: server-authoritative capacitor telemetry (client intent
+	-- carries only the held boolean; charge/overheat live here alone).
+	airBrakeRechargeRate: number,
+	airBrakeOverheatUntil: number,
+	airBrakeUsageSeconds: number,
+	overheatCount: number,
+	-- FP5 item 329: impact-claim rate window + rejection tallies.
+	impactClaimWindowStart: number,
+	impactClaimWindowCount: number,
+	rejectedImpactClaims: number,
 	airBrakeWasHeld: boolean,
 	airBrakeDeploy01: number,
 	throttleSmoothed: number,
@@ -467,6 +482,14 @@ function RunCore.createRun(
 		coreLockTargetPos = nil,
 		airBrakeCharge = balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
 		airBrakeOverheatedRemaining = 0,
+		airBrakeRechargeRate = balance.FLIGHT_MECHANICS.AIR_BRAKE_REGEN_PER_SEC
+			* math.max(0, stats.airBrakeRegenMult or 1),
+		airBrakeOverheatUntil = 0,
+		airBrakeUsageSeconds = 0,
+		overheatCount = 0,
+		impactClaimWindowStart = 0,
+		impactClaimWindowCount = 0,
+		rejectedImpactClaims = 0,
 		airBrakeWasHeld = false,
 		airBrakeDeploy01 = 0,
 		throttleSmoothed = balance.FLIGHT.CRUISE_THROTTLE,
@@ -709,16 +732,15 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local f = balance.FLIGHT
 	local stats = run.stats
 
-	local rawSteerX = math.clamp(sanitizeFinite(intent.steerX, 0), -1, 1)
-	local rawSteerY = math.clamp(sanitizeFinite(intent.steerY, 0), -1, 1)
+	-- FP5 item 331: NaN/Inf-reject + math.clamp every client vector here
+	-- (GameCore clamps too; this second pass is defense in depth).
+	local clampedIntent = SecurityGuards.clampIntent(intent)
+	local rawSteerX = clampedIntent.steerX
+	local rawSteerY = clampedIntent.steerY
 	local steerX = applySteerCurve(rawSteerX)
 	local steerY = applySteerCurve(rawSteerY)
-	local throttle = math.clamp(
-		sanitizeFinite(intent.throttle, f.CRUISE_THROTTLE),
-		f.MIN_THROTTLE,
-		f.MAX_THROTTLE
-	)
-	local airBrake = intent.airBrake == true
+	local throttle = clampedIntent.throttle
+	local airBrake = clampedIntent.airBrake
 	-- FP5 item 43: THROTTLE slews over 0.35s instead of snapping.
 	run.throttleSmoothed = FlightMechanics.stepThrottle(run.throttleSmoothed, throttle, safeDt)
 	local smoothedThrottle = run.throttleSmoothed
@@ -762,9 +784,15 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	end
 
 	-- Expire Destruction Chain on empty air past window (BRIEF §6.5, #95)
+	-- FP5 item 330: server elapsed timestamps only, hard-capped window;
+	-- a future lastHitTime (chain-freeze attempt) reads as expired.
 	if
 		run.chainHits > 0
-		and (run.elapsed - run.lastHitTime) > balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+		and not SecurityGuards.chainAlive(
+			run.elapsed,
+			run.lastHitTime,
+			balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+		)
 	then
 		if run.chainMultiplier > 1 then
 			run.stepEvents.chainDropped = true
@@ -833,7 +861,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	run.wasInUpdraft = inUpdraft
 	-- FP5 item 26: capacitor. Feathered releases regen immediately with
 	-- zero lockout; only a drain to 0% overheats and suppresses braking.
-	local capState, capEffective, _justOver, feathered = FlightMechanics.stepCapacitor({
+	local capState, capEffective, justOverheated, feathered = FlightMechanics.stepCapacitor({
 		charge = run.airBrakeCharge,
 		overheatedRemaining = run.airBrakeOverheatedRemaining,
 		wasHeld = run.airBrakeWasHeld,
@@ -841,6 +869,20 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	run.airBrakeCharge = capState.charge
 	run.airBrakeOverheatedRemaining = capState.overheatedRemaining
 	run.airBrakeWasHeld = capState.wasHeld
+	-- FP5 item 326: authoritative capacitor telemetry. The client sends
+	-- only the held boolean; charge, recharge rate and overheatUntil are
+	-- computed and stored solely on this server state.
+	run.airBrakeRechargeRate = balance.FLIGHT_MECHANICS.AIR_BRAKE_REGEN_PER_SEC
+		* math.max(0, stats.airBrakeRegenMult or 1)
+	run.airBrakeOverheatUntil = if run.airBrakeOverheatedRemaining > 0
+		then run.elapsed + run.airBrakeOverheatedRemaining
+		else 0
+	if justOverheated == true then
+		run.overheatCount += 1
+	end
+	if capEffective == true then
+		run.airBrakeUsageSeconds += safeDt
+	end
 	if feathered == true then
 		run.stepEvents.airBrakeFeathered = true
 	end
@@ -915,6 +957,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	local blendRate = if effectiveBrake then 10.5 else 6.0
 	local blend = math.min(1, safeDt * blendRate * stats.throttleResponse)
 	run.speed = run.speed + (targetSpeed - run.speed) * blend
+	-- FP5 item 327: server minimum-speed floor (see SecurityGuards).
+	run.speed =
+		SecurityGuards.enforceSpeedFloor(run.speed, stats.cruiseSpeed, stats.airBrakeStrength)
 	run.airBrakeActive = effectiveBrake and not glidingEmpty
 	run.stallBuffetActive = FlightMechanics.stallBuffetActive(
 		run.speed,
@@ -1457,6 +1502,19 @@ function RunCore.reportImpact(
 	if not run.active or run.ended then
 		return nil
 	end
+	-- FP5 item 329: reject out-of-range segment IDs against the
+	-- deterministic segment window (despawned/future segments included).
+	local curSeg329 = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local rangeOk329, _rangeReason329 = SecurityGuards.validateImpactClaim(
+		segmentIndex,
+		partId,
+		curSeg329,
+		run.highestSegmentGenerated
+	)
+	if not rangeOk329 then
+		run.rejectedImpactClaims += 1
+		return nil
+	end
 	local runtime = run.runtimes[segmentIndex]
 	if runtime == nil then
 		return nil
@@ -1469,6 +1527,24 @@ function RunCore.reportImpact(
 	if RunCore.isInvulnerable(run) then
 		return nil
 	end
+	-- FP5 item 329: duplicate panel claims inside the per-panel invuln
+	-- window reject (the step path pre-checks the same window).
+	local dupKey329 = string.format("%d:%s", segmentIndex, partId)
+	if run.elapsed < (run.panelInvulnUntil[dupKey329] or 0) then
+		run.rejectedImpactClaims += 1
+		return nil
+	end
+	-- FP5 item 329: impossible hit rates (>25 panels/sec) reject.
+	if run.elapsed - run.impactClaimWindowStart >= 1 then
+		run.impactClaimWindowStart = run.elapsed
+		run.impactClaimWindowCount = 0
+	end
+	run.impactClaimWindowCount += 1
+	if run.impactClaimWindowCount > balance.SECURITY.IMPACT_MAX_PER_SEC then
+		run.rejectedImpactClaims += 1
+		return nil
+	end
+	run.panelInvulnUntil[dupKey329] = run.elapsed + balance.FLIGHT.PANEL_INVULN_SECONDS
 
 	-- Server computes honest max impulse from rocket massClass and authoritative speed
 	local serverImpulse = run.stats.massClass * math.max(15, run.speed) * 0.52
@@ -1478,8 +1554,12 @@ function RunCore.reportImpact(
 		else serverImpulse
 
 	-- Evaluate impact first; only refresh Destruction Chain on actual damage (v2.3 Row 14/228)
-	local nextChainHits = if (run.elapsed - run.lastHitTime)
-			<= balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+	-- FP5 item 330: chain continuation requires a live server timestamp.
+	local nextChainHits = if SecurityGuards.chainAlive(
+			run.elapsed,
+			run.lastHitTime,
+			balance.DESTRUCTION_CHAIN.WINDOW_SECONDS
+		)
 		then run.chainHits + 1
 		else 1
 	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits, run.specializationId)
@@ -1894,7 +1974,10 @@ function RunCore.computePayout(
 	condemnMultiplier: number,
 	has2xRubble: boolean,
 	hasServerFrenzy: boolean,
-	hasFriendBonus: boolean?
+	hasFriendBonus: boolean?,
+	-- FP5 item 347: verified Railside Studio group bonus (optional so
+	-- hand-built payout calls in specs keep their exact 5-arg shape).
+	hasGroupBonus: boolean?
 ): (number, number)
 	-- FP4 row 38: every multiplier below applies EXACTLY once to this base
 	-- (CONDEMN, owned 2x, server Frenzy, friend bonus). Contract rewards are
@@ -1915,6 +1998,9 @@ function RunCore.computePayout(
 	if hasFriendBonus == true then
 		mult *= balance.PAYOUT.FRIEND_BONUS_MULT
 	end
+	if hasGroupBonus == true then
+		mult *= balance.PAYOUT.GROUP_BONUS_MULT
+	end
 	return math.floor(baseRubble + 0.5), math.floor(baseRubble * mult + 0.5)
 end
 
@@ -1924,7 +2010,8 @@ function RunCore.settleRun(
 	condemnMultiplier: number,
 	has2xRubble: boolean,
 	hasServerFrenzy: boolean,
-	hasFriendBonus: boolean?
+	hasFriendBonus: boolean?,
+	hasGroupBonus: boolean?
 ): RunSummary?
 	if not run.ended or run.settled then
 		return nil
@@ -1932,8 +2019,14 @@ function RunCore.settleRun(
 	run.settled = true
 	run.awaitingContinue = false
 
-	local baseRubble, finalRubble =
-		RunCore.computePayout(run, condemnMultiplier, has2xRubble, hasServerFrenzy, hasFriendBonus)
+	local baseRubble, finalRubble = RunCore.computePayout(
+		run,
+		condemnMultiplier,
+		has2xRubble,
+		hasServerFrenzy,
+		hasFriendBonus,
+		hasGroupBonus
+	)
 	-- FP4 rows 50/51: pre-multiplier ledger components for Run Complete.
 	local damageRubble = math.floor(RunCore.computeDamageRubble(run) + 0.5)
 	local distanceRubble = math.floor(RunCore.computeDistanceRubble(run) + 0.5)
@@ -1996,6 +2089,10 @@ function RunCore.settleRun(
 			then math.floor(run.split1000Elapsed * 10 + 0.5) / 10
 			else 0,
 		distanceByTheme = run.distanceByTheme,
+		-- FP5 items 326/340/347: settlement telemetry + group-bonus flag.
+		airBrakeUsageSeconds = math.floor(run.airBrakeUsageSeconds * 10 + 0.5) / 10,
+		overheatCount = run.overheatCount,
+		groupBonusActive = hasGroupBonus == true,
 	}
 end
 

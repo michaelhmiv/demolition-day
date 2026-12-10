@@ -213,6 +213,7 @@ balance.PAYOUT = {
 	EXPLOSIVE_HULL_COST_MULT = 0.25, -- low hull cost per BRIEF §6.4b
 	EXPLOSIVE_BONUS_DAMAGE = 140,
 	FRIEND_BONUS_MULT = 1.15, -- FP4 row 52: +15% PLAY WITH FRIENDS Rubble when a friend is in the server (displayed on Run Complete)
+	GROUP_BONUS_MULT = 1.10, -- FP5 item 347: +10% Rubble for verified Railside Studio group members (GroupPerkClaimed)
 	-- FP4 rows 27/48/51: deep-band damage converts at a higher rate so a deep
 	-- Tier-4 run (2,000-5,000 RBL) out-pays early-stretch farming. With the
 	-- row-51 base rate of 0.01 these keep the Slice 2a deep effective rates
@@ -496,6 +497,26 @@ balance.FTUE = {
 	FIRST_RUN_MIN_RUBBLE = 35, -- item 304: Run 1 always affords Upgrade #1
 	REDUCE_SHAKE_SCALE = 0.25, -- item 309: camera shake at 25% when reduced
 	REFUEL_GUARD_SECONDS = 0.5, -- item 317: anti-accidental-tap guard window
+}
+
+--------------------------------------------------------------------------------
+-- FP5 Section 14 (items 326-332): server anti-exploit guards. Pure rules
+-- live in SecurityGuards.lua; RunCore/GameCore read these single-source
+-- values. The Air-Brake capacitor itself (3.0s charge, item 26 regen,
+-- 2.0s overheat) lives in FLIGHT_MECHANICS above.
+--------------------------------------------------------------------------------
+balance.SECURITY = {
+	PICKUP_MAX_CLAIM_STUDS = 40, -- item 328: hard reject beyond 40 studs from the server rocket
+	PICKUP_CLAIM_TOLERANCE_STUDS = 12, -- item 328: magnet catch radius + this speed-lag tolerance
+	PICKUP_DESPAWN_SEGMENTS_BEHIND = 2, -- item 328: claims behind the despawn plane reject
+	IMPACT_MAX_PER_SEC = 25, -- item 329: impossible hit rates (>25 panels/sec) reject
+	IMPACT_SEGMENTS_BEHIND = 2, -- item 329: segment window (despawned segments reject)
+	CHAIN_MAX_WINDOW_SECONDS = 2.8, -- item 330: server chain timestamps never exceed this
+	TOKEN_BUCKET_CAPACITY = 30, -- item 332: per-player economy/social token bucket burst
+	TOKEN_BUCKET_REFILL_PER_SEC = 10, -- item 332: token bucket refill
+	SERVER_HEALTH_INTERVAL_SECONDS = 30, -- item 338: ServerHealth heartbeat cadence
+	EXPONENTIAL_BACKOFF_BASE_SECONDS = 1.0, -- item 336: Roblox API retry backoff base
+	EXPONENTIAL_BACKOFF_MAX_ATTEMPTS = 3, -- item 336: Roblox API retry ceiling
 }
 
 --------------------------------------------------------------------------------
@@ -2564,11 +2585,17 @@ balance.LAUNCH = {
 		privateCommunication = "None - there is no player chat input in the experience",
 		locationSharing = "None",
 	},
-	EXPERIENCE_DESCRIPTION = "DEMOLITION DAY - THE ENDLESS ROCKET RUN!\n\n"
-		.. "Blast off in a scrappy cardboard rocket and steer down an endless canyon of towers, cores and propane depots! Endless Rocket Runs, 4 Upgrade Tracks, a Daily Course, and 2v2 & FFA Races on a shared course - first hit claims the building, so steal your rival's targets!\n\n"
-		.. "Smash glass storefronts, splinter wood frames and ram stone towers to build your Destruction Chain up to 5X. Grab Fuel Cells to fly further, ride Thermal Updrafts to save fuel, and detonate tankers for big Rubble. Your rocket visibly morphs as Engine, Hull, Warhead and Guidance level up!\n\n"
-		.. "Fly the Daily Course on an equal maxed loaner rocket, chase holographic distance gates, complete Demolition Contracts, and CONDEMN to prestige for a permanent Rubble bonus.\n\n"
-		.. "Launch Redeem Codes: LAUNCH (100 Rubble), ROCKET (150 Rubble), DEMOLISH (250 Rubble). Type a code in the Hub code box to claim it!\n\n"
+	EXPERIENCE_DESCRIPTION = "🚀 DEMOLITION DAY - THE ENDLESS ROCKET RUN!\n\n"
+		.. "Blast off in a scrappy cardboard rocket and steer down an endless canyon of towers, cores and propane depots!\n\n"
+		.. "🏃 Endless Rocket Runs — fly further every run!\n"
+		.. "🛠️ 4 Upgrade Tracks — Engine, Hull, Warhead & Guidance morph your rocket!\n"
+		.. "🏆 Daily Course — one shared course, equal loaner rocket, chase the top 10!\n"
+		.. "⚔️ 2v2 & FFA Races — shared course, first hit claims the building!\n"
+		.. "⛓️ Destruction Chain up to 5X — smash fast to multiply your Rubble!\n"
+		.. "📜 Demolition Contracts — 3 fresh bounties at all times!\n\n"
+		.. "Smash glass storefronts, splinter wood frames and ram stone towers. Grab Fuel Cells to fly further, ride Thermal Updrafts to save fuel, and detonate tankers for big Rubble. Chase holographic distance gates and CONDEMN to prestige for a permanent Rubble bonus.\n\n"
+		.. "🎁 Join Railside Studio for +10% Rubble!\n\n"
+		.. "🎟️ Launch Redeem Codes: LAUNCH (100 Rubble), ROCKET (150 Rubble), DEMOLISH (250 Rubble). Type a code in the Hub code box to claim it!\n\n"
 		.. "How far can you fly before the tank runs dry? Ages 9+ comic demolition fun!",
 	LAUNCH_REDEEM_CODES = { "LAUNCH", "ROCKET", "DEMOLISH" },
 	DISCOVERY_ASSETS = {

@@ -119,7 +119,7 @@ return {
 		name = "FP4 row 306: dev wipe segregation + residue plan (mechanism only, never executed)",
 		run = function()
 			assertEq(ProfileCore.profileStoreName(true), "PlayerData_DevTest", "studio store")
-			assertEq(ProfileCore.profileStoreName(false), "PlayerData", "live store")
+			assertEq(ProfileCore.profileStoreName(false), "v1_live_PlayerData", "live store")
 			assertEq(
 				ProfileCore.leaderboardStoreName("CotD_2026-12-09", true),
 				"DevTest_CotD_2026-12-09",
@@ -139,9 +139,9 @@ return {
 			assertTrue(ProfileCore.segregationOk(false), "live segregation")
 			assertTrue(LaunchReadiness.segregationOk(true), "shared studio segregation")
 			local wipeStores = ProfileCore.orderedWipeStoreNames("2026-12-09", "2026-W50")
-			assertEq(wipeStores[1], "RaceWinsAllTime", "wipe store 1")
-			assertEq(wipeStores[2], "CotD_2026-12-09", "wipe store 2")
-			assertEq(wipeStores[3], "WeeklyDist_2026-W50", "wipe store 3")
+			assertEq(wipeStores[1], "v1_live_RaceWinsAllTime", "wipe store 1")
+			assertEq(wipeStores[2], "v1_live_CotD_2026-12-09", "wipe store 2")
+			assertEq(wipeStores[3], "v1_live_WeeklyDist_2026-W50", "wipe store 3")
 
 			-- Exact audit residue (7,490m / 176,915 score / 65,170 Rubble) flags.
 			local residue = ProfileCore.defaultData()

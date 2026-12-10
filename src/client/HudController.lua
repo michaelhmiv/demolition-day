@@ -28,6 +28,7 @@ local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
+local Version = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Version")) -- FP5 item 343
 local Workspace = game:GetService("Workspace")
 
 local HudController = {}
@@ -60,6 +61,8 @@ local upgradeInFlight = false
 local settingsGearRef: TextButton? = nil
 local settingsPopoverRef: Frame? = nil
 local abortRunBtnRef: TextButton? = nil
+-- FP5 item 339: garage-open funnel ping hook (wired in init).
+local garageOpenedHook: (() -> ())? = nil
 local onMusicMuteToggle: (() -> boolean)? = nil
 local onSfxMuteToggle: (() -> boolean)? = nil
 local settingsBackdropRef: Frame? = nil
@@ -351,6 +354,22 @@ function HudController.init()
 	settingsWarning.Visible = false
 	settingsWarning.ZIndex = 29
 	settingsWarning.Parent = settingsPopover
+
+	-- FP5 item 343: clean VERSION badge in the bottom corner of Settings
+	-- (reads the current Version module, so bug clips name the build).
+	local versionBadge = Instance.new("TextLabel")
+	versionBadge.Name = "VersionBadge"
+	versionBadge.AnchorPoint = Vector2.new(1, 1)
+	versionBadge.Position = UDim2.new(1, -10, 1, -8)
+	versionBadge.Size = UDim2.fromOffset(96, 18)
+	versionBadge.BackgroundTransparency = 1
+	versionBadge.Font = UiTheme.FONT_BOLD
+	versionBadge.Text = "v" .. Version.string()
+	versionBadge.TextColor3 = C.TEXT_WHITE
+	versionBadge.TextSize = 11
+	versionBadge.TextXAlignment = Enum.TextXAlignment.Right
+	versionBadge.ZIndex = 29
+	versionBadge.Parent = settingsPopover
 
 	local function makeSettingToggle(
 		name: string,
@@ -1344,6 +1363,14 @@ function HudController.init()
 	UiTheme.setFlightGuardProvider(function()
 		return isFlying
 	end)
+	-- FP5 item 339: garage opens ping the first-run funnel (OpenedGarage).
+	garageOpenedHook = function()
+		task.spawn(function()
+			pcall(function()
+				redeemCodeFn:InvokeServer({ action = "first_run_funnel", step = "OpenedGarage" })
+			end)
+		end)
+	end
 	-- FP5 item 215: forward every Robux funnel step to the server logger.
 	UiTheme.setFunnelHook(function(step: string, itemId: string)
 		task.spawn(function()
@@ -1806,6 +1833,9 @@ function HudController.openGarage()
 	end
 	UiTheme.setModalBlur(true, 10)
 	shop.setVisible(true)
+	if garageOpenedHook ~= nil then
+		garageOpenedHook()
+	end
 	if latestState ~= nil then
 		shop.refresh(latestState)
 	end

@@ -37,12 +37,13 @@ local LaunchReadiness = {}
 -- Row 306: DataStore segregation (names only; execution stays guarded)
 --------------------------------------------------------------------------------
 
+-- FP5 item 334: live names carry the v1_live_ prefix (mirrors ProfileCore).
 function LaunchReadiness.profileStoreName(isStudio: boolean): string
-	return if isStudio then "PlayerData_DevTest" else "PlayerData"
+	return if isStudio then "PlayerData_DevTest" else "v1_live_PlayerData"
 end
 
 function LaunchReadiness.leaderboardStoreName(storeName: string, isStudio: boolean): string
-	return if isStudio then "DevTest_" .. storeName else storeName
+	return if isStudio then "DevTest_" .. storeName else "v1_live_" .. storeName
 end
 
 -- The ordered leaderboard stores the Public-flip wipe must clear for the
@@ -51,9 +52,9 @@ end
 -- supervisor's checklist in PRE_PUBLISH.md).
 function LaunchReadiness.orderedWipeStoreNames(utcDate: string, utcWeekKey: string): { string }
 	return {
-		"RaceWinsAllTime",
-		"CotD_" .. utcDate,
-		"WeeklyDist_" .. utcWeekKey,
+		"v1_live_RaceWinsAllTime",
+		"v1_live_CotD_" .. utcDate,
+		"v1_live_WeeklyDist_" .. utcWeekKey,
 	}
 end
 
@@ -63,9 +64,9 @@ function LaunchReadiness.segregationOk(isStudio: boolean): boolean
 			and LaunchReadiness.leaderboardStoreName("CotD_2026-12-09", true)
 				== "DevTest_CotD_2026-12-09"
 	else
-		return LaunchReadiness.profileStoreName(false) == "PlayerData"
+		return LaunchReadiness.profileStoreName(false) == "v1_live_PlayerData"
 			and LaunchReadiness.leaderboardStoreName("CotD_2026-12-09", false)
-				== "CotD_2026-12-09"
+				== "v1_live_CotD_2026-12-09"
 	end
 end
 
@@ -425,6 +426,69 @@ function LaunchReadiness.evaluateBlindPlaytest(facts: { [string]: any }): (boole
 		table.insert(problems, "fewer_than_5_runs")
 	end
 	return #problems == 0, problems
+end
+
+--------------------------------------------------------------------------------
+-- FP5 Section 14 (items 347/348/350): listing, maturity/devices, review rhythm
+--------------------------------------------------------------------------------
+
+-- Item 348: Creator Hub device compatibility set (verified at the
+-- Public flip; pinned here so the checklist can never drift).
+LaunchReadiness.DEVICE_COMPATIBILITY = { "Phone", "Tablet", "Desktop", "Console" }
+
+function LaunchReadiness.deviceCompatibilityOk(): boolean
+	if #LaunchReadiness.DEVICE_COMPATIBILITY ~= 4 then
+		return false
+	end
+	local seen: { [string]: boolean } = {}
+	for _, device in LaunchReadiness.DEVICE_COMPATIBILITY do
+		seen[device] = true
+	end
+	return seen.Phone == true
+		and seen.Tablet == true
+		and seen.Desktop == true
+		and seen.Console == true
+end
+
+-- Item 350: Day-1 / Day-3 / Day-7 Creator Analytics review rhythm pinned
+-- to the BRIEF section 10 targets. Actual reviews run post-Public.
+LaunchReadiness.ANALYTICS_REVIEW_CADENCE = {
+	{ day = 1, checks = { "median_session_minutes", "run1_to_run2_conversion" } },
+	{ day = 3, checks = { "d1_retention", "run_end_reason_distribution" } },
+	{
+		day = 7,
+		checks = { "d7_retention", "median_session_minutes", "week2_update_shipped" },
+	},
+}
+
+LaunchReadiness.RETENTION_TARGETS = {
+	medianSessionMinutesMin = 10,
+	medianSessionMinutesMax = 13,
+	d1RetentionMin = 0.10,
+	d7RetentionMin = 0.03,
+	run1ToRun2ConversionMin = 0.50,
+}
+
+local REVIEW_CHECK_BY_DAY: { [number]: { string } } = {}
+for _, row in LaunchReadiness.ANALYTICS_REVIEW_CADENCE do
+	REVIEW_CHECK_BY_DAY[row.day] = row.checks
+end
+
+function LaunchReadiness.analyticsReviewChecksForDay(day: number): { string }
+	return REVIEW_CHECK_BY_DAY[day] or {}
+end
+
+function LaunchReadiness.retentionTargetsOk(): boolean
+	local t = LaunchReadiness.RETENTION_TARGETS
+	return t.medianSessionMinutesMin == 10
+		and t.medianSessionMinutesMax == 13
+		and t.d1RetentionMin == 0.10
+		and t.d7RetentionMin == 0.03
+		and t.run1ToRun2ConversionMin == 0.50
+		and #LaunchReadiness.ANALYTICS_REVIEW_CADENCE == 3
+		and LaunchReadiness.ANALYTICS_REVIEW_CADENCE[1].day == 1
+		and LaunchReadiness.ANALYTICS_REVIEW_CADENCE[2].day == 3
+		and LaunchReadiness.ANALYTICS_REVIEW_CADENCE[3].day == 7
 end
 
 return LaunchReadiness

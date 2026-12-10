@@ -34,6 +34,7 @@ local Retention = require(Shared:WaitForChild("Retention"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 local AudioDesign = require(Shared:WaitForChild("AudioDesign"))
 local Ftue = require(Shared:WaitForChild("FtueAccessibility"))
+local SecurityGuards = require(Shared:WaitForChild("SecurityGuards")) -- FP5 Section 14
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
@@ -3465,6 +3466,230 @@ local function checkV25FtueAccessibility(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 14 (items 326-350): server anti-exploit guards, telemetry
+-- funnels, profile sanitation, v1_live_ stores and release inventories.
+local function checkV25SecurityRelease(): SelfTest.CheckResult
+	local name = "FP5 security + release engineering (items 326-350)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 326/327: capacitor drains to overheat server-side; speed floor.
+	local capRun = RunCore.createRun(1, 326, TrackSystem.defaultLevels(), false, false)
+	for _ = 1, 35 do
+		RunCore.step(capRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = true })
+	end
+	if capRun.airBrakeCharge ~= 0 or capRun.overheatCount ~= 1 then
+		return fail("capacitor did not overheat exactly once server-side")
+	end
+	if 0 >= capRun.airBrakeOverheatUntil then
+		return fail("overheatUntil not stamped")
+	end
+	capRun.speed = 0
+	RunCore.step(capRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	if 0 >= capRun.speed then
+		return fail("speed floor lifted a tampered zero speed")
+	end
+
+	-- Item 328: far pickup claim rejects; in-range claim collects.
+	local core328 = GameCore.create()
+	local profile328 = ProfileCore.defaultData()
+	GameCore.addPlayer(core328, 26328, "SelfTestClaim", profile328)
+	local okStart328 =
+		GameCore.handleStartRun(core328, 26328, { isCotD = false }, 10.0, "2026-12-09")
+	if not okStart328 then
+		return fail("claim run failed to start")
+	end
+	local sess328 = core328.sessions[26328]
+	if sess328 == nil or sess328.activeRun == nil then
+		return fail("claim session missing after start")
+	end
+	local run328 = sess328.activeRun
+	RunCore.ensureSegmentsAhead(run328, 1, 12)
+	local slotId328: string? = nil
+	local slotPos328: { number }? = nil
+	local slotSeg328 = 0
+	for segIdx328 = 1, 12 do
+		local seg328 = run328.segments[segIdx328]
+		if seg328 ~= nil then
+			for _, slot328 in seg328.pickups do
+				if slot328.kind == "fuel" then
+					slotId328 = slot328.id
+					slotPos328 = slot328.position
+					slotSeg328 = segIdx328
+					break
+				end
+			end
+		end
+		if slotId328 ~= nil then
+			break
+		end
+	end
+	if slotId328 == nil or slotPos328 == nil then
+		return fail("no fuel slot in generated table")
+	end
+	local okFar328, reasonFar328 = GameCore.handleCollectPickup(
+		core328,
+		26328,
+		{ runId = run328.runId, pickupId = slotId328, segmentIndex = slotSeg328 },
+		20.0
+	)
+	if okFar328 or reasonFar328 ~= "pickup_too_far" then
+		return fail("far pickup claim not rejected")
+	end
+	run328.pos = { slotPos328[1], slotPos328[2], slotPos328[3] }
+	local okNear328 = GameCore.handleCollectPickup(
+		core328,
+		26328,
+		{ runId = run328.runId, pickupId = slotId328, segmentIndex = slotSeg328 },
+		21.0
+	)
+	if not okNear328 then
+		return fail("in-range pickup claim rejected")
+	end
+
+	-- Item 329/330: duplicate panel + future chain timestamp reject.
+	local dupRun = RunCore.createRun(2, 329, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(dupRun, 1, 12)
+	local stoneSeg329: number? = nil
+	local stoneId329: string? = nil
+	local glassSeg330: number? = nil
+	local glassId330: string? = nil
+	local glassSeg331: number? = nil
+	local glassId331: string? = nil
+	for segIdx329 = 1, 12 do
+		local runtime329 = dupRun.runtimes[segIdx329]
+		if runtime329 ~= nil then
+			for _, partId329 in runtime329.partOrder do
+				local ps329 = runtime329.parts[partId329]
+				if ps329 ~= nil and not ps329.broken then
+					if ps329.spec.materialId == "stone" and stoneId329 == nil then
+						stoneSeg329 = segIdx329
+						stoneId329 = partId329
+					end
+					if ps329.spec.materialId == "glass" and glassId330 == nil then
+						glassSeg330 = segIdx329
+						glassId330 = partId329
+					elseif ps329.spec.materialId == "glass" and glassId331 == nil then
+						glassSeg331 = segIdx329
+						glassId331 = partId329
+					end
+				end
+			end
+		end
+		if stoneId329 ~= nil and glassId330 ~= nil and glassId331 ~= nil then
+			break
+		end
+	end
+	if stoneId329 == nil or glassId330 == nil or glassId331 == nil then
+		return fail("stone/glass sample parts missing")
+	end
+	dupRun.distance = (stoneSeg329 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	if
+		RunCore.reportImpact(dupRun, stoneSeg329 :: number, stoneId329 :: string, nil, nil) == nil
+	then
+		return fail("first stone claim failed")
+	end
+	if
+		RunCore.reportImpact(dupRun, stoneSeg329 :: number, stoneId329 :: string, nil, nil) ~= nil
+	then
+		return fail("duplicate panel claim accepted")
+	end
+	dupRun.distance = (glassSeg330 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg330 :: number, glassId330 :: string, nil, nil)
+	if dupRun.chainHits ~= 2 then
+		return fail("chain did not build on consecutive hits")
+	end
+	-- Item 330: a future-frozen timestamp resets the next hit to 1.
+	dupRun.lastHitTime = dupRun.elapsed + 9999
+	dupRun.distance = (glassSeg331 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg331 :: number, glassId331 :: string, nil, nil)
+	if dupRun.chainHits ~= 1 then
+		return fail("future chain timestamp kept the chain alive")
+	end
+
+	-- Item 331: clamp extremes, reject NaN intent.
+	local clamped331 =
+		SecurityGuards.clampIntent({ steerX = 999, steerY = -999, throttle = math.huge })
+	if clamped331.steerX ~= 1 or clamped331.steerY ~= -1 then
+		return fail("intent clamp failed")
+	end
+	if SecurityGuards.isFiniteNumber(0 / 0) then
+		return fail("NaN not detected")
+	end
+
+	-- Item 332: token bucket burst + refill.
+	local bucket332 = SecurityGuards.newTokenBucket(100.0)
+	for _ = 1, 30 do
+		if not SecurityGuards.tryTakeToken(bucket332, 100.0, 1) then
+			return fail("token burst drained early")
+		end
+	end
+	if SecurityGuards.tryTakeToken(bucket332, 100.0, 1) then
+		return fail("empty bucket accepted a spend")
+	end
+
+	-- Item 333/334: repair clamps + v1_live_ names.
+	local dirty333 = ProfileCore.defaultData()
+	dirty333.Rubble = -500
+	dirty333.CondemnLevel = 999
+	dirty333.TrackLevels.tank_capacity = 999
+	ProfileCore.repair(dirty333)
+	if dirty333.Rubble ~= 0 or dirty333.CondemnLevel ~= 10 then
+		return fail("profile repair clamp failed")
+	end
+	if dirty333.TrackLevels.tank_capacity > 40 then
+		return fail("track level clamp failed")
+	end
+	if ProfileCore.profileStoreName(false) ~= "v1_live_PlayerData" then
+		return fail("v1_live_ prefix missing")
+	end
+	if not ProfileCore.segregationOk(false) then
+		return fail("live segregation broken")
+	end
+
+	-- Items 338-342: funnel/health/race/monetization telemetry buffers.
+	Telemetry.clearBufferedEvents()
+	Telemetry.logFirstRunFunnelStep(nil, "StartedRun1")
+	Telemetry.logFirstRunFunnelStep(nil, "BogusStep")
+	if #Telemetry.bufferedEvents() ~= 1 then
+		return fail("first-run funnel logging wrong")
+	end
+	local sampler338 = Telemetry.newHealthSampler()
+	for _ = 1, 60 do
+		Telemetry.sampleHealth(sampler338, 1 / 60)
+	end
+	local snap338 = Telemetry.healthSnapshot(sampler338, 4, 150)
+	if 1 > snap338.avgFrameMs or snap338.players ~= 4 then
+		return fail("health snapshot wrong")
+	end
+	if not Telemetry.meetsReasonTargets({ fuel = 45, integrity = 40, ground = 15 }) then
+		return fail("reason targets wrong")
+	end
+	if Telemetry.funnelItemKey("prod_2x_this_run") ~= "2xThisRun" then
+		return fail("monetization funnel key wrong")
+	end
+	if Telemetry.funnelItemKey("cos_skin_gold") ~= "Cosmetics" then
+		return fail("cosmetics funnel rollup wrong")
+	end
+
+	-- Items 347/348/350: description, maturity/devices, cadence pinned.
+	if not LaunchReadiness.descriptionOk() then
+		return fail("experience description invalid")
+	end
+	if not LaunchReadiness.maturityOk() or not LaunchReadiness.deviceCompatibilityOk() then
+		return fail("maturity/device inventory drifted")
+	end
+	if not LaunchReadiness.retentionTargetsOk() then
+		return fail("retention targets drifted")
+	end
+	if not LaunchReadiness.discoveryAssetsOk() then
+		return fail("discovery assets drifted")
+	end
+
+	return { name = name, passed = true, detail = "ok" }
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -3498,6 +3723,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV25AudioDesign)
 	-- FP5 Section 13 (items 301-325): FTUE + accessibility.
 	SelfTest.RegisterCheck(checkV25FtueAccessibility)
+	-- FP5 Section 14 (items 326-350): security + release engineering.
+	SelfTest.RegisterCheck(checkV25SecurityRelease)
 end
 
 return DemolitionSelfTest

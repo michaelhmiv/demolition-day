@@ -37,7 +37,8 @@ local ProfileStore = {}
 
 -- FP4 row 55 segregation: Studio dev-test sessions write to a separate
 -- store so inflated test profiles can never masquerade as live launch data.
--- The published place (IsStudio false) keeps "PlayerData"; leaderboards
+-- FP5 item 334: the published place (IsStudio false) uses the
+-- v1_live_-prefixed store; leaderboards
 -- already segregate the same way in GameServer.
 local STORE_NAME = ProfileCore.profileStoreName(RunService:IsStudio())
 local AUTOSAVE_SECONDS = 120
@@ -215,6 +216,11 @@ function ProfileStore.savePlayer(player: Player, release: boolean)
 	end
 end
 
+-- FP5 item 335: graceful BindToClose flush bound by a hard deadline
+-- inside Roblox's 30-second shutdown window (all handlers share the
+-- window, so this flush stops waiting at 24s even if a call hangs).
+local BIND_TO_CLOSE_DEADLINE_SECONDS = 24
+
 local function saveAllAndRelease()
 	local players = Players:GetPlayers()
 	local remaining = #players
@@ -225,10 +231,17 @@ local function saveAllAndRelease()
 			remaining -= 1
 		end)
 	end
-	-- BindToClose handlers get 30 seconds in total; the per-save retry
-	-- budget is sized to fit inside it.
-	while remaining > 0 do
-		task.wait()
+	local deadline = os.clock() + BIND_TO_CLOSE_DEADLINE_SECONDS
+	while remaining > 0 and deadline > os.clock() do
+		task.wait(0.1)
+	end
+	if remaining > 0 then
+		warn(
+			string.format(
+				"[ProfileStore] BindToClose deadline hit with %d save(s) unflushed",
+				remaining
+			)
+		)
 	end
 end
 

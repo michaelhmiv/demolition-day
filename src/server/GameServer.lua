@@ -31,6 +31,7 @@ local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local Retention = require(Shared:WaitForChild("Retention"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
+local SecurityGuards = require(Shared:WaitForChild("SecurityGuards")) -- FP5 Section 14
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
@@ -43,6 +44,43 @@ local GameServer = {}
 local core = GameCore.create()
 local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
 local playersById: { [number]: Player? } = {}
+
+-- FP5 Section 14 server state: pending OrderedDataStore writes drained
+-- at BindToClose (item 335), race adoption counters (item 341),
+-- first-run funnel dedup (item 339) and the ServerHealth sampler (338).
+local pendingOrderedWrites = 0
+local raceTelemetryState = Telemetry.newRaceTelemetry()
+local funnelSeenByUser: { [number]: { [string]: boolean } } = {}
+local healthSampler = Telemetry.newHealthSampler()
+local healthLastAt = 0
+
+local function logFunnelOnce(player: Player, step: string)
+	local seen = funnelSeenByUser[player.UserId]
+	if seen == nil then
+		seen = {}
+		funnelSeenByUser[player.UserId] = seen
+	end
+	if seen[step] == true then
+		return
+	end
+	seen[step] = true
+	Telemetry.logFirstRunFunnelStep(player, step)
+end
+
+-- Item 336: BadgeService awards retry with exponential backoff so a
+-- Roblox API hiccup never drops a milestone badge silently.
+local function awardBadgeWithRetry(userId: number, badgeId: number)
+	task.spawn(function()
+		SecurityGuards.withRetry(balance.SECURITY.EXPONENTIAL_BACKOFF_MAX_ATTEMPTS, function(sec)
+			task.wait(sec)
+		end, function()
+			local okBadge = pcall(function()
+				BadgeService:AwardBadge(userId, badgeId)
+			end)
+			return okBadge
+		end)
+	end)
+end
 
 -- FP5 items 255/256/268: high-frequency visuals ride one unreliable
 -- remote; race break claims batch per tick into a single packet each.
@@ -97,11 +135,7 @@ local function awardRetentionBadges(player: Player, badges: any)
 	for _, def in badges do
 		local badgeId = (def :: { [string]: any }).badgeId
 		if type(badgeId) == "number" and badgeId > 0 then
-			task.spawn(function()
-				pcall(function()
-					BadgeService:AwardBadge(player.UserId, badgeId :: number)
-				end)
-			end)
+			awardBadgeWithRetry(player.UserId, badgeId :: number)
 		end
 	end
 end
@@ -232,18 +266,40 @@ local function updateOrderedLeaderboard(storeName: string, userId: number, score
 	end
 	-- FP4 row 306: segregation names live in ProfileCore (pure, testable).
 	local effectiveStore = ProfileCore.leaderboardStoreName(storeName, RunService:IsStudio())
+	pendingOrderedWrites += 1
 	task.spawn(function()
-		pcall(function()
-			local ods = DataStoreService:GetOrderedDataStore(effectiveStore)
-			ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal): number?
-				local prev = if type(oldVal) == "number" then oldVal else 0
-				local nextVal = math.floor(score)
-				if nextVal > prev then
-					return nextVal
-				end
-				return nil
-			end)
-		end)
+		-- Item 336: pcall + exponential-backoff retry; item 335: the
+		-- pending counter is drained by BindToClose at shutdown.
+		local landed = SecurityGuards.withRetry(
+			balance.SECURITY.EXPONENTIAL_BACKOFF_MAX_ATTEMPTS,
+			function(sec)
+				task.wait(sec)
+			end,
+			function()
+				local okWrite = pcall(function()
+					local ods = DataStoreService:GetOrderedDataStore(effectiveStore)
+					ods:UpdateAsync("Player_" .. tostring(userId), function(oldVal): number?
+						local prev = if type(oldVal) == "number" then oldVal else 0
+						local nextVal = math.floor(score)
+						if nextVal > prev then
+							return nextVal
+						end
+						return nil
+					end)
+				end)
+				return okWrite
+			end
+		)
+		if not landed then
+			warn(
+				string.format(
+					"[GameServer] ordered leaderboard write failed after retries for %s in %s",
+					tostring(userId),
+					effectiveStore
+				)
+			)
+		end
+		pendingOrderedWrites = math.max(0, pendingOrderedWrites - 1)
 	end)
 end
 
@@ -291,31 +347,42 @@ local function cotdGlobalTop10(): { { [string]: any } }
 	end
 	local entries: { { [string]: any } } = {}
 	local storeName = ProfileCore.leaderboardStoreName("CotD_" .. today, RunService:IsStudio())
-	local okRead = pcall(function()
-		local ods = DataStoreService:GetOrderedDataStore(storeName)
-		local pages = ods:GetSortedAsync(false, 10)
-		local page = pages:GetCurrentPage()
-		for _, row in page do
-			local key = tostring(row.key or "")
-			local uid = tonumber(string.match(key, "Player_(%d+)")) or 0
-			local score = math.floor((row.value :: number?) or 0)
-			if uid > 0 then
-				local nm = "Player " .. tostring(uid)
-				local sess = core.sessions[uid]
-				if sess ~= nil then
-					nm = sess.name
-				else
-					local okName, fetched = pcall(function()
-						return Players:GetNameByUserId(uid)
-					end)
-					if okName and type(fetched) == "string" then
-						nm = fetched
+	-- FP5 item 336: ordered read retries with exponential backoff
+	-- (60s cache above; session fallback below on final failure).
+	local okRead336 = false
+	SecurityGuards.withRetry(balance.SECURITY.EXPONENTIAL_BACKOFF_MAX_ATTEMPTS, function(sec)
+		task.wait(sec)
+	end, function()
+		entries = {}
+		local ok336 = pcall(function()
+			local ods = DataStoreService:GetOrderedDataStore(storeName)
+			local pages = ods:GetSortedAsync(false, 10)
+			local page = pages:GetCurrentPage()
+			for _, row in page do
+				local key = tostring(row.key or "")
+				local uid = tonumber(string.match(key, "Player_(%d+)")) or 0
+				local score = math.floor((row.value :: number?) or 0)
+				if uid > 0 then
+					local nm = "Player " .. tostring(uid)
+					local sess = core.sessions[uid]
+					if sess ~= nil then
+						nm = sess.name
+					else
+						local okName, fetched = pcall(function()
+							return Players:GetNameByUserId(uid)
+						end)
+						if okName and type(fetched) == "string" then
+							nm = fetched
+						end
 					end
+					table.insert(entries, { name = nm, score = score, distance = 0 })
 				end
-				table.insert(entries, { name = nm, score = score, distance = 0 })
 			end
-		end
+		end)
+		okRead336 = ok336
+		return ok336
 	end)
+	local okRead = okRead336
 	if not okRead or #entries == 0 then
 		entries = {}
 		for _, sess in core.sessions do
@@ -644,6 +711,10 @@ function GameServer.start()
 		})
 	end, function(plr: Player)
 		-- v2.3 Row 46: Launch Pad ProximityPrompt launches normal run directly
+		local sessBeforePad = core.sessions[plr.UserId]
+		local runsBeforePad = if sessBeforePad ~= nil
+			then math.floor((sessBeforePad.profile.LifetimeRuns :: number?) or 0)
+			else 0
 		local ok, _reason, info =
 			GameCore.handleStartRun(core, plr.UserId, { isCotD = false }, os.clock(), getUtcDate())
 		if ok and info ~= nil then
@@ -659,6 +730,12 @@ function GameServer.start()
 					end
 					FieldBuilder.buildDistanceGates(built, info.gates)
 				end
+			end
+			local padRun339 = if s ~= nil then s.activeRun else nil
+			if padRun339 ~= nil and padRun339.isFirstRun == true then
+				logFunnelOnce(plr, "StartedRun1")
+			elseif padRun339 ~= nil and runsBeforePad == 1 and not padRun339.isCotD then
+				logFunnelOnce(plr, "StartedRun2")
 			end
 			serverEvent:FireClient(plr, "RunStarted", info)
 		end
@@ -826,6 +903,8 @@ function GameServer.start()
 			TrackSystem.formatTrackSummary(data.TrackLevels),
 			#(data.ActiveContracts or {})
 		)
+		-- FP5 item 339: first funnel step.
+		logFunnelOnce(player, "Joined")
 		-- FP5 items 233/247/249: comeback boost, friend-beat toast (friends
 		-- currently in this server whose best beat my last-seen baseline),
 		-- and D1/D7 cohort outcome logging. All evaluated BEFORE the
@@ -871,12 +950,25 @@ function GameServer.start()
 			local anyApplied213 = false
 			for passId213, passItem213 in balance.MONETIZATION do
 				if passItem213.kind == "gamepass" and passItem213.productId > 0 then
-					local okOwn213, owns213 = pcall(function()
-						return MarketplaceService:UserOwnsGamePassAsync(
-							player,
-							passItem213.productId
-						)
-					end)
+					local okOwn213 = false
+					local owns213: any = nil
+					SecurityGuards.withRetry(
+						balance.SECURITY.EXPONENTIAL_BACKOFF_MAX_ATTEMPTS,
+						function(sec)
+							task.wait(sec)
+						end,
+						function()
+							okOwn213, owns213 = pcall(function()
+								return MarketplaceService:UserOwnsGamePassAsync(
+									player,
+									passItem213.productId
+								)
+							end)
+							-- Definitive non-ownership is not a transient failure:
+							-- retry only when the call itself errored.
+							return okOwn213
+						end
+					)
 					if okOwn213 and owns213 == true then
 						local applied213 =
 							GameCore.applyOwnedGamePass(core, player.UserId, passId213)
@@ -921,6 +1013,7 @@ function GameServer.start()
 		pendingRaceBreaks[uid] = nil
 		lastRivalBroadcastAt[uid] = nil
 		lastSpectateBroadcastAt[uid] = nil
+		funnelSeenByUser[uid] = nil
 		local built = builtCourses[uid]
 		if built ~= nil then
 			built.destroyed = true
@@ -996,6 +1089,28 @@ function GameServer.start()
 				)
 				return
 			end
+			-- FP5 item 341: race adoption counters.
+			do
+				local botsFilled341 = false
+				for _, entry341 in resQ.started do
+					local racers341 = entry341.info.racers
+					if type(racers341) == "table" then
+						for _, racer341 in racers341 do
+							if racer341.isBot == true then
+								botsFilled341 = true
+								break
+							end
+						end
+					end
+					if botsFilled341 then
+						break
+					end
+				end
+				Telemetry.noteRaceQueueStart(raceTelemetryState, botsFilled341)
+				if payload.raceRematch == true then
+					Telemetry.noteRaceRematch(raceTelemetryState)
+				end
+			end
 			for _, entry in resQ.started do
 				fireRaceStarted(entry)
 			end
@@ -1013,6 +1128,10 @@ function GameServer.start()
 			flushCallouts(serverEvent)
 			return
 		end
+		local sessBefore339 = core.sessions[player.UserId]
+		local runsBefore339 = if sessBefore339 ~= nil
+			then math.floor((sessBefore339.profile.LifetimeRuns :: number?) or 0)
+			else 0
 		local ok, reason, info =
 			GameCore.handleStartRun(core, player.UserId, payload, os.clock(), getUtcDate())
 		if not ok or info == nil then
@@ -1053,6 +1172,12 @@ function GameServer.start()
 				sess.activeRun.isCotD,
 				sess.activeRun.isLoaner
 			)
+			-- FP5 item 339: StartedRun1 / StartedRun2 funnel steps.
+			if info.isFirstRun == true then
+				logFunnelOnce(player, "StartedRun1")
+			elseif runsBefore339 == 1 and not sess.activeRun.isCotD then
+				logFunnelOnce(player, "StartedRun2")
+			end
 		end
 		serverEvent:FireClient(player, "RunStarted", info)
 	end)
@@ -1147,6 +1272,10 @@ function GameServer.start()
 							reignition = pk.reignition,
 						})
 					end
+				end
+				-- FP5 item 339: first glass broken on the teaching run.
+				if sess.activeRun.isFirstRun == true and sess.activeRun.glassBroken > 0 then
+					logFunnelOnce(player, "HitFirstGlass")
 				end
 				if ev.wallBounce ~= nil then
 					serverEvent:FireClient(player, "WallBounce", ev.wallBounce)
@@ -1441,8 +1570,26 @@ function GameServer.start()
 			summary.pickupsCollected,
 			summary.tankerDropsCollected,
 			summary.usedEmergencyRefuel,
-			summary.isCotD
+			summary.isCotD,
+			summary.airBrakeUsageSeconds,
+			summary.overheatCount
 		)
+		-- FP5 item 340: per-run Air-Brake/Fuel telemetry row.
+		Telemetry.logAirBrakeFuelTelemetry(
+			player,
+			summary.airBrakeUsageSeconds or 0,
+			summary.overheatCount or 0,
+			summary.endReason
+		)
+		-- FP5 item 339: FinishedRun1 funnel step.
+		if summary.isFirstRun == true then
+			logFunnelOnce(player, "FinishedRun1")
+		end
+		-- FP5 item 341: race completion adoption snapshot.
+		if raceMatchSettlePre ~= nil then
+			Telemetry.noteRaceCompletion(raceTelemetryState)
+			Telemetry.logRaceAdoption(player, raceTelemetryState)
+		end
 		-- FP4 row 322: perf-window breadcrumb (Creator Analytics evidence).
 		do
 			local perfSess = core.sessions[player.UserId]
@@ -1476,11 +1623,7 @@ function GameServer.start()
 		if type(res.newMilestones) == "table" then
 			for _, ms in res.newMilestones do
 				if type(ms.badgeId) == "number" and ms.badgeId > 0 then
-					task.spawn(function()
-						pcall(function()
-							BadgeService:AwardBadge(player.UserId, ms.badgeId)
-						end)
-					end)
+					awardBadgeWithRetry(player.UserId, ms.badgeId)
 				end
 			end
 		end
@@ -1509,6 +1652,7 @@ function GameServer.start()
 
 	upgradeLineFn.OnServerInvoke = function(player: Player, payload: any)
 		local upSess = core.sessions[player.UserId]
+		local wasFirstUpgrade339 = upSess ~= nil and upSess.profile.FirstUpgradeBought ~= true
 		local tierBefore = 0
 		if upSess ~= nil then
 			tierBefore = TrackSystem.totalPowerScore(
@@ -1519,6 +1663,10 @@ function GameServer.start()
 		end
 		local ok, reason, res = GameCore.handleUpgradeLine(core, player.UserId, payload, os.clock())
 		if ok then
+			-- FP5 item 339: BoughtUpgrade1 funnel step (first ever buy).
+			if wasFirstUpgrade339 == true then
+				logFunnelOnce(player, "BoughtUpgrade1")
+			end
 			-- FP5 item 163: fireworks when an upgrade crosses a Rocket Tier.
 			local upSessAfter = core.sessions[player.UserId]
 			if upSessAfter ~= nil then
@@ -1812,6 +1960,15 @@ function GameServer.start()
 				end
 			end
 			return { ok = okT, reason = reasonT, data = resT }
+		elseif type(payload) == "table" and payload.action == "first_run_funnel" then
+			-- FP5 item 339: client-visible funnel steps (OpenedGarage)
+			-- arrive here; the server validates + dedups before logging.
+			local step339 = if type(payload.step) == "string" then payload.step else ""
+			if Telemetry.isValidFirstRunStep(step339) then
+				logFunnelOnce(player, step339)
+				return { ok = true, reason = "ok", data = nil }
+			end
+			return { ok = false, reason = "invalid_funnel_step", data = nil }
 		elseif type(payload) == "table" and payload.action == "log_robux_funnel" then
 			-- FP5 item 215: client funnel steps land in AnalyticsService here.
 			local stepF = if type(payload.step) == "string" then payload.step else ""
@@ -1832,9 +1989,20 @@ function GameServer.start()
 			if passInvalid or passDef == nil then
 				return { ok = false, reason = "unknown_pass", data = nil }
 			end
-			local okOwnP, ownsP = pcall(function()
-				return MarketplaceService:UserOwnsGamePassAsync(player, passDef.productId)
-			end)
+			local okOwnP = false
+			local ownsP: any = nil
+			SecurityGuards.withRetry(
+				balance.SECURITY.EXPONENTIAL_BACKOFF_MAX_ATTEMPTS,
+				function(sec)
+					task.wait(sec)
+				end,
+				function()
+					okOwnP, ownsP = pcall(function()
+						return MarketplaceService:UserOwnsGamePassAsync(player, passDef.productId)
+					end)
+					return okOwnP
+				end
+			)
 			if not okOwnP or ownsP ~= true then
 				return { ok = false, reason = "pass_not_owned", data = nil }
 			end
@@ -1998,6 +2166,8 @@ function GameServer.start()
 					receiptId,
 					outcome.rubbleGranted
 				)
+				-- FP5 item 342: per-item monetization funnel completion.
+				Telemetry.logRobuxFunnel(buyer, "PurchaseCompleted", matchedItemId :: string)
 				local snap = makeStateSnapshot(userId)
 				if snap ~= nil then
 					serverEvent:FireClient(buyer, "StateSync", snap)
@@ -2012,7 +2182,33 @@ function GameServer.start()
 	-- Heartbeat progressive unanchoring capped at 150 awake parts, plus the
 	-- FP4 Section 3 race engine: bot ticks, claim broadcasts, spectate
 	-- streaming, and deferred settles for spectating racers.
+	-- FP5 item 335: drain pending OrderedDataStore writes at shutdown
+	-- (ProfileStore flushes profiles in its own BindToClose; both share
+	-- Roblox's 30-second window, so this drain caps at 24s).
+	game:BindToClose(function()
+		local deadline335 = os.clock() + 24
+		while pendingOrderedWrites > 0 and deadline335 > os.clock() do
+			task.wait(0.1)
+		end
+	end)
+
 	RunService.Heartbeat:Connect(function(dt: number)
+		-- FP5 item 338: ServerHealth heartbeat (players, avg frame time,
+		-- awake parts) logged on the configured interval.
+		Telemetry.sampleHealth(healthSampler, dt)
+		local nowHealth = os.clock()
+		if nowHealth - healthLastAt >= balance.SECURITY.SERVER_HEALTH_INTERVAL_SECONDS then
+			healthLastAt = nowHealth
+			local awakeTotal338 = 0
+			for _, builtH338 in builtCourses do
+				awakeTotal338 += builtH338.awakeCount
+			end
+			local playersNow338 = Players:GetPlayers()
+			local snap338 = Telemetry.healthSnapshot(healthSampler, #playersNow338, awakeTotal338)
+			if #playersNow338 > 0 then
+				Telemetry.logServerHealth(playersNow338[1], snap338)
+			end
+		end
 		for ownerUid, built in builtCourses do
 			-- Row 305: GRAPHICS LOW players cap awake debris at 75.
 			local ownerSess = core.sessions[ownerUid]

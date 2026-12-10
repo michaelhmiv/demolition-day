@@ -910,15 +910,28 @@ function UiTheme.refreshLivePrices(onUpdated: (() -> ())?)
 		local anyUpdated = false
 		for itemId, item in balance.MONETIZATION do
 			if item.productId > 0 then
-				local ok, info = pcall(function(): any
-					if item.kind == "gamepass" then
+				-- FP5 item 336: pcall + one backoff retry so a Marketplace
+				-- hiccup never blanks live Robux prices for the session.
+				local ok = false
+				local info: any = nil
+				for attempt336 = 1, 2 do
+					ok, info = pcall(function(): any
+						if item.kind == "gamepass" then
+							return MarketplaceService:GetProductInfo(
+								item.productId,
+								Enum.InfoType.GamePass
+							)
+						end
 						return MarketplaceService:GetProductInfo(
 							item.productId,
-							Enum.InfoType.GamePass
+							Enum.InfoType.Asset
 						)
+					end)
+					if ok then
+						break
 					end
-					return MarketplaceService:GetProductInfo(item.productId, Enum.InfoType.Asset)
-				end)
+					task.wait(0.5 * attempt336)
+				end
 				if ok and type(info) == "table" then
 					local price = (info :: { [string]: any }).PriceInRobux
 					if CurrencyFormat.isValidLivePrice(price) then

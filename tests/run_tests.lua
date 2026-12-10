@@ -43,6 +43,7 @@ local specs = {
 	require("./v25_mobile_perf.spec"),
 	require("./v25_audio_design.spec"),
 	require("./v25_ftue_accessibility.spec"),
+	require("./v25_security_release.spec"),
 }
 
 local passed = 0

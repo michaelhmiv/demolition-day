@@ -316,7 +316,9 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 
 	-- Clamp numeric invariants
 	data.Rubble = math.max(0, math.floor(data.Rubble))
-	data.CondemnLevel = math.max(0, math.floor(data.CondemnLevel))
+	-- FP5 item 333: clamp to the 10-aura ladder so a tampered save can
+	-- never mint an unbounded multiplier or track cap.
+	data.CondemnLevel = math.clamp(math.floor(data.CondemnLevel), 0, 10)
 	data.CondemnMultiplier = 1 + data.CondemnLevel * 0.25
 	data.BestScore = math.max(0, math.floor(data.BestScore))
 	data.BestDistance = math.max(0, data.BestDistance)
@@ -515,7 +517,12 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		}
 	end
-	-- FP4 rows 30/40: clamp every loadout's levels to 0..20 and normalize
+	-- FP5 item 333: a tampered save can never smuggle extra loadout slots
+	-- past the 2-free/+4-pass ceiling (6 total); active index clamps below.
+	while #data.BuildLoadouts > 6 do
+		table.remove(data.BuildLoadouts)
+	end
+	-- FP4 rows 30/40: clamp every loadout levels to 0..20 and normalize
 	-- its specialization core (exactly one active core per loadout).
 	for idx, lo in data.BuildLoadouts do
 		if type(lo) == "table" then
@@ -559,6 +566,19 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	-- FP5 item 227: stamp legacy unstamped contracts from the tier map.
 	for _, c in data.ActiveContracts do
 		if type(c) == "table" and type(c.id) == "string" then
+			-- FP5 item 333: NaN/huge contract numbers repair to sane bounds
+			-- without wiping the rest of a valid save.
+			if type(c.progress) == "number" and isFinite(c.progress) then
+				c.progress = math.clamp(math.floor(c.progress), 0, 1000000)
+			else
+				c.progress = 0
+			end
+			if type(c.target) == "number" and isFinite(c.target) and c.target > 0 then
+				c.target = math.clamp(math.floor(c.target), 1, 1000000)
+			end
+			if type(c.rewardRubble) == "number" and isFinite(c.rewardRubble) then
+				c.rewardRubble = math.clamp(math.floor(c.rewardRubble), 0, 10000000)
+			end
 			if type(c.difficulty) ~= "string" or c.difficulty == "" then
 				local tier227 = CONTRACT_TIER_BY_ID[c.id]
 				if tier227 ~= nil then
@@ -878,22 +898,28 @@ end
 -- Lune-testable. Studio dev-test sessions write to the DevTest stores;
 -- the published place keeps the live names. Execution of the wipe itself
 -- stays in ProfileStore.executeDevDataWipe (guarded; never auto-called).
+-- FP5 item 334: live stores carry the clean v1_live_ prefix so every
+-- dev/SelfTest profile written under the pre-prefix names ("PlayerData")
+-- is 100% isolated from live launch leaderboards at the Public flip.
+ProfileCore.LIVE_STORE_PREFIX = "v1_live_"
+
 function ProfileCore.profileStoreName(isStudio: boolean): string
-	return if isStudio then "PlayerData_DevTest" else "PlayerData"
+	return if isStudio then "PlayerData_DevTest" else "v1_live_PlayerData"
 end
 
 function ProfileCore.leaderboardStoreName(storeName: string, isStudio: boolean): string
-	return if isStudio then "DevTest_" .. storeName else storeName
+	return if isStudio then "DevTest_" .. storeName else "v1_live_" .. storeName
 end
 
 -- Ordered leaderboard stores the Public-flip wipe clears for the listed
 -- dev-tester userIds (day/week-keyed names built from the flip date/week).
 function ProfileCore.orderedWipeStoreNames(utcDate: string, utcWeekKey: string): { string }
+	-- FP5 item 334: wipe targets are the v1_live_-prefixed live names.
 	return {
-		"RaceWinsAllTime",
-		"CotD_" .. utcDate,
-		"WeeklyDist_" .. utcWeekKey,
-		"WeeklyRaceWins_" .. utcWeekKey,
+		"v1_live_RaceWinsAllTime",
+		"v1_live_CotD_" .. utcDate,
+		"v1_live_WeeklyDist_" .. utcWeekKey,
+		"v1_live_WeeklyRaceWins_" .. utcWeekKey,
 	}
 end
 
@@ -903,8 +929,9 @@ function ProfileCore.segregationOk(isStudio: boolean): boolean
 			and ProfileCore.leaderboardStoreName("CotD_2026-12-09", true)
 				== "DevTest_CotD_2026-12-09"
 	end
-	return ProfileCore.profileStoreName(false) == "PlayerData"
-		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false) == "CotD_2026-12-09"
+	return ProfileCore.profileStoreName(false) == "v1_live_PlayerData"
+		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false)
+			== "v1_live_CotD_2026-12-09"
 end
 
 function ProfileCore.retryDelay(attempt: number, random01: number): number
