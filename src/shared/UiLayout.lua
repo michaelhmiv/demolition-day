@@ -348,6 +348,195 @@ function UiLayout.hubLaunchClusterFits(screenWidth: number, screenHeight: number
 end
 
 --------------------------------------------------------------------------------
+-- HOTFIX 2026-12-10 (Michael's live phone screenshot, launch day): the hub
+-- chrome was positioned at fixed desktop offsets that overlapped each other
+-- (nav rail over the division pill + quick-join) and blanketed phone
+-- viewports (a four-deep center banner stack hanging into mid-screen).
+-- hubChromeRects is now the SINGLE layout authority for the fixed hub
+-- chrome: HubSurface positions those elements from these rects, and
+-- tests/v24_ui_layout.spec.lua asserts them at phone + desktop sizes.
+-- Rects are { x, y, w, h } in GUI offset units, y absolute (topInset in).
+--------------------------------------------------------------------------------
+
+export type HubChromeRect = { x: number, y: number, w: number, h: number }
+
+function UiLayout.hubIsCompact(viewportW: number, viewportH: number): boolean
+	return viewportH < 560 or viewportW < 900
+end
+
+function UiLayout.hubIsStacked(viewportW: number): boolean
+	-- Portrait phones: the left column cannot sit beside the center
+	-- column, so the center stack goes on top and the left column
+	-- flows underneath it.
+	return viewportW < 700
+end
+
+function UiLayout.hubChromeRects(
+	viewportW: number,
+	viewportH: number,
+	topInset: number
+): { [string]: HubChromeRect }
+	local compact = UiLayout.hubIsCompact(viewportW, viewportH)
+	local stacked = UiLayout.hubIsStacked(viewportW)
+	local tickerShared = compact and not stacked
+
+	local rects: { [string]: HubChromeRect } = {}
+
+	-- Center column geometry first (the left column flows below it when
+	-- stacked). Non-stacked, the column is centered in the space right of
+	-- the left column so the two can never drift into each other.
+	local centerW: number
+	local centerX: number
+	if stacked then
+		centerW = viewportW - 20
+		centerX = 10
+	else
+		local availX0 = 248
+		local availW = viewportW - availX0 - 8
+		centerW = math.min(320, availW)
+		centerX = availX0 + (availW - centerW) / 2
+	end
+
+	local coopH = if compact then 36 else 42
+	local coopW = if stacked then viewportW - 20 else viewportW * UiLayout.HUB_COOP_WIDTH_SCALE
+	local coopX = if stacked then 10 else (viewportW - coopW) / 2
+	rects.coopBar = { x = coopX, y = topInset + 4, w = coopW, h = coopH }
+
+	local friendH = if compact then 24 else 26
+	rects.friendRow = { x = centerX, y = rects.coopBar.y + coopH + 4, w = centerW, h = friendH }
+
+	local tickerH = if compact then 18 else 20
+	rects.ticker = { x = centerX, y = rects.friendRow.y + friendH + 4, w = centerW, h = tickerH }
+
+	if tickerShared then
+		-- Short landscape screens: the session goal alternates with the
+		-- update countdown in the one ticker slot (HubSurface flips
+		-- visibility on a timer) instead of stacking a fourth banner.
+		rects.sessionGoal = rects.ticker
+	else
+		rects.sessionGoal =
+			{ x = centerX, y = rects.ticker.y + tickerH + 4, w = centerW, h = tickerH }
+	end
+
+	local centerBottom = rects.sessionGoal.y + rects.sessionGoal.h
+
+	-- Left column: a strict vertical stack with 4px gaps, nothing
+	-- overlapping. The nav rail hangs below the whole stack (it used to
+	-- start at +52, on top of the division pill and quick-join button).
+	local leftX = 10
+	local pillW = math.min(220, viewportW - 20)
+	local y = topInset + 4
+	if stacked then
+		y = centerBottom + 8
+	end
+
+	local rubbleH = if compact then 34 else 40
+	rects.rubblePill = { x = leftX, y = y, w = UiLayout.HUB_RUBBLE_PILL_WIDTH, h = rubbleH }
+	y += rubbleH + 4
+
+	local divisionH = if compact then 20 else 24
+	rects.divisionPill = { x = leftX, y = y, w = pillW, h = divisionH }
+	y += divisionH + 4
+
+	local vipH = if compact then 18 else 22
+	rects.vipDailyLbl = { x = leftX, y = y, w = pillW, h = vipH }
+	y += vipH + 4
+
+	local quickJoinH = if compact then 30 else 34
+	rects.quickJoinBtn = { x = leftX, y = y, w = math.min(230, viewportW - 20), h = quickJoinH }
+	y += quickJoinH + 8
+
+	local tile = if compact then 48 else UiLayout.HUB_NAV_TILE_PX
+	local railW = UiLayout.HUB_NAV_COLUMNS * tile
+		+ (UiLayout.HUB_NAV_COLUMNS - 1) * UiLayout.HUB_NAV_GAP_PX
+	local railH = UiLayout.HUB_NAV_ROWS * tile
+		+ (UiLayout.HUB_NAV_ROWS - 1) * UiLayout.HUB_NAV_GAP_PX
+	rects.leftRail = { x = leftX, y = y, w = railW, h = railH }
+	rects.navTile = { x = 0, y = 0, w = tile, h = tile }
+
+	-- Bottom-right launch cluster hugs its corner; three density tiers
+	-- so very short screens get a genuinely smaller cluster, not the
+	-- desktop one pasted into a phone.
+	local clusterW: number
+	local clusterH: number
+	local topRowH: number
+	local rowGap: number
+	if not compact then
+		clusterW = UiLayout.HUB_LAUNCH_CLUSTER_WIDTH
+		clusterH = UiLayout.HUB_LAUNCH_CLUSTER_HEIGHT
+		topRowH = 48
+		rowGap = 8
+	elseif viewportH < 400 then
+		clusterW = 248
+		clusterH = 96
+		topRowH = 36
+		rowGap = 4
+	else
+		clusterW = 272
+		clusterH = 120
+		topRowH = 40
+		rowGap = 6
+	end
+	rects.launchCluster =
+		{ x = viewportW - 16 - clusterW, y = viewportH - 16 - clusterH, w = clusterW, h = clusterH }
+	rects.clusterTopRow = { x = 0, y = 0, w = clusterW, h = topRowH }
+	rects.clusterMainRow =
+		{ x = 0, y = topRowH + rowGap, w = clusterW, h = clusterH - topRowH - rowGap }
+
+	return rects
+end
+
+function UiLayout.hubRectsOverlap(a: HubChromeRect, b: HubChromeRect): boolean
+	return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+end
+
+function UiLayout.hubChromeCoverage(
+	rects: { [string]: HubChromeRect },
+	viewportW: number,
+	viewportH: number
+): number
+	-- Footprint of the fixed chrome as a fraction of the viewport. The
+	-- navTile / cluster-row helper rects and the shared ticker slot are
+	-- not separate surfaces, so they are excluded.
+	local skip: { [string]: boolean } = {
+		navTile = true,
+		clusterTopRow = true,
+		clusterMainRow = true,
+	}
+	local area = 0
+	for name, rect in rects do
+		if not skip[name] then
+			area += rect.w * rect.h
+		end
+	end
+	if rects.sessionGoal == rects.ticker then
+		area -= rects.ticker.w * rects.ticker.h
+	end
+	return area / (viewportW * viewportH)
+end
+
+function UiLayout.hubCenterClear(
+	rects: { [string]: HubChromeRect },
+	viewportW: number,
+	viewportH: number
+): boolean
+	-- The middle of the screen belongs to the 3D hub: no fixed chrome
+	-- rect may intrude into the center region.
+	local center: HubChromeRect = {
+		x = viewportW * 0.35,
+		y = viewportH * 0.40,
+		w = viewportW * 0.30,
+		h = viewportH * 0.28,
+	}
+	for _, rect in rects do
+		if UiLayout.hubRectsOverlap(rect, center) then
+			return false
+		end
+	end
+	return true
+end
+
+--------------------------------------------------------------------------------
 -- Rows 105/106: Garage loadout labels + drag hint docking
 --------------------------------------------------------------------------------
 function UiLayout.loadoutButtonLabel(slot: number, isActive: boolean): string

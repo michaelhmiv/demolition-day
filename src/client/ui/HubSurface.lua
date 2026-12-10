@@ -149,6 +149,78 @@ end
 function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local C = UiTheme.COLORS
 	local topInset = UiTheme.getSafeTopInset()
+
+	-- HOTFIX 2026-12-10: hub chrome positions come from
+	-- UiLayout.hubChromeRects (the single layout authority) so phone
+	-- viewports get a compact, non-overlapping layout instead of the
+	-- fixed desktop offsets that blanketed Michael's phone screen.
+	-- Elements register in chromeTargets as they are created;
+	-- layoutChrome (re)applies the rects at build end and on viewport
+	-- changes.
+	local chromeTargets: { [string]: GuiObject } = {}
+	local railLayoutRef: UIGridLayout? = nil
+	local tickerSharedNow = false
+
+	local function layoutChrome()
+		local cam = workspace.CurrentCamera
+		if cam == nil then
+			return
+		end
+		local vp = cam.ViewportSize
+		local rects = UiLayout.hubChromeRects(vp.X, vp.Y, topInset)
+		tickerSharedNow = rects.sessionGoal == rects.ticker
+		if not tickerSharedNow then
+			-- Leaving the shared-slot mode: the countdown is always on.
+			local tickerObj = chromeTargets.ticker
+			if tickerObj ~= nil then
+				tickerObj.Visible = true
+			end
+		end
+		local function apply(name: string, rect: UiLayout.HubChromeRect?)
+			local obj = chromeTargets[name]
+			if obj ~= nil and rect ~= nil then
+				obj.AnchorPoint = Vector2.new(0, 0)
+				obj.Position = UDim2.fromOffset(rect.x, rect.y)
+				obj.Size = UDim2.fromOffset(rect.w, rect.h)
+			end
+		end
+		apply("coopBar", rects.coopBar)
+		apply("rubblePill", rects.rubblePill)
+		apply("divisionPill", rects.divisionPill)
+		apply("vipDailyLbl", rects.vipDailyLbl)
+		apply("quickJoinBtn", rects.quickJoinBtn)
+		apply("leftRail", rects.leftRail)
+		apply("ticker", rects.ticker)
+		apply("sessionGoal", rects.sessionGoal)
+		apply("launchCluster", rects.launchCluster)
+		-- friendRow is one rect shared by the badge + invite button.
+		local row = rects.friendRow
+		local badge = chromeTargets.friendBadge
+		if badge ~= nil and row ~= nil then
+			badge.AnchorPoint = Vector2.new(0, 0)
+			badge.Position = UDim2.fromOffset(row.x, row.y)
+			badge.Size = UDim2.fromOffset(math.max(0, row.w - 120), row.h)
+		end
+		local invite = chromeTargets.inviteBtn
+		if invite ~= nil and row ~= nil then
+			invite.AnchorPoint = Vector2.new(0, 0)
+			invite.Position = UDim2.fromOffset(row.x + row.w - 112, row.y)
+			invite.Size = UDim2.fromOffset(112, row.h)
+		end
+		-- Launch cluster inner rows follow the cluster's density tier.
+		local topRow = chromeTargets.clusterTopRow
+		if topRow ~= nil then
+			topRow.Size = UDim2.new(1, 0, 0, rects.clusterTopRow.h)
+		end
+		local mainRow = chromeTargets.clusterMainRow
+		if mainRow ~= nil then
+			mainRow.Position = UDim2.fromOffset(0, rects.clusterMainRow.y)
+			mainRow.Size = UDim2.new(1, 0, 0, rects.clusterMainRow.h)
+		end
+		if railLayoutRef ~= nil then
+			railLayoutRef.CellSize = UDim2.fromOffset(rects.navTile.w, rects.navTile.h)
+		end
+	end
 	local latestFlyers: { { [string]: any } } = {}
 	local raceOpenBuilds = false
 	local raceAutoBackfill = true
@@ -197,6 +269,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	topCenter.BackgroundTransparency = 1
 	topCenter.ZIndex = 6
 	topCenter.Parent = root
+	chromeTargets.coopBar = topCenter
 
 	-- Row 102: Rubble balance anchored top-left in the safe area, never
 	-- floating upper-mid-left next to the coop pill.
@@ -216,6 +289,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	UiTheme.addCorner(rubblePill, 10)
 	local rubbleStroke = UiTheme.addStroke(rubblePill, C.GOLD, 2)
 	UiTheme.addTextStroke(rubblePill, 2)
+	chromeTargets.rubblePill = rubblePill
 
 	-- FP5 item 219: glowing VIP Daily Bonus indicator on the Hub HUD.
 	local vipDailyLbl = Instance.new("TextLabel")
@@ -234,6 +308,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	UiTheme.addCorner(vipDailyLbl, 8)
 	UiTheme.addStroke(vipDailyLbl, C.GOLD, 2.5)
 	UiTheme.addTextStroke(vipDailyLbl, 1.5)
+	chromeTargets.vipDailyLbl = vipDailyLbl
 
 	-- FP5 item 141: Race Rating / Division badge on the hub HUD nameplate.
 	local divisionPill = Instance.new("TextLabel")
@@ -252,6 +327,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	UiTheme.addCorner(divisionPill, 8)
 	UiTheme.addStroke(divisionPill, C.GOLD, 1.5)
 	UiTheme.addTextStroke(divisionPill, 1.5)
+	chromeTargets.divisionPill = divisionPill
 
 	-- FP5 item 136: QUICK JOIN RACE glow button (green while anyone queues).
 	local quickJoinBtn = Instance.new("TextButton")
@@ -266,6 +342,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	quickJoinBtn.Visible = false
 	quickJoinBtn.ZIndex = 8
 	quickJoinBtn.Parent = root
+	chromeTargets.quickJoinBtn = quickJoinBtn
 	UiTheme.styleButton(quickJoinBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
 	local quickJoinStroke = quickJoinBtn:FindFirstChildOfClass("UIStroke")
 	if quickJoinStroke ~= nil then
@@ -299,6 +376,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	friendBonusBadge.Visible = false
 	friendBonusBadge.ZIndex = 8
 	friendBonusBadge.Parent = root
+	chromeTargets.friendBadge = friendBonusBadge
 	UiTheme.addCorner(friendBonusBadge, 8)
 	UiTheme.addStroke(friendBonusBadge, C.GREEN, 1.5)
 	UiTheme.addTextStroke(friendBonusBadge, 1.5)
@@ -314,6 +392,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	inviteFriendsBtn.TextSize = 14
 	inviteFriendsBtn.ZIndex = 8
 	inviteFriendsBtn.Parent = root
+	chromeTargets.inviteBtn = inviteFriendsBtn
 	UiTheme.styleButton(inviteFriendsBtn, C.CYAN_DARK, C.CYAN, 10)
 	UiTheme.addTextStroke(inviteFriendsBtn, 1.5)
 	inviteFriendsBtn.Activated:Connect(function()
@@ -340,6 +419,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	updateCountdownLbl.TextScaled = true
 	updateCountdownLbl.ZIndex = 8
 	updateCountdownLbl.Parent = root
+	updateCountdownLbl.ZIndex = 8
+	updateCountdownLbl.Parent = root
+	chromeTargets.ticker = updateCountdownLbl
 	UiTheme.addCorner(updateCountdownLbl, 8)
 	UiTheme.addStroke(updateCountdownLbl, C.GOLD, 1.5)
 	UiTheme.addTextStroke(updateCountdownLbl, 1.5)
@@ -360,6 +442,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	sessionGoalLbl.Visible = false
 	sessionGoalLbl.ZIndex = 8
 	sessionGoalLbl.Parent = root
+	chromeTargets.sessionGoal = sessionGoalLbl
 	UiTheme.addCorner(sessionGoalLbl, 8)
 	UiTheme.addStroke(sessionGoalLbl, C.CYAN, 1.5)
 	UiTheme.addTextStroke(sessionGoalLbl, 1.5)
@@ -507,12 +590,14 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	leftRail.BackgroundTransparency = 1
 	leftRail.ZIndex = 7
 	leftRail.Parent = root
+	chromeTargets.leftRail = leftRail
 
 	local railLayout = Instance.new("UIGridLayout")
 	railLayout.CellSize = UDim2.fromOffset(UiLayout.HUB_NAV_TILE_PX, UiLayout.HUB_NAV_TILE_PX)
 	railLayout.CellPadding = UDim2.fromOffset(UiLayout.HUB_NAV_GAP_PX, UiLayout.HUB_NAV_GAP_PX)
 	railLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	railLayout.Parent = leftRail
+	railLayoutRef = railLayout
 
 	local activeDrawerName = ""
 	local closeDrawerBtn: TextButton -- forward-declared for gamepad nav in openDrawer
@@ -737,12 +822,14 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	bottomRight.BackgroundTransparency = 1
 	bottomRight.ZIndex = 7
 	bottomRight.Parent = root
+	chromeTargets.launchCluster = bottomRight
 
 	local topActionRow = Instance.new("Frame")
 	topActionRow.Size = UDim2.new(1, 0, 0, 48)
 	topActionRow.BackgroundTransparency = 1
 	topActionRow.ZIndex = 7
 	topActionRow.Parent = bottomRight
+	chromeTargets.clusterTopRow = topActionRow
 
 	local cotdBtn = Instance.new("TextButton")
 	cotdBtn.Name = "FlyCotDButton"
@@ -810,6 +897,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	mainLaunchRow.BackgroundTransparency = 1
 	mainLaunchRow.ZIndex = 7
 	mainLaunchRow.Parent = bottomRight
+	chromeTargets.clusterMainRow = mainLaunchRow
 
 	local launchBtn = Instance.new("TextButton")
 	launchBtn.Name = "LaunchButton"
@@ -996,6 +1084,28 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	dList.SortOrder = Enum.SortOrder.LayoutOrder
 	dList.Parent = drawerBody
 	UiTheme.addPadding(drawerBody, 4, 6, 28, 6)
+
+	-- HOTFIX 2026-12-10: apply the authoritative chrome layout now that
+	-- every chrome element exists, and keep it applied across viewport
+	-- changes (rotation, window resizes).
+	layoutChrome()
+	local cam0 = workspace.CurrentCamera
+	if cam0 ~= nil then
+		cam0:GetPropertyChangedSignal("ViewportSize"):Connect(layoutChrome)
+	end
+
+	-- Shared ticker slot (compact landscape): alternate the update
+	-- countdown and the session goal in the one slot every 4 seconds.
+	task.spawn(function()
+		while root.Parent ~= nil do
+			if tickerSharedNow then
+				local showCountdown = math.floor(os.clock() / 4) % 2 == 0
+				updateCountdownLbl.Visible = showCountdown
+				sessionGoalLbl.Visible = not showCountdown and sessionGoalLbl.Text ~= ""
+			end
+			task.wait(0.5)
+		end
+	end)
 
 	-- FP4 rows 191-193: animate every registered preview target (spinning
 	-- row thumbnails, banking trail loops, looping shatter demos) while the
