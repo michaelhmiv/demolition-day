@@ -13,6 +13,8 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local SocialService = game:GetService("SocialService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -217,6 +219,49 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	quickJoinBtn.Activated:Connect(function()
 		if callbacks.onQueueRace ~= nil then
 			callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind, "")
+		end
+	end)
+
+	-- FP5 items 164/174: FRIEND BONUS badge + INVITE FRIENDS button
+	-- (Roblox native SocialService prompt) under the coop pill.
+	local friendBonusBadge = Instance.new("TextLabel")
+	friendBonusBadge.Name = "FriendBonusBadge"
+	friendBonusBadge.Size = UDim2.fromOffset(320, 26)
+	friendBonusBadge.AnchorPoint = Vector2.new(0.5, 0)
+	friendBonusBadge.Position = UDim2.new(0.5, 0, 0, topInset + 50)
+	friendBonusBadge.BackgroundColor3 = Color3.fromRGB(28, 52, 36)
+	friendBonusBadge.BackgroundTransparency = 0.12
+	friendBonusBadge.Font = UiTheme.FONT_DISPLAY
+	friendBonusBadge.Text = ""
+	friendBonusBadge.TextColor3 = C.GREEN
+	friendBonusBadge.TextSize = 13
+	friendBonusBadge.TextScaled = true
+	friendBonusBadge.Visible = false
+	friendBonusBadge.ZIndex = 8
+	friendBonusBadge.Parent = root
+	UiTheme.addCorner(friendBonusBadge, 8)
+	UiTheme.addStroke(friendBonusBadge, C.GREEN, 1.5)
+	UiTheme.addTextStroke(friendBonusBadge, 1.5)
+
+	local inviteFriendsBtn = Instance.new("TextButton")
+	inviteFriendsBtn.Name = "InviteFriendsButton"
+	inviteFriendsBtn.Size = UDim2.fromOffset(320, 36)
+	inviteFriendsBtn.AnchorPoint = Vector2.new(0.5, 0)
+	inviteFriendsBtn.Position = UDim2.new(0.5, 0, 0, topInset + 80)
+	inviteFriendsBtn.Font = UiTheme.FONT_DISPLAY
+	inviteFriendsBtn.Text = "INVITE FRIENDS"
+	inviteFriendsBtn.TextColor3 = C.TEXT_WHITE
+	inviteFriendsBtn.TextSize = 14
+	inviteFriendsBtn.ZIndex = 8
+	inviteFriendsBtn.Parent = root
+	UiTheme.styleButton(inviteFriendsBtn, C.CYAN_DARK, C.CYAN, 10)
+	UiTheme.addTextStroke(inviteFriendsBtn, 1.5)
+	inviteFriendsBtn.Activated:Connect(function()
+		local plr = Players.LocalPlayer
+		if plr ~= nil then
+			pcall(function()
+				SocialService:PromptGameInvite(plr)
+			end)
 		end
 	end)
 
@@ -3794,6 +3839,18 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					math.floor((padStatus.targetCount :: number?) or 4)
 				)
 			end
+
+			-- FP5 item 164: Friend Bonus badge (shows @friend when one is in server).
+			local friendNames: { string } = {}
+			if type(state.friendInServerNames) == "table" then
+				for _, fn in state.friendInServerNames do
+					if type(fn) == "string" then
+						table.insert(friendNames, fn)
+					end
+				end
+			end
+			friendBonusBadge.Visible = #friendNames > 0
+			friendBonusBadge.Text = HubLayout.friendBonusText(friendNames)
 
 			-- Co-op Server Demolition Meter (Row 23)
 			local coopProg = if type(state.coopDemolitionProgress) == "number"

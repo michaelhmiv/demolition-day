@@ -362,7 +362,7 @@ return {
 				"takeoff accelerates upward"
 			)
 			assertNear(
-				HubLayout.takeoffHeightAt(1.2),
+				HubLayout.takeoffHeightAt(2.0), -- FP5 item 151: streak peaks at the 2s mark
 				55,
 				0.0001,
 				"takeoff profile peaks at duration end"

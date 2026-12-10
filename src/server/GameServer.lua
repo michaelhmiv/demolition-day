@@ -26,6 +26,7 @@ local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
 local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
+local HubLayout = require(Shared:WaitForChild("HubLayout"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
@@ -61,6 +62,9 @@ local function flushCallouts(serverEvent: RemoteEvent)
 		serverEvent:FireAllClients("ServerCallout", callout)
 		if callout.kind == "frenzy_activated" or callout.kind == "coop_frenzy" then
 			frenzyFired = true
+		end
+		if callout.kind == "coop_frenzy" then
+			HubBuilder.triggerCoopEruption()
 		end
 	end
 	table.clear(core.pendingCallouts)
@@ -151,6 +155,21 @@ local function updateOrderedLeaderboard(storeName: string, userId: number, score
 			end)
 		end)
 	end)
+end
+
+local function friendNamesInServer(player: Player): { string }
+	local names: { string } = {}
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			local ok, isFriend = pcall(function()
+				return player:IsFriendsWithAsync(other.UserId)
+			end)
+			if ok and isFriend then
+				table.insert(names, other.Name)
+			end
+		end
+	end
+	return names
 end
 
 local function countFriendsInServer(player: Player): number
@@ -328,6 +347,9 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		friendsInServer = if playersById[userId] ~= nil
 			then countFriendsInServer(playersById[userId] :: Player)
 			else 0,
+		friendInServerNames = if playersById[userId] ~= nil
+			then friendNamesInServer(playersById[userId] :: Player)
+			else {},
 	}
 end
 
@@ -440,7 +462,13 @@ function GameServer.start()
 			core.coopDemolitionGoal,
 			core.frenzy.activeUntil > os.time()
 		)
-		HubBuilder.updateJumbotron(flyers, core.serverKingName, core.serverBestDistance)
+		HubBuilder.updateJumbotron(
+			flyers,
+			core.serverKingName,
+			core.serverBestDistance,
+			core.recentBigRuns
+		)
+		HubBuilder.updateDemolitionBlimp(core.serverKingName)
 		HubBuilder.updatePedestalCountdown()
 	end
 
@@ -556,6 +584,80 @@ function GameServer.start()
 				actorUserId = plr.UserId,
 			})
 		end
+	end, function(plr: Player, padIndex: number)
+		-- FP5 item 161: Rocket Inspection — show the exact build of the
+		-- pilot on that pad and copy their style (equips only cosmetics
+		-- the inspector already owns; the equip handler validates).
+		local ownerSess: GameCore.PlayerSession? = nil
+		for uidOwn, sOwn in core.sessions do
+			if sOwn.courseIndex == padIndex and uidOwn ~= plr.UserId then
+				ownerSess = sOwn
+				break
+			end
+		end
+		if ownerSess == nil then
+			serverEvent:FireClient(plr, "ServerCallout", {
+				message = string.format(
+					"Pad %02d is empty — no rocket to inspect yet!",
+					padIndex
+				),
+				actorUserId = plr.UserId,
+			})
+			return
+		end
+		local own = ownerSess :: GameCore.PlayerSession
+		local ownCondemn = math.floor((own.profile.CondemnLevel :: number?) or 0)
+		local label = HubLayout.inspectionLabel(
+			own.name,
+			TrackSystem.buildArchetypeLabel(
+				own.profile.TrackLevels,
+				own.profile.ActiveSpecialization :: string?
+			),
+			TrackSystem.totalPowerScore(
+				own.profile.TrackLevels,
+				own.profile.ActiveSpecialization :: string?,
+				ownCondemn
+			),
+			ownCondemn
+		)
+		local copied = 0
+		for _, styleSlot in
+			{
+				{ slot = "skin", field = "EquippedSkin" },
+				{ slot = "trail", field = "EquippedTrail" },
+				{ slot = "shatter_fx", field = "EquippedShatterFX" },
+				{ slot = "audio_fx", field = "EquippedAudioFX" },
+			}
+		do
+			local cid = own.profile[styleSlot.field]
+			if type(cid) == "string" and cid ~= "" then
+				local okCopy, _reasonCopy, _resCopy =
+					GameCore.handleEquipCosmetic(core, plr.UserId, styleSlot.slot, cid, os.clock())
+				if okCopy then
+					copied += 1
+				end
+			end
+		end
+		serverEvent:FireClient(plr, "ServerCallout", {
+			message = label .. string.format(" — STYLE COPIED (%d ITEMS)", copied),
+			actorUserId = plr.UserId,
+		})
+		if copied > 0 then
+			refreshHubRocketPad(plr.UserId)
+			local snapCopy = makeStateSnapshot(plr.UserId)
+			if snapCopy ~= nil then
+				serverEvent:FireClient(plr, "StateSync", snapCopy)
+			end
+		end
+	end, function(plr: Player)
+		-- FP5 item 152: the Mini-Dummy boings back (pure hub joy).
+		serverEvent:FireClient(plr, "ServerCallout", {
+			message = "BOOP! The cardboard dummy boings right back!",
+			actorUserId = plr.UserId,
+		})
+	end, function(plr: Player)
+		-- FP5 item 160: the Contracts Mission Board opens the drawer.
+		serverEvent:FireClient(plr, "OpenHubDrawer", { drawer = "contracts" })
 	end)
 
 	-- Periodic 1s update for Hub Jumbotron, Co-op Meter, Pedestal countdown & Server King crown
@@ -573,7 +675,13 @@ function GameServer.start()
 					})
 				end
 			end
-			HubBuilder.updateJumbotron(flyers, core.serverKingName, core.serverBestDistance)
+			HubBuilder.updateJumbotron(
+				flyers,
+				core.serverKingName,
+				core.serverBestDistance,
+				core.recentBigRuns
+			)
+			HubBuilder.updateDemolitionBlimp(core.serverKingName)
 			HubBuilder.updateCoopMeter(
 				core.coopDemolitionProgress,
 				core.coopDemolitionGoal,
@@ -1181,6 +1289,13 @@ function GameServer.start()
 			end
 		end
 		serverEvent:FireClient(player, "RunSettled", res)
+		-- FP5 item 163: fireworks over the pad on a new Personal Best.
+		if res.isNewPB == true then
+			local pbSess = core.sessions[player.UserId]
+			if pbSess ~= nil then
+				HubBuilder.triggerPadCelebration(pbSess.courseIndex)
+			end
+		end
 		refreshHubRocketPad(player.UserId)
 		refreshSocialHubVisuals()
 		local snap = makeStateSnapshot(player.UserId)
@@ -1195,8 +1310,29 @@ function GameServer.start()
 	end)
 
 	upgradeLineFn.OnServerInvoke = function(player: Player, payload: any)
+		local upSess = core.sessions[player.UserId]
+		local tierBefore = 0
+		if upSess ~= nil then
+			tierBefore = TrackSystem.totalPowerScore(
+				upSess.profile.TrackLevels,
+				upSess.profile.ActiveSpecialization :: string?,
+				math.floor((upSess.profile.CondemnLevel :: number?) or 0)
+			)
+		end
 		local ok, reason, res = GameCore.handleUpgradeLine(core, player.UserId, payload, os.clock())
 		if ok then
+			-- FP5 item 163: fireworks when an upgrade crosses a Rocket Tier.
+			local upSessAfter = core.sessions[player.UserId]
+			if upSessAfter ~= nil then
+				local tierAfter = TrackSystem.totalPowerScore(
+					upSessAfter.profile.TrackLevels,
+					upSessAfter.profile.ActiveSpecialization :: string?,
+					math.floor((upSessAfter.profile.CondemnLevel :: number?) or 0)
+				)
+				if HubLayout.tierIncreased(tierBefore, tierAfter) then
+					HubBuilder.triggerPadCelebration(upSessAfter.courseIndex)
+				end
+			end
 			refreshHubRocketPad(player.UserId)
 			Telemetry.logEconomyEvent(player, "upgrade_line", tostring(payload.lineId), res.cost)
 			local snap = makeStateSnapshot(player.UserId)
@@ -1222,6 +1358,8 @@ function GameServer.start()
 	condemnFn.OnServerInvoke = function(player: Player)
 		local ok, reason, res = GameCore.handleCondemn(core, player.UserId, os.clock())
 		if ok then
+			-- FP5 item 171: the plunger slams when prestige lands.
+			HubBuilder.triggerCondemnSlam()
 			refreshHubRocketPad(player.UserId)
 			Telemetry.logEconomyEvent(player, "condemn", "prestige", res.condemnLevel)
 			local snap = makeStateSnapshot(player.UserId)

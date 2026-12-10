@@ -36,6 +36,7 @@ local specs = {
 	require("./v25_canyon_design.spec"),
 	require("./v25_build_identity.spec"),
 	require("./v25_races_depth.spec"),
+	require("./v25_hub_life.spec"),
 }
 
 local passed = 0

@@ -22,6 +22,7 @@ local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 
 local EffectsController = {}
 
@@ -923,6 +924,37 @@ end
 -- FP4 row 197: set by ClientBootstrap from the run-start payload.
 function EffectsController.setEquippedShatterFX(fxId: string)
 	equippedShatterFxId = fxId
+end
+
+-- FP5 item 158: warm sunset hub lighting restored on return to hub.
+function EffectsController.setHubLighting()
+	local cfg = HubLayout.HUB_SUNSET_LIGHTING
+	local key = "hub|" .. tostring(cfg.clockTime)
+	if key == currentLightingKey then
+		return
+	end
+	currentLightingKey = key
+	TweenService
+		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			ClockTime = cfg.clockTime,
+			Ambient = Color3.fromRGB(cfg.ambientRgb[1], cfg.ambientRgb[2], cfg.ambientRgb[3]),
+			OutdoorAmbient = Color3.fromRGB(
+				cfg.outdoorRgb[1],
+				cfg.outdoorRgb[2],
+				cfg.outdoorRgb[3]
+			),
+			FogEnd = cfg.fogEnd,
+		})
+		:Play()
+	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
+	if atm ~= nil and atm:IsA("Atmosphere") then
+		TweenService
+			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				Glare = cfg.atmosphereGlare,
+				Haze = cfg.atmosphereHaze,
+			})
+			:Play()
+	end
 end
 
 function EffectsController.onRunStarted(courseIndex: number)

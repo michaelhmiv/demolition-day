@@ -102,6 +102,13 @@ HubLayout.ZONES = {
 	{ id = "dailyChest", x = 10, z = 36, group = "chest" },
 	{ id = "spawn", x = 0, z = 42, group = "spawn" },
 	{ id = "launchPads", x = -68, z = 0, group = "pads" },
+	{ id = "kingThrone", x = 34, z = -48, group = "overlook" },
+	{ id = "coopTower", x = -30, z = -44, group = "jumbo" },
+	{ id = "hallOfRecords", x = 16, z = -16, group = "plaza" },
+	{ id = "contractsBoard", x = -36, z = 40, group = "garage" },
+	{ id = "condemnStation", x = -20, z = -40, group = "jumbo" },
+	{ id = "photoSpot", x = 20, z = 18, group = "spawn" },
+	{ id = "targetDummy", x = 14, z = -8, group = "plaza" },
 } :: { ZoneDef }
 
 local zoneById: { [string]: ZoneDef } = {}
@@ -533,6 +540,65 @@ local extraBoards: { BoardCheck } = {
 		header = "PAD 10",
 		bodyLines = {},
 	},
+	{
+		name = "CoopTowerSign",
+		widthStuds = 10,
+		heightStuds = 4,
+		header = "SERVER DESTRUCTION",
+		bodyLines = { "12,340 / 50,000", "TEAM UP TO HIT 50K!" },
+	},
+	{
+		name = "HallOfRecords",
+		widthStuds = 16,
+		heightStuds = 9,
+		header = "HALL OF RECORDS",
+		bodyLines = {
+			"BUILDINGS SMASHED: 1,234",
+			"TOTAL DISTANCE: 98,765m",
+			"BEST CHAIN: 5X",
+			"RACES WON: 42",
+			"CONDEMN LEVEL: 3",
+		},
+	},
+	{
+		name = "KingThroneSign",
+		widthStuds = 12,
+		heightStuds = 4,
+		header = "SERVER KING THRONE",
+		bodyLines = { "KING: @sportfolio" },
+	},
+	{
+		name = "ContractsBoard",
+		widthStuds = 14,
+		heightStuds = 7,
+		header = "DEMOLITION CONTRACTS",
+		bodyLines = {
+			"Shatter 25 Glass (12/25)",
+			"Hit a 5x Chain (3/5)",
+			"Ride 2 Updrafts (1/2)",
+		},
+	},
+	{
+		name = "CondemnStationSign",
+		widthStuds = 10,
+		heightStuds = 4,
+		header = "CONDEMN",
+		bodyLines = { "SLAM THE PLUNGER!", "PRESTIGE HERE" },
+	},
+	{
+		name = "PhotoSpotSign",
+		widthStuds = 14,
+		heightStuds = 5,
+		header = "PHOTO SPOT",
+		bodyLines = { "SAY CHEESE, PILOT!", "DEMOLITION DAY" },
+	},
+	{
+		name = "BlimpBanner",
+		widthStuds = 24,
+		heightStuds = 4,
+		header = "DEMOLITION BLIMP",
+		bodyLines = { "KING: @sportfolio" },
+	},
 }
 for _, b in extraBoards do
 	table.insert(HubLayout.BOARDS, b)
@@ -700,12 +766,29 @@ function HubLayout.dailyReadyForProfile(profile: { [string]: any }, utcDate: str
 	return profile.LastDailyLoginDate ~= utcDate
 end
 
-HubLayout.TAKEOFF_DURATION_SECONDS = 1.2
+HubLayout.TAKEOFF_DURATION_SECONDS = 2.0 -- FP5 item 151: 2s streak out over the canyon overlook
 HubLayout.TAKEOFF_MAX_HEIGHT_STUDS = 55
 
 function HubLayout.takeoffHeightAt(elapsedSeconds: number): number
 	local frac = math.clamp(elapsedSeconds / HubLayout.TAKEOFF_DURATION_SECONDS, 0, 1)
 	return HubLayout.TAKEOFF_MAX_HEIGHT_STUDS * frac * frac
+end
+
+-- FP5 item 151: the pad rocket ignites, climbs, and streaks north out over
+-- the Canyon Overlook for the full 2s window.
+HubLayout.TAKEOFF_NORTH_STUDS = 70
+
+export type TakeoffOffset = {
+	upStuds: number,
+	northStuds: number,
+}
+
+function HubLayout.takeoffOffsetAt(elapsedSeconds: number): TakeoffOffset
+	local frac = math.clamp(elapsedSeconds / HubLayout.TAKEOFF_DURATION_SECONDS, 0, 1)
+	return {
+		upStuds = HubLayout.takeoffHeightAt(elapsedSeconds),
+		northStuds = HubLayout.TAKEOFF_NORTH_STUDS * frac,
+	}
 end
 
 -- Lightweight hub budget (row 160): small props are query/shadow-free; the
@@ -720,5 +803,518 @@ function HubLayout.fencePostCount(): number
 	local postsZ = math.floor(depth / HubLayout.FENCE_POST_SPACING_STUDS) + 1
 	return 2 * postsX + 2 * postsZ
 end
+
+--------------------------------------------------------------------------------
+-- FP5 Section 7 (items 151-175): living hub — takeoff streak, dummy spring,
+-- throne, coop tower, hall of records, sky life, blimp, sunset light,
+-- daily crate arrow, contracts board, rocket inspection, photo spot,
+-- pad fireworks, friend bonus, asphalt roads, session chevrons, compact
+-- walk, teleport nav, runway lights/steam, jumbotron ticker, CONDEMN
+-- plunger, seasonal hooks, spawn ring, invite, hub music mix.
+--------------------------------------------------------------------------------
+
+-- Item 152: spring-loaded Mini-Dummy knock tilt (damped spring, degrees).
+HubLayout.DUMMY_SPRING_DURATION_SECONDS = 0.9
+HubLayout.DUMMY_KNOCK_TILT_DEG = 26
+
+function HubLayout.dummyTiltDegAt(elapsedSeconds: number): number
+	if elapsedSeconds >= HubLayout.DUMMY_SPRING_DURATION_SECONDS then
+		return 0
+	end
+	return HubLayout.DUMMY_KNOCK_TILT_DEG
+		* math.exp(-3.5 * elapsedSeconds)
+		* math.cos(elapsedSeconds * 10)
+end
+
+-- Item 154: physical SERVER DESTRUCTION thermometer tower beside the
+-- Jumbotron. Segment count is independent of the pillar light-bar.
+HubLayout.COOP_TOWER_SEGMENTS = 14
+
+function HubLayout.coopTowerLitSegments(
+	progress: number,
+	goal: number,
+	frenzyActive: boolean
+): number
+	if frenzyActive then
+		return HubLayout.COOP_TOWER_SEGMENTS
+	end
+	local frac = math.clamp(progress / math.max(1, goal), 0, 1)
+	return math.clamp(
+		math.floor(frac * HubLayout.COOP_TOWER_SEGMENTS + 0.0001),
+		0,
+		HubLayout.COOP_TOWER_SEGMENTS
+	)
+end
+
+function HubLayout.coopMilestoneReached(progress: number, goal: number): boolean
+	return progress >= math.max(1, goal)
+end
+
+function HubLayout.coopTowerText(progress: number, goal: number): string
+	return formatThousands(math.floor(progress))
+		.. " / "
+		.. formatThousands(math.floor(goal))
+		.. "\nTEAM UP TO HIT "
+		.. formatThousands(math.floor(goal) / 1000)
+		.. "K!"
+end
+
+-- Item 155: personal Hall of Records wall copy (rendered client-locally
+-- from the viewer's own profile). Buildings smashed counts the lifetime
+-- broken-parts ledger (the profile tracks parts, not distinct buildings).
+local function hallStat(profile: { [string]: any }, key: string): number
+	local v = profile[key]
+	if type(v) == "number" and v == v and v ~= math.huge then
+		return math.max(0, math.floor(v))
+	end
+	return 0
+end
+
+function HubLayout.hallOfRecordsText(profile: { [string]: any }): string
+	local buildings = hallStat(profile, "LifetimePartsBroken")
+	local totalDistance = hallStat(profile, "LifetimeDistanceMeters")
+	local bestChain = hallStat(profile, "LifetimeBestChainMultiplier")
+	local racesWon = hallStat(profile, "RacesWon")
+	local condemn = hallStat(profile, "CondemnLevel")
+	return "BUILDINGS SMASHED: "
+		.. formatThousands(buildings)
+		.. "\nTOTAL DISTANCE: "
+		.. formatThousands(totalDistance)
+		.. "m\nBEST CHAIN: "
+		.. tostring(bestChain)
+		.. "X\nRACES WON: "
+		.. formatThousands(racesWon)
+		.. "\nCONDEMN LEVEL: "
+		.. tostring(condemn)
+end
+
+-- Item 156: drifting clouds + circling birds (zero-collision decor).
+-- Cloud x wraps across a 440-stud sky band; birds orbit a fixed centre.
+HubLayout.CLOUD_COUNT = 5
+HubLayout.BIRD_COUNT = 4
+HubLayout.CLOUD_BAND_WIDTH = 440
+
+function HubLayout.cloudPositionAt(elapsedSeconds: number, index: number): Vec2
+	local i = math.floor(index)
+	local speed = 2.2 + (i % 3) * 0.7
+	local baseX = -180 + (i * 83) % 360
+	local wrapped = (
+		(baseX + elapsedSeconds * speed) % HubLayout.CLOUD_BAND_WIDTH + HubLayout.CLOUD_BAND_WIDTH
+	) % HubLayout.CLOUD_BAND_WIDTH
+	return { x = wrapped - HubLayout.CLOUD_BAND_WIDTH * 0.5, z = -70 + (i * 31) % 120 }
+end
+
+function HubLayout.cloudHeightAt(index: number): number
+	return 40 + (math.floor(index) % 3) * 5
+end
+
+function HubLayout.birdOrbitAt(
+	elapsedSeconds: number,
+	index: number
+): { x: number, y: number, z: number }
+	local i = math.floor(index)
+	local radius = 34 + (i % 3) * 6
+	local angle = elapsedSeconds * 0.055 + i * 1.7
+	return {
+		x = math.cos(angle) * radius,
+		y = 30 + (i % 3) * 2 + math.sin(elapsedSeconds * 0.9 + i) * 1.5,
+		z = -44 + math.sin(angle) * radius,
+	}
+end
+
+-- Item 157: DEMOLITION BLIMP LED banner + gentle bob/drift.
+function HubLayout.blimpBannerText(kingName: string?): string
+	if kingName == nil or kingName == "" then
+		return "KING: —"
+	end
+	local name = kingName
+	if string.sub(name, 1, 1) == "@" then
+		name = string.sub(name, 2)
+	end
+	return "KING: @" .. name
+end
+
+function HubLayout.blimpBobYAt(elapsedSeconds: number): number
+	return math.sin(elapsedSeconds * 0.5) * 1.6
+end
+
+function HubLayout.blimpDriftXAt(elapsedSeconds: number): number
+	return math.sin(elapsedSeconds * 0.07) * 9
+end
+
+-- Item 153: Server King Throne sign copy.
+function HubLayout.kingThroneText(kingName: string?): string
+	if kingName == nil or kingName == "" then
+		return "THRONE OPEN — SET A RECORD!"
+	end
+	return HubLayout.blimpBannerText(kingName)
+end
+
+-- Item 158: warm golden-hour hub lighting (crisp long shadows, sun rays).
+export type SunsetLighting = {
+	clockTime: number,
+	brightness: number,
+	ambientRgb: { number },
+	outdoorRgb: { number },
+	fogEnd: number,
+	atmosphereGlare: number,
+	atmosphereHaze: number,
+	sunRaysIntensity: number,
+}
+
+HubLayout.HUB_SUNSET_LIGHTING = {
+	clockTime = 16.9,
+	brightness = 2.5,
+	ambientRgb = { 176, 142, 116 },
+	outdoorRgb = { 204, 164, 122 },
+	fogEnd = 1500,
+	atmosphereGlare = 0.55,
+	atmosphereHaze = 1.1,
+	sunRaysIntensity = 0.14,
+} :: SunsetLighting
+
+-- Item 159: daily supply-crate green arrow shows only while a claim is
+-- outstanding for the viewing player (server pulse + client claim hide).
+function HubLayout.dailyArrowVisible(serverReadyAny: boolean, claimedToday: boolean): boolean
+	return serverReadyAny and not claimedToday
+end
+
+-- Item 160: contracts mission board copy (client-local per viewer).
+function HubLayout.contractsBoardText(contracts: { any }): string
+	local lines: { string } = {}
+	for idx, c in contracts do
+		if idx > 3 then
+			break
+		end
+		if type(c) == "table" then
+			local title = tostring((c :: { [string]: any }).title or "Contract")
+			local prog = math.floor(((c :: { [string]: any }).progress :: number?) or 0)
+			local target = math.floor(((c :: { [string]: any }).target :: number?) or 1)
+			table.insert(lines, string.format("%s (%d/%d)", title, prog, target))
+		end
+	end
+	if #lines == 0 then
+		return "No contracts yet\nFly a run to earn some!"
+	end
+	return table.concat(lines, "\n")
+end
+
+-- Item 161: Rocket Inspection label — build identity + numeric tier +
+-- CONDEMN level, e.g. "@Alex: RAM BUILD • TIER 4 • CONDEMN 2".
+function HubLayout.rocketTierNumber(powerScore: number): number
+	local s = if type(powerScore) == "number" and powerScore == powerScore
+		then math.max(0, powerScore)
+		else 0
+	return math.clamp(math.floor(s / 50) + 1, 1, 10)
+end
+
+function HubLayout.inspectionBuildName(archetypeLabel: string): string
+	if string.find(archetypeLabel, "Rammer", 1, true) ~= nil then
+		return "RAM BUILD"
+	elseif string.find(archetypeLabel, "Cruiser", 1, true) ~= nil then
+		return "ENDURANCE BUILD"
+	elseif string.find(archetypeLabel, "Pinball", 1, true) ~= nil then
+		return "RICOCHET BUILD"
+	elseif string.find(archetypeLabel, "Interceptor", 1, true) ~= nil then
+		return "SPEED BUILD"
+	elseif string.find(archetypeLabel, "Bunker", 1, true) ~= nil then
+		return "TANK BUILD"
+	elseif string.find(archetypeLabel, "Slalom", 1, true) ~= nil then
+		return "AGILITY BUILD"
+	elseif archetypeLabel == "All-Rounder" then
+		return "BALANCED BUILD"
+	end
+	return "STARTER BUILD"
+end
+
+function HubLayout.inspectionLabel(
+	ownerName: string,
+	archetypeLabel: string,
+	powerScore: number,
+	condemnLevel: number
+): string
+	return string.format(
+		"@%s: %s • TIER %d • CONDEMN %d",
+		ownerName,
+		HubLayout.inspectionBuildName(archetypeLabel),
+		HubLayout.rocketTierNumber(powerScore),
+		math.max(0, math.floor(condemnLevel))
+	)
+end
+
+-- Items 163/171: pad celebration + plunger slam curves.
+function HubLayout.tierIncreased(beforeScore: number, afterScore: number): boolean
+	return HubLayout.rocketTierNumber(afterScore) > HubLayout.rocketTierNumber(beforeScore)
+end
+
+HubLayout.CONDEMN_SLAM_DURATION_SECONDS = 0.9
+HubLayout.CONDEMN_SLAM_DEPTH_STUDS = 18
+
+function HubLayout.condemnPlungerOffsetAt(elapsedSeconds: number): number
+	local t = elapsedSeconds
+	local depth = HubLayout.CONDEMN_SLAM_DEPTH_STUDS
+	if t >= HubLayout.CONDEMN_SLAM_DURATION_SECONDS then
+		return 0
+	elseif t < 0.25 then
+		return -depth * (t / 0.25)
+	elseif t < 0.4 then
+		return -depth
+	else
+		return -depth * (1 - (t - 0.4) / 0.5)
+	end
+end
+
+-- Item 164: Friend Bonus badge copy (icon beside the coop pill).
+function HubLayout.friendBonusText(friendNames: { string }): string
+	if #friendNames == 0 then
+		return ""
+	end
+	if #friendNames == 1 then
+		return "+15% RBL ACTIVE WITH @" .. friendNames[1] .. "!"
+	end
+	return "+15% RBL ACTIVE WITH @"
+		.. friendNames[1]
+		.. " & "
+		.. tostring(#friendNames - 1)
+		.. " MORE!"
+end
+
+-- Item 165: crisp asphalt roads (with concrete curbs + painted
+-- crosswalks) from spawn to every district. Flat ribbons under the
+-- neon guide dashes; HubBuilder lays one part per road/curb/stripe.
+export type RoadDef = {
+	id: string,
+	x: number,
+	z: number,
+	w: number,
+	d: number,
+}
+
+HubLayout.ROADS = {
+	{ id = "spawnNorth", x = 0, z = -2, w = 10, d = 90 },
+	{ id = "spawnEast", x = 32, z = 24, w = 66, d = 9 },
+	{ id = "garageWest", x = -24, z = 34, w = 50, d = 9 },
+	{ id = "plazaEast", x = 34, z = -14, w = 70, d = 9 },
+} :: { RoadDef }
+
+export type CrosswalkDef = {
+	x: number,
+	z: number,
+	yawRad: number,
+}
+
+function HubLayout.crosswalkPositions(): { CrosswalkDef }
+	return {
+		{ x = 0, z = 24, yawRad = 0 },
+		{ x = 0, z = -14, yawRad = 0 },
+		{ x = 32, z = 24, yawRad = math.pi / 2 },
+		{ x = -24, z = 34, yawRad = math.pi / 2 },
+	}
+end
+
+-- Item 166: Session-1 chevron guidance. Fresh profiles see chevrons
+-- Spawn -> Launch Pad; after Run 1 (first 5 lifetime runs, the
+-- Session-1 proxy since profiles carry no session counter) the
+-- chevrons reroute Launch Pad -> Garage Hangar. Parts are tagged
+-- ChevronStage and toggled client-locally.
+function HubLayout.chevronStageForRuns(lifetimeRuns: number): string
+	local runs = math.max(0, math.floor(lifetimeRuns))
+	if runs == 0 then
+		return "toLaunch"
+	elseif runs < 5 then
+		return "toGarage"
+	end
+	return "none"
+end
+
+HubLayout.CHEVRON_ROUTES = {
+	{ id = "toLaunch", fromX = 0, fromZ = 36, toX = -60, toZ = 2, colorKind = "gold" },
+	{ id = "toGarage", fromX = -60, fromZ = 2, toX = -42, toZ = 32, colorKind = "cyan" },
+} :: { GuideRoute }
+
+function HubLayout.chevronPositions(routeId: string): { DashSegment }
+	local route: GuideRoute? = nil
+	for _, r in HubLayout.CHEVRON_ROUTES do
+		if r.id == routeId then
+			route = r
+			break
+		end
+	end
+	local out: { DashSegment } = {}
+	if route == nil then
+		return out
+	end
+	local rt = route :: GuideRoute
+	local dx = rt.toX - rt.fromX
+	local dz = rt.toZ - rt.fromZ
+	local length = math.sqrt(dx * dx + dz * dz)
+	local ux = dx / length
+	local uz = dz / length
+	local yaw = math.atan2(-uz, ux)
+	local travelled = 6
+	while length - 4 > travelled do
+		table.insert(out, {
+			x = rt.fromX + ux * travelled,
+			z = rt.fromZ + uz * travelled,
+			yawRad = yaw,
+			length = 3,
+		})
+		travelled += 7
+	end
+	return out
+end
+
+-- Item 167: compact hub. Farthest station pair is ~134 studs, so the
+-- 24-stud hub walk speed crosses any two stations in under 6 seconds.
+HubLayout.HUB_WALK_SPEED = 24
+HubLayout.MAX_STATION_WALK_SECONDS = 6
+
+function HubLayout.maxStationWalkSeconds(walkSpeed: number): number
+	local best = 0
+	for i = 1, #HubLayout.ZONES do
+		for j = i + 1, #HubLayout.ZONES do
+			local a = HubLayout.ZONES[i]
+			local b = HubLayout.ZONES[j]
+			local dx = a.x - b.x
+			local dz = a.z - b.z
+			local d = math.sqrt(dx * dx + dz * dz)
+			if d > best then
+				best = d
+			end
+		end
+	end
+	return best / math.max(1, walkSpeed)
+end
+
+function HubLayout.stationWalkWithinLimit(walkSpeed: number): boolean
+	return HubLayout.maxStationWalkSeconds(walkSpeed) <= HubLayout.MAX_STATION_WALK_SECONDS
+end
+
+-- Item 169: blinking runway lights (chase pattern) + hydraulic steam
+-- puff cycle along the overlook / pad-row edges.
+function HubLayout.runwayLightOnAt(elapsedSeconds: number, index: number): boolean
+	return (math.floor(elapsedSeconds * 1.5) + math.floor(index)) % 2 == 0
+end
+
+function HubLayout.steamPuffActiveAt(elapsedSeconds: number, index: number): boolean
+	local cycle = (elapsedSeconds + math.floor(index) * 0.7) % 3
+	return cycle <= 1.4
+end
+
+-- Item 170: Recent Big Runs ticker tape for the bottom of the Jumbotron.
+function HubLayout.recentRunsTickerText(entries: { any }): string
+	local parts: { string } = {}
+	for _, e in entries do
+		if type(e) == "table" then
+			local name = tostring((e :: { [string]: any }).name or "Pilot")
+			local dist = math.floor(((e :: { [string]: any }).distance :: number?) or 0)
+			local cores = math.floor(((e :: { [string]: any }).coresDestroyed :: number?) or 0)
+			if cores > 0 then
+				table.insert(parts, string.format("@%s smashed %d Cores!", name, cores))
+			else
+				table.insert(parts, string.format("@%s hit %sm!", name, formatThousands(dist)))
+			end
+		end
+	end
+	if #parts == 0 then
+		return "DEMOLITION DAY — FLY YOUR FIRST BIG RUN! • "
+	end
+	return table.concat(parts, " • ") .. " • "
+end
+
+HubLayout.TICKER_SCROLL_STUDS_PER_SEC = 7
+HubLayout.TICKER_GAP_STUDS = 24
+
+function HubLayout.tickerOffsetAt(elapsedSeconds: number, textWidthStuds: number): number
+	local span = math.max(10, textWidthStuds + HubLayout.TICKER_GAP_STUDS)
+	return (elapsedSeconds * HubLayout.TICKER_SCROLL_STUDS_PER_SEC) % span
+end
+
+-- Item 172: seasonal/event hook slots (banner poles, bunting, sky
+-- preset) so Week 2 / Week 4 live-ops updates re-skin the hub in
+-- minutes. Preset ids mirror balance.LIVE_OPS_UPDATES entries.
+export type SeasonalPreset = {
+	id: string,
+	clockTime: number,
+	bannerRgb: { number },
+	buntingRgb: { number },
+	buntingAltRgb: { number },
+}
+
+HubLayout.SEASONAL_PRESETS = {
+	{
+		id = "default",
+		clockTime = 16.9,
+		bannerRgb = { 252, 212, 44 },
+		buntingRgb = { 56, 189, 248 },
+		buntingAltRgb = { 246, 118, 24 },
+	},
+	{
+		id = "skyway_week2",
+		clockTime = 17.6,
+		bannerRgb = { 255, 128, 24 },
+		buntingRgb = { 255, 64, 32 },
+		buntingAltRgb = { 252, 212, 44 },
+	},
+	{
+		id = "refinery_week4",
+		clockTime = 18.4,
+		bannerRgb = { 168, 92, 248 },
+		buntingRgb = { 168, 92, 248 },
+		buntingAltRgb = { 56, 208, 255 },
+	},
+} :: { SeasonalPreset }
+
+function HubLayout.seasonalPreset(id: string): SeasonalPreset
+	for _, preset in HubLayout.SEASONAL_PRESETS do
+		if preset.id == id then
+			return preset
+		end
+	end
+	return HubLayout.SEASONAL_PRESETS[1]
+end
+
+-- Item 173: 10-point radial spawn ring facing the Podium & Overlook
+-- (due north, -Z). Adjacent points sit ~3 studs apart so two players
+-- never spawn on top of each other.
+HubLayout.SPAWN_RING_COUNT = 10
+HubLayout.SPAWN_RING_RADIUS = 5
+
+function HubLayout.spawnRingPoint(index: number): Vec2
+	local i = ((math.floor(index) - 1) % HubLayout.SPAWN_RING_COUNT + HubLayout.SPAWN_RING_COUNT)
+		% HubLayout.SPAWN_RING_COUNT
+	local angle = (i / HubLayout.SPAWN_RING_COUNT) * math.pi * 2 - math.pi / 2
+	return {
+		x = HubLayout.SPAWN_X + math.cos(angle) * HubLayout.SPAWN_RING_RADIUS,
+		z = HubLayout.SPAWN_Z + math.sin(angle) * HubLayout.SPAWN_RING_RADIUS,
+	}
+end
+
+function HubLayout.spawnRingMinPairDistance(): number
+	local best = math.huge
+	for i = 1, HubLayout.SPAWN_RING_COUNT do
+		for j = i + 1, HubLayout.SPAWN_RING_COUNT do
+			local a = HubLayout.spawnRingPoint(i)
+			local b = HubLayout.spawnRingPoint(j)
+			local dx = a.x - b.x
+			local dz = a.z - b.z
+			local d = math.sqrt(dx * dx + dz * dz)
+			if d <= best then
+				best = d
+			end
+		end
+	end
+	return best
+end
+
+-- Item 175: calmer/groovier hub music mix vs the high-energy flight
+-- mix; AudioController crossfades between them on launch/return.
+HubLayout.HUB_MUSIC_MIX = {
+	hubVolume = 0.12,
+	hubPlaybackSpeed = 0.84,
+	flightVolume = 0.22,
+	flightPlaybackSpeed = 1.0,
+	crossfadeSeconds = 1.2,
+}
 
 return HubLayout

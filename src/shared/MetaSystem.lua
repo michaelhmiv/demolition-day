@@ -606,6 +606,8 @@ function MetaSystem.applyRunSummary(
 		math.floor((profile.LifetimeRubbleEarned or 0) + summary.finalRubble)
 	profile.LifetimeDamageDealt =
 		math.floor((profile.LifetimeDamageDealt or 0) + summary.damageDealt)
+	profile.LifetimeDistanceMeters =
+		math.floor((profile.LifetimeDistanceMeters or 0) + (summary.distance or 0))
 	profile.LifetimePartsBroken =
 		math.floor((profile.LifetimePartsBroken or 0) + summary.partsBroken)
 	profile.LifetimeCoresDestroyed =

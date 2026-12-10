@@ -69,6 +69,23 @@ local setSettingsOpen: (boolean) -> () = function(_open: boolean) end
 -- FP5 item 12: non-essential HUD (settings gear here; Distance + Mode
 -- pill inside RunHudSurface) dims to 45% during active flight and
 -- restores to full on pause (Settings) or run end.
+-- FP5 item 167: brisk hub walk speed (24 studs/s) keeps every pair
+-- of hub stations within a 6-second walk (HubLayout zone math).
+local function applyHubWalkSpeed()
+	if isFlying then
+		return
+	end
+	local plr = Players.LocalPlayer
+	if plr == nil then
+		return
+	end
+	local char = plr.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum ~= nil then
+		hum.WalkSpeed = HubLayout.HUB_WALK_SPEED
+	end
+end
+
 local function updateFlightDim()
 	local settingsOpen = settingsPopoverRef ~= nil and settingsPopoverRef.Visible == true
 	local paused = settingsOpen and UiLayout.settingsPausesRun(currentIsRace, isSpectating)
@@ -189,6 +206,10 @@ function HudController.init()
 	screenGuiRef = screen
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
+	player.CharacterAdded:Connect(function()
+		applyHubWalkSpeed()
+	end)
+	applyHubWalkSpeed()
 
 	-- v2.3 Row 3: Hide default Roblox mobile JumpButton everywhere it overlaps UI
 	UiTheme.hideJumpButtonAlways()
@@ -993,13 +1014,54 @@ function HudController.onStateSync(state: { [string]: any })
 	local claimedToday = state.dailyLoginAvailable ~= true
 	local hubFolder = Workspace:FindFirstChild("Hub")
 	if hubFolder ~= nil then
-		for _, partName in { "DailyExclaimBar", "DailyExclaimDot" } do
+		for _, partName in
+			{
+				"DailyExclaimBar",
+				"DailyExclaimDot",
+				"DailySupplyArrowShaft",
+				"DailySupplyArrowHead",
+			}
+		do
 			local exclaim = hubFolder:FindFirstChild(partName, true)
 			if exclaim ~= nil and exclaim:IsA("BasePart") then
 				(exclaim :: BasePart).LocalTransparencyModifier = if claimedToday then 1 else 0
 			end
 		end
 	end
+	-- FP5 items 155/160: personal Hall of Records + Contracts board
+	-- text is rendered client-locally from this pilot's own profile.
+	local profileNow = if type(state.profile) == "table" then state.profile else {}
+	if hubFolder ~= nil then
+		local hallWall = hubFolder:FindFirstChild("HallOfRecordsWall", true)
+		local hallBody = if hallWall ~= nil then hallWall:FindFirstChild("Body", true) else nil
+		if hallBody ~= nil and hallBody:IsA("TextLabel") then
+			(hallBody :: TextLabel).Text = HubLayout.hallOfRecordsText(profileNow)
+		end
+		local contractsBoard = hubFolder:FindFirstChild("ContractsMissionBoard", true)
+		local contractsBody = if contractsBoard ~= nil
+			then contractsBoard:FindFirstChild("Body", true)
+			else nil
+		if contractsBody ~= nil and contractsBody:IsA("TextLabel") then
+			local activeContracts = if type(profileNow.ActiveContracts) == "table"
+				then profileNow.ActiveContracts
+				else {}
+			(contractsBody :: TextLabel).Text = HubLayout.contractsBoardText(activeContracts)
+		end
+		-- FP5 item 166: Session-1 chevrons light only on the active leg.
+		local chevronStage =
+			HubLayout.chevronStageForRuns(math.floor((profileNow.LifetimeRuns :: number?) or 0))
+		for _, desc in hubFolder:GetDescendants() do
+			if desc:IsA("BasePart") then
+				local stageAttr = desc:GetAttribute("ChevronStage")
+				if stageAttr ~= nil then
+					(desc :: BasePart).LocalTransparencyModifier = if stageAttr == chevronStage
+						then 0
+						else 1
+				end
+			end
+		end
+	end
+	applyHubWalkSpeed()
 	if hub ~= nil then
 		hub.refresh(state)
 	end
@@ -1026,6 +1088,9 @@ function HudController.setInFlight(
 		end
 	elseif lastCourseIndex > 0 then
 		HudController.updateYourPadMarker(lastCourseIndex)
+	end
+	if not inFlight then
+		applyHubWalkSpeed()
 	end
 	if inFlight then
 		isSpectating = false

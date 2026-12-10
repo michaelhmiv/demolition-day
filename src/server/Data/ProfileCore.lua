@@ -164,6 +164,7 @@ function ProfileCore.defaultData(): ProfileData
 		HasCompletedFirstRun = false,
 		LifetimeRuns = 0,
 		LifetimeDamageDealt = 0,
+		LifetimeDistanceMeters = 0, -- FP5 item 155: Hall of Records total distance
 		LifetimePartsBroken = 0,
 		LifetimeRubbleEarned = 0,
 		RecentRunPayouts = {},
@@ -239,6 +240,10 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.CotDBestDistance = math.max(0, data.CotDBestDistance)
 	data.LifetimeRuns = math.max(0, math.floor(data.LifetimeRuns))
 	data.LifetimeDamageDealt = math.max(0, math.floor(data.LifetimeDamageDealt))
+	if not isFinite(data.LifetimeDistanceMeters) then
+		data.LifetimeDistanceMeters = 0
+	end
+	data.LifetimeDistanceMeters = math.max(0, math.floor(data.LifetimeDistanceMeters))
 	data.LifetimePartsBroken = math.max(0, math.floor(data.LifetimePartsBroken))
 	data.LifetimeRubbleEarned = math.max(0, math.floor(data.LifetimeRubbleEarned))
 	data.ContractsCompleted = math.max(0, math.floor(data.ContractsCompleted))

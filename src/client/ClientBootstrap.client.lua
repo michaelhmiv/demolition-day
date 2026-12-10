@@ -421,6 +421,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			else tostring(payload.itemId or "Item")
 		HudController.showPurchaseCelebration(itemName)
 	elseif kind == "RunSettled" then
+		EffectsController.setHubLighting()
 		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()
 		FlightController.clearRivalRockets()

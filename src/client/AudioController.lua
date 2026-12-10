@@ -12,6 +12,7 @@ local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 
 local AudioController = {}
 
@@ -70,6 +71,30 @@ local function makeSound(name: string, id: string, looped: boolean, volume: numb
 	return s
 end
 
+-- FP5 item 175: hub music mix is calmer/groovier than the flight mix;
+-- setInFlight crossfades the shared BGM loop between the two mixes.
+local function crossfadeBgm(targetVolume: number, targetSpeed: number)
+	if bgmSound == nil or musicMuted then
+		return
+	end
+	local mix = HubLayout.HUB_MUSIC_MIX
+	local bgm: Sound = bgmSound
+	local fromVol = bgm.Volume
+	local fromSpeed = bgm.PlaybackSpeed
+	local steps = math.max(1, math.floor(mix.crossfadeSeconds / 0.1))
+	task.spawn(function()
+		for stepIdx = 1, steps do
+			task.wait(0.1)
+			if musicMuted then
+				return
+			end
+			local frac = stepIdx / steps
+			bgm.Volume = fromVol + (targetVolume - fromVol) * frac
+			bgm.PlaybackSpeed = fromSpeed + (targetSpeed - fromSpeed) * frac
+		end
+	end)
+end
+
 function AudioController.init()
 	if audioFolder ~= nil then
 		return
@@ -82,7 +107,12 @@ function AudioController.init()
 	thrusterSound = makeSound("ThrusterLoop", AudioController.SOUND_IDS.thrusterLoop, true, 0)
 	windSound = makeSound("WindLoop", AudioController.SOUND_IDS.windLoop, true, 0)
 	sputterSound = makeSound("SputterLoop", AudioController.SOUND_IDS.sputter, true, 0)
-	bgmSound = makeSound("ArcadeBGM", AudioController.SOUND_IDS.bgmLoop, true, 0.22)
+	bgmSound = makeSound(
+		"ArcadeBGM",
+		AudioController.SOUND_IDS.bgmLoop,
+		true,
+		HubLayout.HUB_MUSIC_MIX.hubVolume
+	)
 	-- Row 153: low hydraulic hum under the hub ambience.
 	hubHumSound = makeSound("HubHumLoop", AudioController.SOUND_IDS.thrusterLoop, true, 0)
 	if hubHumSound ~= nil then
@@ -90,6 +120,7 @@ function AudioController.init()
 	end
 
 	if bgmSound ~= nil and not musicMuted then
+		bgmSound.PlaybackSpeed = HubLayout.HUB_MUSIC_MIX.hubPlaybackSpeed
 		pcall(function()
 			bgmSound:Play()
 		end)
@@ -140,7 +171,12 @@ end
 function AudioController.toggleMusicMute(): boolean
 	musicMuted = not musicMuted
 	if bgmSound ~= nil then
-		bgmSound.Volume = if musicMuted then 0 else 0.22
+		local mix = HubLayout.HUB_MUSIC_MIX
+		bgmSound.Volume = if musicMuted
+			then 0
+			elseif inFlight then mix.flightVolume
+			else mix.hubVolume
+		bgmSound.PlaybackSpeed = if inFlight then mix.flightPlaybackSpeed else mix.hubPlaybackSpeed
 	end
 	return musicMuted
 end
@@ -202,6 +238,10 @@ end
 function AudioController.setInFlight(flying: boolean)
 	inFlight = flying
 	if flying then
+		crossfadeBgm(
+			HubLayout.HUB_MUSIC_MIX.flightVolume,
+			HubLayout.HUB_MUSIC_MIX.flightPlaybackSpeed
+		)
 		if hubHumSound ~= nil then
 			hubHumSound.Volume = 0
 		end
@@ -224,6 +264,7 @@ function AudioController.setInFlight(flying: boolean)
 			end
 		end
 	else
+		crossfadeBgm(HubLayout.HUB_MUSIC_MIX.hubVolume, HubLayout.HUB_MUSIC_MIX.hubPlaybackSpeed)
 		if not sfxMuted and hubHumSound ~= nil and not hubHumSound.IsPlaying then
 			hubHumSound.Volume = 0.035
 			pcall(function()
@@ -293,7 +334,7 @@ function AudioController.updateFlight(
 
 	if bgmSound ~= nil and not musicMuted then
 		local now = os.clock()
-		local baseVol = if now < duckUntil then 0.08 else 0.22
+		local baseVol = if now < duckUntil then 0.08 else HubLayout.HUB_MUSIC_MIX.flightVolume
 		bgmSound.Volume = baseVol
 		bgmSound.PlaybackSpeed = 1.0 + math.clamp((chainMult - 1) * 0.035, 0, 0.14)
 	end

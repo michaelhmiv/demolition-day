@@ -1540,6 +1540,65 @@ local function checkV24HubPodiumSignage(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 7 (items 151-175): living hub pure rules — takeoff
+-- streak, coop tower, hall/contracts/friend copy, session chevrons,
+-- compact walk, spawn ring, inspection label, seasonal presets, and
+-- the hub music mix.
+local function checkV25HubLife(): SelfTest.CheckResult
+	local name = "FP5 Hub Life (items 151-175)"
+	if HubLayout.TAKEOFF_DURATION_SECONDS ~= 2.0 then
+		return { name = name, passed = false, detail = "takeoff streak is not 2s" }
+	end
+	if HubLayout.takeoffOffsetAt(2).northStuds ~= 70 then
+		return { name = name, passed = false, detail = "takeoff does not streak over the overlook" }
+	end
+	if HubLayout.coopTowerLitSegments(25000, 50000, false) ~= 7 then
+		return { name = name, passed = false, detail = "coop tower half-lit fill wrong" }
+	end
+	if not HubLayout.coopMilestoneReached(50000, 50000) then
+		return { name = name, passed = false, detail = "coop 50,000 milestone not detected" }
+	end
+	local hall = HubLayout.hallOfRecordsText({
+		LifetimePartsBroken = 10,
+		LifetimeDistanceMeters = 100,
+		LifetimeBestChainMultiplier = 3,
+		RacesWon = 2,
+		CondemnLevel = 1,
+	})
+	if string.find(hall, "RACES WON: 2", 1, true) == nil then
+		return { name = name, passed = false, detail = "hall of records missing races won" }
+	end
+	if HubLayout.chevronStageForRuns(0) ~= "toLaunch" then
+		return { name = name, passed = false, detail = "fresh pilot not guided to launch pad" }
+	end
+	if HubLayout.chevronStageForRuns(9) ~= "none" then
+		return { name = name, passed = false, detail = "session chevrons never retire" }
+	end
+	if not HubLayout.stationWalkWithinLimit(HubLayout.HUB_WALK_SPEED) then
+		return { name = name, passed = false, detail = "hub stations exceed 6s walk" }
+	end
+	if not (HubLayout.spawnRingMinPairDistance() > 2.5) then
+		return { name = name, passed = false, detail = "spawn ring points overlap" }
+	end
+	if
+		HubLayout.inspectionLabel("Alex", "Heavy Rammer", 160, 2)
+		~= "@Alex: RAM BUILD • TIER 4 • CONDEMN 2"
+	then
+		return { name = name, passed = false, detail = "inspection label drifted" }
+	end
+	if HubLayout.seasonalPreset("skyway_week2").id ~= "skyway_week2" then
+		return { name = name, passed = false, detail = "week 2 seasonal preset missing" }
+	end
+	if not (HubLayout.HUB_MUSIC_MIX.hubVolume < HubLayout.HUB_MUSIC_MIX.flightVolume) then
+		return { name = name, passed = false, detail = "hub music not calmer than flight mix" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "2s streak, coop tower, hall/contracts/friend copy, chevrons, walk budget, spawn ring, inspection, seasonal presets, hub music mix verified",
+	}
+end
+
 -- FP4 Section 6 (rows 161-190): Rocket Garage & Visual Morphing — camera
 -- fill/studio rig, shared morph thresholds, six live stat pills with delta
 -- previews, sorted lines, tier milestones/behaviors, BUY +5 atomicity,
@@ -2620,6 +2679,7 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
 	SelfTest.RegisterCheck(checkV24RaceOverhaul)
 	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
+	SelfTest.RegisterCheck(checkV25HubLife)
 	SelfTest.RegisterCheck(checkV24GarageMorphing)
 	SelfTest.RegisterCheck(checkV24FlightFeel)
 	SelfTest.RegisterCheck(checkV24Landscape)

@@ -112,6 +112,7 @@ export type CoreState = {
 	cotdGhostWaypoints: { GhostWaypoint },
 	nextSeedCounter: number,
 	pendingCallouts: { ServerCallout },
+	recentBigRuns: { { name: string, distance: number, coresDestroyed: number } },
 	raceMatches: { [string]: RaceCore.RaceMatch },
 	raceQueues: { [string]: { RaceQueueEntry } },
 	rematchConsents: { [string]: { [number]: boolean } },
@@ -159,6 +160,7 @@ function GameCore.create(): CoreState
 		cotdGhostWaypoints = {},
 		nextSeedCounter = 1000,
 		pendingCallouts = {},
+		recentBigRuns = {},
 		raceMatches = {},
 		raceQueues = {},
 		rematchConsents = {},
@@ -2201,6 +2203,18 @@ function GameCore.handleSettleRun(
 	end
 	session.lastRunSummary = summary
 	session.lastRunId = summary.runId
+
+	-- FP5 item 170: Recent Big Runs ticker fed by notable settled runs.
+	if (not summary.nonQualifying) and summary.distance >= 1000 then
+		table.insert(core.recentBigRuns, {
+			name = session.name,
+			distance = math.floor(summary.distance),
+			coresDestroyed = math.floor(summary.coresDestroyed or 0),
+		})
+		while #core.recentBigRuns > 8 do
+			table.remove(core.recentBigRuns, 1)
+		end
+	end
 
 	-- Co-op Server Demolition Meter (Row 23): all players' runs feed 50,000 -> FREE 5-min 2x Frenzy
 	if summary.damageDealt > 0 then
