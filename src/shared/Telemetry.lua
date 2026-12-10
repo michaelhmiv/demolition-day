@@ -14,7 +14,8 @@
 	All calls are pcall-wrapped so headless Luau Execution tasks never error.
 	FP4 row 324: when no AnalyticsService is reachable (Lune specs), events
 	are buffered in memory instead of dropped, so tests can assert all five
-	event kinds actually fire. In the live place the buffer stays empty.
+	event kinds actually fire. Nil-player events take the same buffer path
+	in every environment: the player-scoped service cannot deliver them.
 ]]
 
 local analyticsOk, analyticsService = pcall(function()
@@ -50,6 +51,17 @@ export type BufferedEvent = {
 
 local buffered: { BufferedEvent } = {}
 
+local function bufferEvent(eventName: string, value: number?, customFields: { [string]: any }?)
+	if #buffered >= 500 then
+		table.remove(buffered, 1)
+	end
+	table.insert(buffered, {
+		eventName = eventName,
+		value = value or 1,
+		customFields = customFields or {},
+	})
+end
+
 local function safeLog(
 	player: Player?,
 	eventName: string,
@@ -58,17 +70,15 @@ local function safeLog(
 )
 	if AnalyticsService == nil then
 		-- Headless (Lune): buffer so specs can verify firing (row 324).
-		if #buffered >= 500 then
-			table.remove(buffered, 1)
-		end
-		table.insert(buffered, {
-			eventName = eventName,
-			value = value or 1,
-			customFields = customFields or {},
-		})
+		bufferEvent(eventName, value, customFields)
 		return
 	end
 	if player == nil then
+		-- AnalyticsService events are player-scoped, so a nil-player event
+		-- cannot be delivered; buffer it instead of dropping it silently.
+		-- (In-engine this is the only path the FP5 §14 funnel check can
+		-- observe; the 500-entry FIFO cap bounds live memory.)
+		bufferEvent(eventName, value, customFields)
 		return
 	end
 	pcall(function()
