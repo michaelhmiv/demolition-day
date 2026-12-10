@@ -231,8 +231,9 @@ return {
 			assertTrue(settled, "qualifying CotD run must settle")
 			assertEq(part, 500, "participation pays on the 1,000m crossing run")
 			assertEq(thresh, 0, "score 2900 stays below the 3500 score threshold")
-			assertEq(total, 500, "total CotD bonus")
-			assertEq(p.Rubble, 500, "participation credited to the ledger")
+			-- FP5 item 231: the 1,200m run also crosses Bronze (1,000m, +150).
+			assertEq(total, 650, "total CotD bonus (participation 500 + Bronze medal 150)")
+			assertEq(p.Rubble, 650, "participation + Bronze credited to the ledger")
 			assertEq(p.CotDBestDistance, 1200, "best distance today tracked")
 
 			-- Isolation: runScore = damageDealt + 2 * distance. Keep this run at
@@ -244,12 +245,13 @@ return {
 			local _, _, part2, thresh2 = MetaSystem.settleCotD(p, "2026-12-09", run2)
 			assertEq(part2, 0, "participation pays once per UTC day")
 			assertEq(thresh2, 0, "score 3400 stays below the threshold reward")
-			assertEq(p.Rubble, 500, "no second participation credit same day")
+			assertEq(p.Rubble, 650, "no second participation/medal credit same day")
 
 			local _, _, part3, thresh3 = MetaSystem.settleCotD(p, "2026-12-10", run2)
 			assertEq(part3, 500, "participation pays again next UTC day")
 			assertEq(thresh3, 0, "next-day score 3400 still pays no threshold reward")
-			assertEq(p.Rubble, 1000, "next-day participation credited")
+			-- Next day: participation 500 + Bronze again 150.
+			assertEq(p.Rubble, 1300, "next-day participation + Bronze credited")
 		end,
 	},
 	{

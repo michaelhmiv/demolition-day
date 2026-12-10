@@ -21,6 +21,8 @@ local RaceDepth = require("./RaceDepth")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
 local TextSafety = require("./TextSafety")
+local Retention = require("./Retention")
+local LiveEvents = require("./LiveEvents")
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -118,6 +120,12 @@ export type CoreState = {
 	rematchConsents: { [string]: { [number]: boolean } },
 	nextRaceRunId: number,
 	nextRaceMatchSeq: number,
+	-- FP5 Section 10 core state: global redeem-code counters (item 248),
+	-- today's Daily Course pilots + best distances (item 230).
+	redeemGlobalCounts: { [string]: number },
+	cotdPilotsDate: string,
+	cotdPilotsToday: { [number]: boolean },
+	cotdTodayDistances: { [number]: number },
 }
 
 local MIN_COOLDOWNS: { [string]: number } = {
@@ -144,6 +152,7 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	SpectateTarget = 0.2,
 	SettleRun = 0.15,
 	StartCosmeticTrial = 0.8,
+	TogglePBGhost = 0.1,
 }
 
 function GameCore.create(): CoreState
@@ -166,6 +175,10 @@ function GameCore.create(): CoreState
 		rematchConsents = {},
 		nextRaceRunId = 100000,
 		nextRaceMatchSeq = 0,
+		redeemGlobalCounts = {},
+		cotdPilotsDate = "",
+		cotdPilotsToday = {},
+		cotdTodayDistances = {},
 	}
 end
 
@@ -883,6 +896,7 @@ function GameCore.handleQueueRace(
 				},
 			}
 		appendBotRoster(roster, 3)
+		session.profile.TriedRace = true
 		local started = startRaceMatch(core, "ffa", raceKind, openBuilds, roster, now)
 		return true,
 			"ok",
@@ -893,6 +907,7 @@ function GameCore.handleQueueRace(
 			}
 	end
 	local queue = raceQueueFor(core, mode)
+	session.profile.TriedRace = true
 	table.insert(
 		queue,
 		{
@@ -1307,6 +1322,43 @@ function GameCore.getHubLeaders(
 	return list
 end
 
+-- FP5 item 230: today's distinct Daily Course pilots + percentile text,
+-- tracked per core (server-session scope; names/seeds are global).
+function GameCore.cotdPilotsTodayCount(core: CoreState, utcDate: string): number
+	if core.cotdPilotsDate ~= utcDate then
+		return 0
+	end
+	local n = 0
+	for _ in core.cotdPilotsToday do
+		n += 1
+	end
+	return n
+end
+
+function GameCore.cotdPercentileTextFor(core: CoreState, userId: number, utcDate: string): string
+	if core.cotdPilotsDate ~= utcDate then
+		return "Fly today to set your rank!"
+	end
+	local distances: { number } = {}
+	for _, d in core.cotdTodayDistances do
+		table.insert(distances, d)
+	end
+	local mine = core.cotdTodayDistances[userId] or 0
+	return Retention.percentileText(mine, distances)
+end
+
+local function noteCotdPilot(core: CoreState, userId: number, utcDate: string)
+	if core.cotdPilotsDate ~= utcDate then
+		core.cotdPilotsDate = utcDate
+		core.cotdPilotsToday = {}
+		core.cotdTodayDistances = {}
+	end
+	core.cotdPilotsToday[userId] = true
+	if core.cotdTodayDistances[userId] == nil then
+		core.cotdTodayDistances[userId] = 0
+	end
+end
+
 -- Starts a new normal or Course of the Day run (also backs instant Fly Again).
 function GameCore.handleStartRun(
 	core: CoreState,
@@ -1371,6 +1423,11 @@ function GameCore.handleStartRun(
 		end
 		activeSpec = wantedLoaner
 	end
+	-- FP5 items 230/249: cohort flag + today's pilot seat for the Daily Course.
+	if isCotD then
+		session.profile.TriedDailyCourse = true
+		noteCotdPilot(core, userId, utcDate)
+	end
 	local run = RunCore.createRun(
 		session.runNonce,
 		seed,
@@ -1398,9 +1455,19 @@ function GameCore.handleStartRun(
 		if isCotD then 4800 else nil
 	)
 
-	local activeGhost = if isCotD and #core.cotdGhostWaypoints > 0
-		then core.cotdGhostWaypoints
-		else nil
+	-- FP5 item 232: CotD flies the golden #1 ghost; normal runs fly your
+	-- own saved Personal Best ghost while the SHOW PB GHOST toggle is on.
+	local activeGhost: { GhostWaypoint }? = nil
+	if isCotD and #core.cotdGhostWaypoints > 0 then
+		activeGhost = core.cotdGhostWaypoints
+	elseif
+		not isCotD
+		and session.profile.ShowPBGhost == true
+		and type(session.profile.PBGhostWaypoints) == "table"
+		and #(session.profile.PBGhostWaypoints :: { any }) >= 2
+	then
+		activeGhost = session.profile.PBGhostWaypoints :: { GhostWaypoint }
+	end
 
 	return true,
 		"ok",
@@ -1441,6 +1508,13 @@ function GameCore.handleStartRun(
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
 			),
 			isTestFlight = run.isTestFlight == true,
+			-- FP5 item 230: Daily Course event presentation.
+			cotdEventName = if isCotD then Retention.dailyCourseName(utcDate, seed) else "",
+			cotdPilotsToday = if isCotD then GameCore.cotdPilotsTodayCount(core, utcDate) else 0,
+			cotdPercentileText = if isCotD
+				then GameCore.cotdPercentileTextFor(core, userId, utcDate)
+				else "",
+			showPBGhost = session.profile.ShowPBGhost == true,
 		}
 end
 
@@ -1598,6 +1672,24 @@ function GameCore.handleFlightIntent(
 					delta = if run.maxChainMultiplier >= target then target else 0
 				elseif metric == "collect_pickups" then
 					delta = run.pickupsCollected
+				elseif metric == "steel_broken" then
+					delta = run.steelBroken
+				elseif metric == "parts_broken" then
+					delta = run.partsBroken
+				elseif metric == "depots_destroyed" then
+					delta = run.depotsDestroyed
+				elseif metric == "water_towers_destroyed" then
+					delta = run.waterTowersDestroyed
+				elseif metric == "domino_collapses" then
+					delta = run.dominoes
+				elseif metric == "ricochets_performed" then
+					delta = run.ricochetsPerformed
+				elseif metric == "sky_rings_flown" then
+					delta = run.skyBonusesCollected
+				elseif metric == "fuel_cells_grabbed" then
+					delta = run.fuelCellsGrabbed
+				elseif metric == "shield_cells_grabbed" then
+					delta = run.shieldCellsGrabbed
 				end
 				if target > 0 and (baseProg + delta) >= target then
 					session.notifiedContracts[c.id] = true
@@ -1637,8 +1729,9 @@ function GameCore.handleFlightIntent(
 			+ 0.5
 	)
 
-	-- Record lightweight (~2.5 samples/sec) CotD ghost waypoints (Row 22)
-	if run.isCotD then
+	-- Record lightweight (~2.5 samples/sec) ghost waypoints: CotD golden
+	-- ghost (Row 22) and, with SHOW PB GHOST on, your PB ghost (item 232).
+	if run.isCotD or (not run.isRace and session.profile.ShowPBGhost == true) then
 		local pts = (run :: any).ghostRecording :: { GhostWaypoint }?
 		if pts == nil then
 			pts = {}
@@ -2162,6 +2255,19 @@ function GameCore.handleSettleRun(
 	if summary == nil then
 		return false, "already_settled", nil
 	end
+	-- FP5 item 232: pre-settle PB anchors the PB-ghost save below.
+	local prevBestBeforeSettle = math.floor((session.profile.BestDistance :: number?) or 0)
+	-- FP5 item 241: an enabled live event (e.g. Weekend 2x Rubble) scales
+	-- the settled payout once, before MetaSystem credits the ledger.
+	local liveEventMult = LiveEvents.rubbleMultiplierForDate(utcDate)
+	if liveEventMult > 1 then
+		summary.finalRubble = math.floor(summary.finalRubble * liveEventMult + 0.5)
+		summary.liveEventMultiplier = liveEventMult
+	end
+	-- FP5 item 236: flying a settle during a Server Frenzy earns the hero flag.
+	if hasFrenzy then
+		session.profile.FrenzyHeroEarned = true
+	end
 
 	if raceMatchSettle ~= nil then
 		local rmSettle = raceMatchSettle :: RaceCore.RaceMatch
@@ -2205,6 +2311,34 @@ function GameCore.handleSettleRun(
 			+ 1
 	end
 	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	-- FP5 item 232: a new-PB normal run with a recording saves it as the
+	-- Personal Best ghost for the next SHOW PB GHOST run.
+	if
+		not summary.isCotD
+		and summary.isRace ~= true
+		and not summary.nonQualifying
+		and summary.distance > prevBestBeforeSettle
+		and session.profile.ShowPBGhost == true
+	then
+		local recordedGhost = (run :: any).ghostRecording :: { GhostWaypoint }?
+		if recordedGhost ~= nil and #recordedGhost >= 2 then
+			local copyGhost: { GhostWaypoint } = {}
+			for _, wp in recordedGhost do
+				table.insert(copyGhost, { t = wp.t, x = wp.x, y = wp.y, z = wp.z })
+			end
+			session.profile.PBGhostWaypoints = copyGhost
+			session.profile.PBGhostBestDistance = math.floor(summary.distance)
+		end
+	end
+	-- FP5 item 230: feed today's percentile table with the CotD settle.
+	if summary.isCotD then
+		if core.cotdPilotsDate ~= utcDate then
+			core.cotdPilotsDate = utcDate
+			core.cotdPilotsToday = {}
+			core.cotdTodayDistances = {}
+		end
+		core.cotdTodayDistances[userId] = metaResult.cotdBestDistanceToday
+	end
 	-- FP4 row 211: a claimed cosmetic trial covers exactly this one settled
 	-- run; consume it (restoring the pre-trial equip) exactly once here.
 	local cosmeticTrialConsumed = CosmeticShop.consumeTrialAfterRun(session.profile)
@@ -2325,6 +2459,17 @@ function GameCore.handleSettleRun(
 			racePlacementBonus = racePlacementBonusSettle,
 			raceStreakBonus = raceStreakBonusSettle,
 			raceRating = summary.raceRating,
+			-- FP5 Section 10 settle extras (items 228/231/236/241/246).
+			cotdMedalReward = metaResult.cotdMedalReward,
+			cotdStreakDays = metaResult.cotdStreakDays,
+			cotdEventName = if summary.isCotD
+				then Retention.dailyCourseName(utcDate, summary.seed)
+				else "",
+			weeklyMegaCompleted = metaResult.weeklyMegaCompleted == true,
+			weeklyMegaReward = metaResult.weeklyMegaReward or 0,
+			weeklyMegaCosmeticId = metaResult.weeklyMegaCosmeticId,
+			newBadges = metaResult.newBadges,
+			liveEventMultiplier = summary.liveEventMultiplier or 1.0,
 		}
 end
 
@@ -2380,6 +2525,9 @@ function GameCore.handleUpgradeLine(
 	if not ok then
 		return false, reason, { cost = cost }
 	end
+	-- FP5 items 236/249: first-upgrade cohort flag + badge sweep.
+	session.profile.FirstUpgradeBought = true
+	local upgradeBadges = MetaSystem.evaluateRetentionBadges(session.profile)
 	return true,
 		"ok",
 		{
@@ -2397,6 +2545,7 @@ function GameCore.handleUpgradeLine(
 			specializationId = TrackSystem.normalizeSpecializationId(
 				session.profile.ActiveSpecialization :: string?
 			),
+			newBadges = upgradeBadges,
 		}
 end
 
@@ -2800,6 +2949,7 @@ function GameCore.handleCondemn(
 				and session.profile.FirstCondemnBundleClaimed ~= true,
 			firstCondemnBundlePriceRobux = balance.MONETIZATION.prod_first_condemn_bundle.priceRobux,
 			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel("tank_capacity", newLevel),
+			newBadges = if ok then MetaSystem.evaluateRetentionBadges(session.profile) else {},
 		}
 end
 
@@ -2807,7 +2957,8 @@ function GameCore.handleRedeemCode(
 	core: CoreState,
 	userId: number,
 	payload: any,
-	now: number
+	now: number,
+	utcDate: string?
 ): (boolean, string, any)
 	local session = core.sessions[userId]
 	if session == nil or not session.alive then
@@ -2819,8 +2970,22 @@ function GameCore.handleRedeemCode(
 	if not checkBurst(session, "RedeemCode", now) then
 		return false, "rate_limited", nil
 	end
-	local ok, reason, rubble = MetaSystem.tryRedeemCode(session.profile, payload.code)
-	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
+	local ok, reason, rubble =
+		MetaSystem.tryRedeemCode(session.profile, payload.code, utcDate, core.redeemGlobalCounts)
+	-- FP5 item 248 guard: a wrong-type code must never crash the handler.
+	local codeDef: any = nil
+	if type(payload.code) == "string" then
+		codeDef =
+			balance.REDEEM_CODES[string.upper((string.gsub(payload.code :: string, "%s+", "")))]
+	end
+	return ok,
+		reason,
+		{
+			rubbleGranted = rubble,
+			rubble = session.profile.Rubble,
+			cosmeticSlot = if codeDef ~= nil then codeDef.cosmeticSlot else nil,
+			cosmeticId = if codeDef ~= nil then codeDef.cosmeticId else nil,
+		}
 end
 
 -- Free 1x Daily Contract Reroll (v2.3 Row 87)
@@ -3242,6 +3407,81 @@ function GameCore.handleProcessReceipt(
 		})
 	end
 	return outcome
+end
+
+-- FP5 item 232: SHOW PB GHOST toggle (Settings). Both directions are
+-- always allowed; with no saved ghost yet, enabling simply shows nothing
+-- until the next new-PB run records one.
+function GameCore.handleTogglePBGhost(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local _ = core
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "TogglePBGhost", now) then
+		return false, "rate_limited", nil
+	end
+	local enabled = session.profile.ShowPBGhost == true
+	if payload.enabled ~= nil then
+		if type(payload.enabled) ~= "boolean" then
+			return false, "wrong_type", nil
+		end
+		enabled = payload.enabled :: boolean
+	else
+		enabled = not enabled
+	end
+	session.profile.ShowPBGhost = enabled
+	return true, "ok", { showPBGhost = enabled }
+end
+
+-- FP5 item 235: What's New gift claim (once per version bump).
+function GameCore.handleClaimWhatsNewGift(
+	core: CoreState,
+	userId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, rubble = MetaSystem.claimWhatsNewGift(session.profile)
+	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
+end
+
+-- FP5 item 237: Group Member Perk claim. GameServer verifies membership
+-- with GetRankInGroup and passes the verdict in payload.isGroupMember;
+-- the raw client payload never reaches this handler.
+function GameCore.handleClaimGroupPerk(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason = MetaSystem.claimGroupPerk(session.profile, payload.isGroupMember == true)
+	return ok,
+		reason,
+		{ decalId = balance.RETENTION_FP5.GROUP_PERK.DECAL_ID, rubble = session.profile.Rubble }
 end
 
 return GameCore

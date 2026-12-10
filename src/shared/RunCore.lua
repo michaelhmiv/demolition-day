@@ -18,6 +18,7 @@ local DestructionPhysics = require("./DestructionPhysics")
 local HitDetection = require("./HitDetection")
 local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
+local LiveEvents = require("./LiveEvents")
 
 type RocketStats = TrackSystem.RocketStats
 type SegmentPlan = CanyonGenerator.SegmentPlan
@@ -88,6 +89,16 @@ export type RunSummary = {
 	ablativeRecharges: number?,
 	shockwavesRecharged: number?,
 	isTestFlight: boolean?,
+	-- FP5 Section 10 counters (optional for hand-built summaries).
+	fuelCellsGrabbed: number?,
+	shieldCellsGrabbed: number?,
+	skyRingsFlown: number?,
+	ricochetsPerformed: number?,
+	waterTowersDestroyed: number?,
+	longestFiveXChainSeconds: number?,
+	fastest1000mSplitSeconds: number?,
+	distanceByTheme: { [string]: number }?,
+	liveEventMultiplier: number?,
 }
 
 export type StepImpactEvent = {
@@ -297,6 +308,15 @@ export type RunState = {
 	-- FP4 row 302: collected Sky Bonus Rings by segment index.
 	collectedSkyRings: { [number]: boolean },
 	skyBonusesCollected: number,
+	-- FP5 Section 10 counters (contracts + Personal Records).
+	fuelCellsGrabbed: number,
+	shieldCellsGrabbed: number,
+	ricochetsPerformed: number,
+	waterTowersDestroyed: number,
+	fiveXStintStart: number,
+	longestFiveXChainSeconds: number,
+	split1000Elapsed: number,
+	distanceByTheme: { [string]: number },
 	usedUpdrafts: { [string]: boolean },
 	highestSegmentGenerated: number,
 }
@@ -490,6 +510,14 @@ function RunCore.createRun(
 		collectedPickups = {},
 		collectedSkyRings = {},
 		skyBonusesCollected = 0,
+		fuelCellsGrabbed = 0,
+		shieldCellsGrabbed = 0,
+		ricochetsPerformed = 0,
+		waterTowersDestroyed = 0,
+		fiveXStintStart = -1,
+		longestFiveXChainSeconds = 0,
+		split1000Elapsed = 0,
+		distanceByTheme = {},
 		usedUpdrafts = {},
 		highestSegmentGenerated = 0,
 	}
@@ -729,6 +757,19 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		run.chainMultiplier = 1
 	end
 
+	-- FP5 item 240: longest continuous 5x+ Chain stint this run.
+	if run.chainMultiplier >= 5 then
+		if run.fiveXStintStart < 0 then
+			run.fiveXStintStart = run.elapsed
+		end
+		local stint = run.elapsed - run.fiveXStintStart
+		if stint > run.longestFiveXChainSeconds then
+			run.longestFiveXChainSeconds = stint
+		end
+	else
+		run.fiveXStintStart = -1
+	end
+
 	-- Current segment index
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
 	RunCore.ensureSegmentsAhead(run, segIndex, 5)
@@ -888,6 +929,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if inUpdraft or run.updraftBoostRemaining > 0 then
 		local lift = (if inUpdraft then f.UPDRAFT_LIFT_PER_SEC else (f.UPDRAFT_LIFT_PER_SEC * 0.55))
 			* (stats.updraftLiftMult or 1.0)
+			-- FP5 item 241: Low-Gravity Updrafts event (1.0 while off).
+			* LiveEvents.updraftLiftMultForDate(nil)
 		if stats.behaviors.engine_thermal_surge then
 			lift *= 1.2
 		end
@@ -909,6 +952,13 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if flownDelta > 0 then
 		local flownBandId = balance.getDistanceBand(prevDistance).id
 		run.distanceByBand[flownBandId] = (run.distanceByBand[flownBandId] or 0) + flownDelta
+	end
+	-- FP5 item 240: per-theme distance (Personal Records) and the
+	-- fastest 1,000m split stamp (elapsed at the first 1,000m crossing).
+	local flownThemeId = CanyonGenerator.getThemeForSegment(segIndex)
+	run.distanceByTheme[flownThemeId] = (run.distanceByTheme[flownThemeId] or 0) + flownDelta
+	if run.split1000Elapsed == 0 and run.distance >= 1000 then
+		run.split1000Elapsed = run.elapsed
 	end
 
 	-- FP5 item 105: Ablative Plating recharges once per 1,000m travelled
@@ -1294,6 +1344,7 @@ function RunCore.collectPickup(
 	run.lastPickupReignition = false
 	local applied = 0
 	if foundSlot.kind == "fuel" then
+		run.fuelCellsGrabbed += 1
 		local fuelBefore = run.fuel
 		applied = foundSlot.value * run.stats.cellPotencyMult
 		run.fuel = math.min(run.maxFuel, run.fuel + applied)
@@ -1313,6 +1364,7 @@ function RunCore.collectPickup(
 			run.bankedScorePickups += balance.FLIGHT_MECHANICS.CLUTCH_SAVE_RUBBLE
 		end
 	elseif foundSlot.kind == "shield" then
+		run.shieldCellsGrabbed += 1
 		applied = foundSlot.value * run.stats.shieldPotencyMult
 		run.integrity = math.min(run.maxIntegrity, run.integrity + applied)
 	elseif foundSlot.kind == "score" then
@@ -1463,6 +1515,7 @@ function RunCore.reportImpact(
 	local isRicochetOutcome = (outcome.reaction == "deflect" or outcome.reaction == "crack")
 		and (outcome.materialId == "stone" or outcome.materialId == "steel")
 	if isRicochetOutcome then
+		run.ricochetsPerformed += 1
 		local bounceIndex = run.ricochetCount + 1
 		local bankMult, bankText = FlightMechanics.bankReward(bounceIndex)
 		if bankMult > 1 and run.stats.ricochetMaxBounces >= bounceIndex then
@@ -1494,6 +1547,9 @@ function RunCore.reportImpact(
 		run.partsBroken += 1
 		local bp = runtime.parts[brokenId]
 		if bp ~= nil then
+			if bp.spec.variant == "water_tower" then
+				run.waterTowersDestroyed += 1
+			end
 			local m = bp.spec.materialId
 			if m == "glass" then
 				run.glassBroken += 1
@@ -1840,6 +1896,16 @@ function RunCore.settleRun(
 		ablativeRecharges = run.ablativeRecharges,
 		shockwavesRecharged = run.shockwavesRecharged,
 		isTestFlight = run.isTestFlight == true,
+		fuelCellsGrabbed = run.fuelCellsGrabbed,
+		shieldCellsGrabbed = run.shieldCellsGrabbed,
+		skyRingsFlown = run.skyBonusesCollected,
+		ricochetsPerformed = run.ricochetsPerformed,
+		waterTowersDestroyed = run.waterTowersDestroyed,
+		longestFiveXChainSeconds = math.floor(run.longestFiveXChainSeconds * 10 + 0.5) / 10,
+		fastest1000mSplitSeconds = if run.split1000Elapsed > 0
+			then math.floor(run.split1000Elapsed * 10 + 0.5) / 10
+			else 0,
+		distanceByTheme = run.distanceByTheme,
 	}
 end
 

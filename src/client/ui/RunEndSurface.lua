@@ -23,6 +23,7 @@ local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("
 local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local Retention = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Retention"))
 
 local UiTheme = require(script.Parent.UiTheme)
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
@@ -714,7 +715,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	switchTitle.Position = UDim2.fromOffset(5, 4)
 	switchTitle.BackgroundTransparency = 1
 	switchTitle.Font = UiTheme.FONT_DISPLAY
-	switchTitle.Text = "SWITCH TO NORMAL RUN"
+	switchTitle.Text = "BACK TO NORMAL RUNS"
 	switchTitle.TextColor3 = C.TEXT_WHITE
 	switchTitle.TextSize = 12
 	switchTitle.TextScaled = true
@@ -1453,6 +1454,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			end
 
 			flyTitle.Text = "FLY AGAIN"
+			if lastWasCotD and racePodium == nil then
+				-- FP5 item 245: 1-tap Daily Course retry, explicitly labelled.
+				flyTitle.Text = "RETRY DAILY COURSE"
+			end
 			if racePodium ~= nil then
 				headerTitle.Text = "RACE COMPLETE - PODIUM RESULTS!"
 				highlightBadge.Visible = false
@@ -1589,24 +1594,28 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				)
 				milestoneBarFill.Size = UDim2.fromScale(1, 1)
 			else
-				local nextMs = MetaSystem.getNextDistanceMilestone(bestD)
-				if nextMs ~= nil then
+				-- FP5 item 239: always an achievable next rung on the
+				-- 500/1,000/1,750/2,500/4,000/6,000/10,000m ladder (then
+				-- +5,000m steps) — never stuck on one distant cap.
+				local rungNow = Retention.nextMilestoneRung(bestD)
+				local rewardMs = MetaSystem.getNextDistanceMilestone(bestD)
+				if rewardMs ~= nil and rewardMs.target == rungNow then
 					milestoneLbl.Text = string.format(
 						"NEXT MILESTONE: %sm / %sm — %s (+%s RBL)",
 						UiTheme.formatNumber(bestD),
-						UiTheme.formatNumber(nextMs.target),
-						nextMs.name,
-						UiTheme.formatNumber(nextMs.rewardRubble)
+						UiTheme.formatNumber(rungNow),
+						rewardMs.name,
+						UiTheme.formatNumber(rewardMs.rewardRubble)
 					)
-					milestoneBarFill.Size =
-						UDim2.fromScale(math.clamp(bestD / nextMs.target, 0, 1), 1)
 				else
 					milestoneLbl.Text = string.format(
-						"APEX LEGEND: %sm flown — 10,000m+ Club!",
-						UiTheme.formatNumber(bestD)
+						"NEXT MILESTONE: %sm / %sm",
+						UiTheme.formatNumber(bestD),
+						UiTheme.formatNumber(rungNow)
 					)
-					milestoneBarFill.Size = UDim2.fromScale(1, 1)
 				end
+				milestoneBarFill.Size =
+					UDim2.fromScale(math.clamp(bestD / math.max(1, rungNow), 0, 1), 1)
 			end
 
 			-- Fix Pass 4 rows 9/10: 2x THIS RUN shown ONLY on genuinely standout
@@ -1642,7 +1651,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					and res.hasPurchasableUpgrade ~= false
 				)
 			upgradePill.Text = if isFirstEnd then "▼ TAP TO UPGRADE!" else "● UPGRADE READY!"
-			hubSub.Text = if canUpgrade then "Upgrade Ready in Garage!" else "Rocket Garage & Hub"
+			local goalSub = Retention.sessionGoal(profile)
+			hubSub.Text = if canUpgrade
+				then "Upgrade Ready in Garage!"
+				elseif goalSub ~= nil then (goalSub :: Retention.SessionGoal).text
+				else "Rocket Garage & Hub"
 
 			refuelOverlay.Visible = false
 			-- Row 96: always open at the top stats, never auto-scrolled past them.

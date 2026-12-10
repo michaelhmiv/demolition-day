@@ -188,4 +188,40 @@ function Telemetry.logErrorBreadcrumb(player: Player?, operation: string, detail
 	})
 end
 
+-- FP5 item 249: D1/D7 retention cohorts by first-run outcome. Each achieved
+-- outcome logs as its own EconomyEvent row (action = "retention_cohort")
+-- so Session Browser filters can slice D1/D7 by completed_run_1,
+-- bought_upgrade_1, tried_race and tried_daily_course.
+Telemetry.RETENTION_OUTCOMES = {
+	"completed_run_1",
+	"bought_upgrade_1",
+	"tried_race",
+	"tried_daily_course",
+}
+
+function Telemetry.isValidRetentionOutcome(outcome: string): boolean
+	for _, valid in Telemetry.RETENTION_OUTCOMES do
+		if valid == outcome then
+			return true
+		end
+	end
+	return false
+end
+
+function Telemetry.logRetentionOutcome(player: Player?, outcome: string)
+	if not Telemetry.isValidRetentionOutcome(outcome) then
+		return
+	end
+	safeLog(player, Telemetry.EVENTS.ECONOMY_EVENT, 1, {
+		action = "retention_cohort",
+		outcome = outcome,
+	})
+end
+
+function Telemetry.logRetentionCohorts(player: Player?, outcomes: { string })
+	for _, outcome in outcomes do
+		Telemetry.logRetentionOutcome(player, outcome)
+	end
+end
+
 return Telemetry

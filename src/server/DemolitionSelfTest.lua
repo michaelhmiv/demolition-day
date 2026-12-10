@@ -30,6 +30,8 @@ local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
+local Retention = require(Shared:WaitForChild("Retention"))
+local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local FieldBuilder = require(script.Parent.FieldBuilder)
@@ -1217,7 +1219,8 @@ local function checkV24EconomyRebalance2(): SelfTest.CheckResult
 		isFirstRun = false,
 	}
 	local _, cotdTotal, cotdPart = MetaSystem.settleCotD(cotdProfile, "2026-12-09", cotdSummary)
-	if cotdPart ~= 500 or cotdTotal ~= 500 or cotdProfile.Rubble ~= 500 then
+	-- FP5 item 231: 1,200m CotD run pays participation 500 + Bronze medal 150.
+	if cotdPart ~= 500 or cotdTotal ~= 650 or cotdProfile.Rubble ~= 650 then
 		return { name = name, passed = false, detail = "CotD participation reward failed" }
 	end
 
@@ -2920,6 +2923,231 @@ local function checkV25MonetizationFunnel(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 10 (items 226-250): retention loops, contracts, daily course.
+local function checkV25RetentionLoops(): SelfTest.CheckResult
+	local name = "FP5 retention loops (items 226-250)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+	local function makeSummary(overrides: { [string]: any }?): RunCore.RunSummary
+		local base: RunCore.RunSummary = {
+			runId = 1,
+			seed = 55,
+			endReason = "fuel",
+			distance = 800,
+			elapsed = 60,
+			damageDealt = 1000,
+			bankedScorePickups = 0,
+			maxChainMultiplier = 2,
+			partsBroken = 10,
+			glassBroken = 5,
+			woodBroken = 3,
+			stoneBroken = 1,
+			steelBroken = 0,
+			coresDestroyed = 1,
+			explosivesDetonated = 0,
+			tankersDestroyed = 0,
+			depotsDestroyed = 0,
+			updraftsUsed = 0,
+			pickupsCollected = 0,
+			tankerDropsCollected = 0,
+			bestSingleStructurePayout = 100,
+			baseRubble = 100,
+			finalRubble = 100,
+			usedEmergencyRefuel = false,
+			nonQualifying = false,
+			isCotD = false,
+			isFirstRun = false,
+		}
+		if overrides ~= nil then
+			local raw = base :: { [string]: any }
+			for k, v in overrides do
+				raw[k] = v
+			end
+		end
+		return base
+	end
+
+	-- Items 226/227: pool size + fresh tier span.
+	if not (#balance.CONTRACTS.TEMPLATES >= 18) then
+		return fail("contract pool under 18")
+	end
+	local fresh = ProfileCore.defaultData()
+	MetaSystem.ensureActiveContracts(fresh, 17)
+	local seen: { [string]: boolean } = {}
+	for _, c in fresh.ActiveContracts do
+		local contract = c :: { [string]: any }
+		local tier = contract.difficulty
+		if type(tier) ~= "string" then
+			for _, tmpl in balance.CONTRACTS.TEMPLATES do
+				if tmpl.id == contract.id then
+					tier = tmpl.difficulty
+				end
+			end
+		end
+		if type(tier) == "string" then
+			seen[tier :: string] = true
+		end
+	end
+	if not (seen.easy and seen.medium and seen.stretch) then
+		return fail("fresh contracts do not span all tiers")
+	end
+
+	-- Item 228: weekly mega pays once with the crate cosmetic.
+	local wm = ProfileCore.defaultData()
+	local wmDone1 =
+		MetaSystem.applyWeeklyMegaContract(wm, makeSummary({ partsBroken = 300 }), "2026-12-09")
+	if wmDone1 then
+		return fail("weekly mega completed early")
+	end
+	local wmDone2, wmReward, wmCrate =
+		MetaSystem.applyWeeklyMegaContract(wm, makeSummary({ partsBroken = 250 }), "2026-12-09")
+	if not wmDone2 or wmReward ~= 2500 or wmCrate ~= "weekly_mega_ember" then
+		return fail("weekly mega payout/crate mismatch")
+	end
+
+	-- Item 229: login grace keeps the streak across one missed day.
+	local lp = ProfileCore.defaultData()
+	MetaSystem.claimDailyLogin(lp, "2026-12-09")
+	MetaSystem.claimDailyLogin(lp, "2026-12-10")
+	local _okL, _rL, grant3 = MetaSystem.claimDailyLogin(lp, "2026-12-12")
+	if grant3 == nil or grant3.day ~= 3 or grant3.graceUsed ~= true then
+		return fail("login grace did not keep the streak")
+	end
+
+	-- Items 231/246: medals pay once per day; day-3 streak badge fires.
+	local mp = ProfileCore.defaultData()
+	local _sA, totalA = MetaSystem.settleCotD(
+		mp,
+		"2026-12-09",
+		makeSummary({ isCotD = true, distance = 1200, damageDealt = 1000 })
+	)
+	if totalA ~= 650 then
+		return fail("bronze medal + participation total mismatch")
+	end
+	MetaSystem.settleCotD(
+		mp,
+		"2026-12-10",
+		makeSummary({ isCotD = true, distance = 100, damageDealt = 0 })
+	)
+	local _sB, _tB, _pB, _thB, _mB, _dB, streakBadge = MetaSystem.settleCotD(
+		mp,
+		"2026-12-11",
+		makeSummary({ isCotD = true, distance = 100, damageDealt = 0 })
+	)
+	if not streakBadge then
+		return fail("cotd streak badge did not fire on day 3")
+	end
+
+	-- Item 233: comeback boost after 3 days away.
+	local cb = ProfileCore.defaultData()
+	cb.LifetimeRuns = 5
+	MetaSystem.stampLastSeen(cb, 1700000000)
+	local cbGranted = MetaSystem.claimComebackBonus(cb, 1700000000 + 259200)
+	if not cbGranted then
+		return fail("comeback bonus not granted at 3 days")
+	end
+
+	-- Item 235: whats new gift pays exactly once per version.
+	local wn = ProfileCore.defaultData()
+	local wnOk, _wnR, wnAmt = MetaSystem.claimWhatsNewGift(wn)
+	if not wnOk or wnAmt ~= 100 or Retention.whatsNewCard(wn) ~= nil then
+		return fail("whats new gift/card mismatch")
+	end
+
+	-- Item 236: badge earned rules.
+	local bp = ProfileCore.defaultData()
+	bp.LifetimeRuns = 1
+	bp.BestDistance = 1000
+	if
+		not Retention.badgeEarned(bp, "first_flight") or not Retention.badgeEarned(bp, "pilot_1000")
+	then
+		return fail("badge earned rules mismatch")
+	end
+	if Retention.badgeEarned(bp, "legend_5000") then
+		return fail("legend badge earned early")
+	end
+
+	-- Item 237: group perk needs the server verdict.
+	local gp = ProfileCore.defaultData()
+	local gpNo = MetaSystem.claimGroupPerk(gp, false)
+	local gpYes = MetaSystem.claimGroupPerk(gp, true)
+	if gpNo or not gpYes then
+		return fail("group perk gating mismatch")
+	end
+
+	-- Item 239: ladder never sticks at the top rung.
+	if
+		Retention.nextMilestoneRung(10000) ~= 15000
+		or Retention.nextMilestoneRung(20000) ~= 25000
+	then
+		return fail("next milestone ladder sticks")
+	end
+
+	-- Item 240: personal records land from a qualifying summary.
+	local rp = ProfileCore.defaultData()
+	rp.ContractsEconomyRescaled = true
+	MetaSystem.applyRunSummary(
+		rp,
+		makeSummary({
+			distance = 2000,
+			distanceByTheme = { suburbia = 800 },
+			longestFiveXChainSeconds = 12.5,
+			fastest1000mSplitSeconds = 20.5,
+		}),
+		"2026-12-09"
+	)
+	local themeBests = rp.ThemeBestDistances :: { [string]: number }
+	if themeBests.suburbia ~= 800 or rp.LongestFiveXChainSeconds ~= 12.5 then
+		return fail("personal records not recorded")
+	end
+
+	-- Items 241-243: live events + prestaged updates ship disabled.
+	if #LiveEvents.activeEvents("2026-12-09") ~= 0 then
+		return fail("a live event shipped enabled")
+	end
+	if LiveEvents.update1Enabled() or LiveEvents.update2Enabled() then
+		return fail("a prestaged update shipped enabled")
+	end
+
+	-- Item 247: friend-beat toast rule uses the last-join baseline.
+	local fp = ProfileCore.defaultData()
+	fp.BestDistance = 1000
+	fp.LastSeenBestDistance = 1000
+	if Retention.friendBeatToast(fp, "Ace", 1500) == nil then
+		return fail("friend beat toast missing")
+	end
+	if Retention.friendBeatToast(fp, "Ace", 900) ~= nil then
+		return fail("friend beat toast fired for a slower friend")
+	end
+
+	-- Item 248: redeem expiry + cosmetic grant.
+	local codeProf = ProfileCore.defaultData()
+	local expOk, expReason = MetaSystem.tryRedeemCode(codeProf, "VOLCANO21", "2027-07-01", {})
+	if expOk or expReason ~= "code_expired" then
+		return fail("expired code not refused")
+	end
+	local cosOk = MetaSystem.tryRedeemCode(codeProf, "VOLCANO21", "2027-06-30", {})
+	if not cosOk then
+		return fail("unexpired cosmetic code refused")
+	end
+
+	-- Item 249: cohort outcomes resolve from profile flags.
+	local outcomes = Retention.cohortOutcomes({
+		HasCompletedFirstRun = true,
+		TriedDailyCourse = true,
+	})
+	if #outcomes ~= 2 then
+		return fail("cohort outcomes mismatch")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "contracts tiers + weekly mega + login grace + medals/streak + comeback + whatsnew + badges + group + ladder + records + liveevents/prestage + friend toast + redeem expiry + cohorts verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -2945,6 +3173,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24LaunchReadiness)
 	-- FP5 Section 9 (items 201-225): monetization funnel integrity.
 	SelfTest.RegisterCheck(checkV25MonetizationFunnel)
+	-- FP5 Section 10 (items 226-250): retention loops.
+	SelfTest.RegisterCheck(checkV25RetentionLoops)
 end
 
 return DemolitionSelfTest

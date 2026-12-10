@@ -59,6 +59,35 @@ local TRACK_LINE_IDS = {
 	"air_brake",
 }
 
+-- FP5 item 227: contract difficulty tiers by template id, mirroring
+-- balance.CONTRACTS.TEMPLATES (kept local like TRACK_LINE_IDS above).
+-- Repair stamps legacy unstamped contracts so the tier-span logic in
+-- MetaSystem treats saved contracts like freshly issued ones.
+local CONTRACT_TIER_BY_ID: { [string]: string } = {
+	glass = "easy",
+	shatter_glass_30 = "easy",
+	chain_3x = "medium",
+	use_updraft_2 = "stretch",
+	grab_fuel_6 = "easy",
+	grab_shield_4 = "easy",
+	break_wood_15 = "medium",
+	tanker_drops_2 = "medium",
+	detonate_explosives_2 = "medium",
+	ride_updraft_4 = "medium",
+	ricochets_3 = "medium",
+	crack_stone_10 = "medium",
+	destroy_depots_2 = "medium",
+	chain_5x = "stretch",
+	fly_distance_1500 = "stretch",
+	fly_distance_2500 = "stretch",
+	finish_race_1 = "stretch",
+	smash_cores_2 = "stretch",
+	smash_water_towers_3 = "stretch",
+	domino_collapses_2 = "stretch",
+	sky_rings_5 = "stretch",
+	demolish_structures_60 = "stretch",
+}
+
 -- FP4 rows 39/40: valid Rocket Specialization Core ids (empty = none).
 local SPECIALIZATION_IDS = {
 	marathon = true,
@@ -100,6 +129,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 55,
 			title = "Shatter 25 Glass Panels",
+			difficulty = "easy",
 		},
 		{
 			id = "chain_3x",
@@ -108,6 +138,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 70,
 			title = "Reach a 3x Destruction Chain",
+			difficulty = "medium",
 		},
 		{
 			id = "use_updraft_2",
@@ -116,6 +147,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 60,
 			title = "Ride 2 Thermal Updrafts",
+			difficulty = "stretch",
 		},
 	}
 end
@@ -198,6 +230,36 @@ function ProfileCore.defaultData(): ProfileData
 		SupportedCreator = "",
 		FirstCondemnBundleClaimed = false,
 		RedeemedCodes = {},
+		-- FP5 Section 10 retention fields (items 226-250).
+		ShowPBGhost = false,
+		PBGhostWaypoints = {},
+		PBGhostBestDistance = 0,
+		ThemeBestDistances = {},
+		LongestFiveXChainSeconds = 0,
+		Fastest1000mSplitSeconds = 0,
+		WeeklyMegaProgress = 0,
+		WeeklyMegaWeek = "",
+		WeeklyMegaClaimed = false,
+		CotDMedalsClaimed = {},
+		CotDStreakDays = 0,
+		CotDStreakLastDate = "",
+		CotDStreakBadgeAwarded = false,
+		CotDGoldEver = false,
+		LastSeenEpoch = 0,
+		LastSeenBestDistance = 0,
+		FriendBeatNotifiedBest = 0,
+		FriendBeatNotifiedUserId = 0,
+		PendingFriendBeatToast = "",
+		WhatsNewSeenVersion = "",
+		GroupPerkClaimed = false,
+		LikeGoalReached = false,
+		LikeGoalCount = 0,
+		AwardedBadges = {},
+		FrenzyHeroEarned = false,
+		FirstUpgradeBought = false,
+		TriedRace = false,
+		TriedDailyCourse = false,
+		FirstSeenDate = "",
 		-- v2.3 retention & contracts fields (Rows 87, 88, 236, 237)
 		DailyLoginStreak = 0,
 		LastDailyLoginDate = "",
@@ -289,6 +351,95 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
 	data.LifetimeBestChainMultiplier =
 		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
+	-- FP5 Section 10 fields survive repair sanitized (bounded sizes).
+	data.ShowPBGhost = data.ShowPBGhost == true
+	data.PBGhostBestDistance = math.max(0, math.floor(data.PBGhostBestDistance))
+	if type(data.PBGhostWaypoints) ~= "table" then
+		data.PBGhostWaypoints = {}
+	else
+		local cleanGhost: { any } = {}
+		for _, wp in data.PBGhostWaypoints do
+			if
+				type(wp) == "table"
+				and isFinite(wp.t)
+				and isFinite(wp.x)
+				and isFinite(wp.y)
+				and isFinite(wp.z)
+			then
+				table.insert(cleanGhost, { t = wp.t, x = wp.x, y = wp.y, z = wp.z })
+			end
+			if #cleanGhost >= 600 then
+				break
+			end
+		end
+		data.PBGhostWaypoints = cleanGhost
+	end
+	if type(data.ThemeBestDistances) ~= "table" then
+		data.ThemeBestDistances = {}
+	else
+		local cleanThemes: { [string]: number } = {}
+		for themeId, dist in data.ThemeBestDistances do
+			if type(themeId) == "string" and isFinite(dist) then
+				cleanThemes[themeId] = math.max(0, math.floor(dist))
+			end
+		end
+		data.ThemeBestDistances = cleanThemes
+	end
+	data.LongestFiveXChainSeconds = math.max(0, data.LongestFiveXChainSeconds)
+	data.Fastest1000mSplitSeconds = math.max(0, data.Fastest1000mSplitSeconds)
+	data.WeeklyMegaProgress = math.max(0, math.floor(data.WeeklyMegaProgress))
+	if type(data.WeeklyMegaWeek) ~= "string" then
+		data.WeeklyMegaWeek = ""
+	end
+	data.WeeklyMegaClaimed = data.WeeklyMegaClaimed == true
+	if type(data.CotDMedalsClaimed) ~= "table" then
+		data.CotDMedalsClaimed = {}
+	else
+		local cleanMedals: { [string]: boolean } = {}
+		for medalId, claimed in data.CotDMedalsClaimed do
+			if type(medalId) == "string" and claimed == true then
+				cleanMedals[medalId] = true
+			end
+		end
+		data.CotDMedalsClaimed = cleanMedals
+	end
+	data.CotDStreakDays = math.clamp(math.floor(data.CotDStreakDays), 0, 366)
+	if type(data.CotDStreakLastDate) ~= "string" then
+		data.CotDStreakLastDate = ""
+	end
+	data.CotDStreakBadgeAwarded = data.CotDStreakBadgeAwarded == true
+	data.CotDGoldEver = data.CotDGoldEver == true
+	data.LastSeenEpoch = math.max(0, math.floor(data.LastSeenEpoch))
+	data.LastSeenBestDistance = math.max(0, math.floor(data.LastSeenBestDistance))
+	data.FriendBeatNotifiedBest = math.max(0, math.floor(data.FriendBeatNotifiedBest))
+	data.FriendBeatNotifiedUserId = math.floor(data.FriendBeatNotifiedUserId)
+	if type(data.PendingFriendBeatToast) ~= "string" then
+		data.PendingFriendBeatToast = ""
+	end
+	if type(data.WhatsNewSeenVersion) ~= "string" then
+		data.WhatsNewSeenVersion = ""
+	end
+	data.GroupPerkClaimed = data.GroupPerkClaimed == true
+	data.LikeGoalReached = data.LikeGoalReached == true
+	data.LikeGoalCount = math.max(0, math.floor(data.LikeGoalCount))
+	if type(data.AwardedBadges) ~= "table" then
+		data.AwardedBadges = {}
+	else
+		local cleanBadges: { [string]: boolean } = {}
+		for badgeKey, awarded in data.AwardedBadges do
+			if type(badgeKey) == "string" and awarded == true then
+				cleanBadges[badgeKey] = true
+			end
+		end
+		data.AwardedBadges = cleanBadges
+	end
+	data.FrenzyHeroEarned = data.FrenzyHeroEarned == true
+	data.FirstUpgradeBought = data.FirstUpgradeBought == true
+	data.TriedRace = data.TriedRace == true
+	data.TriedDailyCourse = data.TriedDailyCourse == true
+	if type(data.FirstSeenDate) ~= "string" then
+		data.FirstSeenDate = ""
+	end
 	-- FP5 items 176-199: new cosmetic fields survive repair sanitized.
 	data.LifetimeGlassBroken = math.max(0, math.floor(data.LifetimeGlassBroken))
 	data.RandomizeCosmetics = data.RandomizeCosmetics == true
@@ -404,6 +555,17 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	-- Repair ActiveContracts (always 3 active)
 	if type(data.ActiveContracts) ~= "table" or #data.ActiveContracts < 3 then
 		data.ActiveContracts = defaultContracts()
+	end
+	-- FP5 item 227: stamp legacy unstamped contracts from the tier map.
+	for _, c in data.ActiveContracts do
+		if type(c) == "table" and type(c.id) == "string" then
+			if type(c.difficulty) ~= "string" or c.difficulty == "" then
+				local tier227 = CONTRACT_TIER_BY_ID[c.id]
+				if tier227 ~= nil then
+					c.difficulty = tier227
+				end
+			end
+		end
 	end
 
 	-- FP5 item 214: repair the receipt ring (strings only, deduped, capped

@@ -959,6 +959,11 @@ balance.CONTRACTS = {
 	PROG_CAP = 4.2,
 	CONDEMN_PER_LEVEL = 0.9,
 	MAX_TIER_SCALE = 27,
+	-- FP5 items 226/227: 22-template pool across three difficulty tiers.
+	-- The active set always spans easy (Slot 1, ~1 run) / medium (Slot 2,
+	-- ~2-3 runs) / stretch (Slot 3, ~3-5 runs or 1 Race); MetaSystem
+	-- enforces the span on issue, completion refill and reroll.
+	TIER_ORDER = { "easy", "medium", "stretch" },
 	TEMPLATES = {
 		{
 			id = "shatter_glass_25",
@@ -966,6 +971,15 @@ balance.CONTRACTS = {
 			target = 25,
 			rewardRubble = 55,
 			title = "Shatter 25 Glass Panels",
+			difficulty = "easy",
+		},
+		{
+			id = "shatter_glass_30",
+			metric = "glass_broken",
+			target = 30,
+			rewardRubble = 65,
+			title = "Shatter 30 Glass Panels",
+			difficulty = "easy",
 		},
 		{
 			id = "chain_3x",
@@ -973,13 +987,7 @@ balance.CONTRACTS = {
 			target = 3,
 			rewardRubble = 70,
 			title = "Reach a 3x Destruction Chain",
-		},
-		{
-			id = "chain_5x",
-			metric = "max_chain_mult",
-			target = 5,
-			rewardRubble = 150,
-			title = "Hit a 5x Destruction Chain",
+			difficulty = "medium",
 		},
 		{
 			id = "use_updraft_2",
@@ -987,20 +995,23 @@ balance.CONTRACTS = {
 			target = 2,
 			rewardRubble = 60,
 			title = "Ride 2 Thermal Updrafts",
+			difficulty = "stretch",
 		},
 		{
-			id = "detonate_explosives_2",
-			metric = "explosives_detonated",
-			target = 2,
-			rewardRubble = 85,
-			title = "Detonate 2 Propane Depots",
+			id = "grab_fuel_6",
+			metric = "fuel_cells_grabbed",
+			target = 6,
+			rewardRubble = 65,
+			title = "Grab 6 Fuel Cells",
+			difficulty = "easy",
 		},
 		{
-			id = "tanker_drops_2",
-			metric = "tankers_destroyed",
-			target = 2,
-			rewardRubble = 95,
-			title = "Destroy 2 Fuel Tankers",
+			id = "grab_shield_4",
+			metric = "shield_cells_grabbed",
+			target = 4,
+			rewardRubble = 65,
+			title = "Grab 4 Shield Cells",
+			difficulty = "easy",
 		},
 		{
 			id = "break_wood_15",
@@ -1008,20 +1019,63 @@ balance.CONTRACTS = {
 			target = 15,
 			rewardRubble = 75,
 			title = "Smash 15 Wood Frames",
+			difficulty = "medium",
 		},
 		{
-			id = "smash_cores_2",
-			metric = "cores_destroyed",
+			id = "tanker_drops_2",
+			metric = "tankers_destroyed",
 			target = 2,
-			rewardRubble = 120,
-			title = "Destroy 2 High-Value Cores",
+			rewardRubble = 95,
+			title = "Destroy 2 Fuel Tankers",
+			difficulty = "medium",
 		},
 		{
-			id = "finish_race_1",
-			metric = "races_finished",
-			target = 1,
-			rewardRubble = 80,
-			title = "Finish 1 FFA or 2v2 Race",
+			id = "detonate_explosives_2",
+			metric = "explosives_detonated",
+			target = 2,
+			rewardRubble = 85,
+			title = "Detonate 2 Propane Depots",
+			difficulty = "medium",
+		},
+		{
+			id = "ride_updraft_4",
+			metric = "updrafts_used",
+			target = 4,
+			rewardRubble = 85,
+			title = "Ride 4 Thermal Updrafts",
+			difficulty = "medium",
+		},
+		{
+			id = "ricochets_3",
+			metric = "ricochets_performed",
+			target = 3,
+			rewardRubble = 90,
+			title = "Perform 3 Ricochets",
+			difficulty = "medium",
+		},
+		{
+			id = "crack_stone_10",
+			metric = "stone_broken",
+			target = 10,
+			rewardRubble = 95,
+			title = "Crack 10 Stone Panels",
+			difficulty = "medium",
+		},
+		{
+			id = "destroy_depots_2",
+			metric = "depots_destroyed",
+			target = 2,
+			rewardRubble = 90,
+			title = "Destroy 2 Shield Depots",
+			difficulty = "medium",
+		},
+		{
+			id = "chain_5x",
+			metric = "max_chain_mult",
+			target = 5,
+			rewardRubble = 150,
+			title = "Hit a 5x Destruction Chain",
+			difficulty = "stretch",
 		},
 		{
 			id = "fly_distance_1500",
@@ -1029,6 +1083,63 @@ balance.CONTRACTS = {
 			target = 1500,
 			rewardRubble = 90,
 			title = "Fly 1,500m in One Run",
+			difficulty = "stretch",
+		},
+		{
+			id = "fly_distance_2500",
+			metric = "single_run_distance",
+			target = 2500,
+			rewardRubble = 150,
+			title = "Fly 2,500m in One Run",
+			difficulty = "stretch",
+		},
+		{
+			id = "finish_race_1",
+			metric = "races_finished",
+			target = 1,
+			rewardRubble = 80,
+			title = "Finish 1 FFA or 2v2 Race",
+			difficulty = "stretch",
+		},
+		{
+			id = "smash_cores_2",
+			metric = "cores_destroyed",
+			target = 2,
+			rewardRubble = 120,
+			title = "Destroy 2 High-Value Cores",
+			difficulty = "stretch",
+		},
+		{
+			id = "smash_water_towers_3",
+			metric = "water_towers_destroyed",
+			target = 3,
+			rewardRubble = 150,
+			title = "Smash 3 Water Towers",
+			difficulty = "stretch",
+		},
+		{
+			id = "domino_collapses_2",
+			metric = "domino_collapses",
+			target = 2,
+			rewardRubble = 140,
+			title = "Trigger 2 Domino Collapses",
+			difficulty = "stretch",
+		},
+		{
+			id = "sky_rings_5",
+			metric = "sky_rings_flown",
+			target = 5,
+			rewardRubble = 145,
+			title = "Fly through 5 Sky Rings",
+			difficulty = "stretch",
+		},
+		{
+			id = "demolish_structures_60",
+			metric = "parts_broken",
+			target = 60,
+			rewardRubble = 150,
+			title = "Demolish 60 Structures",
+			difficulty = "stretch",
 		},
 	},
 }
@@ -1048,6 +1159,80 @@ balance.COTD = {
 -- of each UTC day pays an extra amount equal to that run's payout (2x total).
 balance.FIRST_WIN_OF_DAY = {
 	MULTIPLIER = 2.0,
+}
+
+-- FP5 item 231: Bronze / Silver / Gold Daily Course target medals. Each
+-- medal pays once per UTC day the first time today's best crosses it;
+-- Gold also grants the daily flair. Participation pay (above) is separate.
+balance.COTD_MEDALS = {
+	{ id = "bronze", name = "Bronze", distance = 1000, rubble = 150 },
+	{ id = "silver", name = "Silver", distance = 2000, rubble = 400 },
+	{ id = "gold", name = "Gold", distance = 3500, rubble = 900, flairId = "flair_cotd_gold" },
+}
+
+-- FP5 Section 10 (items 226-250): retention loops, Weekly Mega-Contract,
+-- login-streak grace, comeback boost, What's New gift, group perk, the
+-- like goal, the next-milestone ladder, native badge defs (badgeId = 0
+-- placeholders until Creator Hub creation), and the Fly-Again budget.
+-- Pure rules live in Retention.lua / LiveEvents.lua; MetaSystem, GameCore,
+-- GameServer and the client surfaces read these single-source values.
+balance.RETENTION_FP5 = {
+	WEEKLY_MEGA = {
+		ID = "weekly_mega_structures",
+		TITLE = "Demolish 500 Structures This Week",
+		METRIC = "parts_broken",
+		TARGET = 500,
+		REWARD_RUBBLE = 2500,
+		CRATE_POOL = {
+			{ slot = "skin", id = "weekly_mega_ember" },
+			{ slot = "trail", id = "weekly_mega_flame" },
+		},
+	},
+	LOGIN_GRACE_MISSED_DAYS = 1, -- item 229: one missed calendar day keeps the streak (24h+ buffer)
+	COMEBACK = {
+		MIN_ABSENCE_SECONDS = 259200, -- item 233: 3 days away
+		BOOST_SECONDS = 600, -- item 233: free 10-minute 2x Rubble boost
+	},
+	WHATS_NEW = {
+		VERSION = "2.5.0",
+		GIFT_RUBBLE = 100,
+		BULLETS = {
+			"22 Demolition Contracts across Easy / Medium / Stretch tiers!",
+			"Daily Course Medals: Bronze, Silver & Gold targets every day!",
+			"Weekly Mega-Contract + Personal Best Ghost racing!",
+		},
+	},
+	GROUP_PERK = {
+		GROUP_ID = 0, -- placeholder until Creator Hub group setup (item 237)
+		GROUP_NAME = "Railside Studio",
+		DECAL_ID = "railside_studio",
+	},
+	LIKE_GOAL = {
+		GOAL = 1000,
+		REWARD_CODE = "LIKEGOAL1000",
+		REWARD_RUBBLE = 250,
+	},
+	NEXT_MILESTONE_LADDER = { 500, 1000, 1750, 2500, 4000, 6000, 10000 }, -- item 239
+	NEXT_MILESTONE_STEP_BEYOND = 5000, -- item 239: ladder keeps stretching past 10,000m
+	FLY_AGAIN_BUDGET_SECONDS = 1.2, -- item 250: Run-End -> Fly Again total budget
+	-- Item 236: 10 native BadgeService badges (badgeId = 0 until the
+	-- Creator Hub badge creation step; the code-side award path is wired).
+	BADGES = {
+		{ id = "first_flight", name = "First Flight", badgeId = 0 },
+		{ id = "first_upgrade", name = "First Upgrade", badgeId = 0 },
+		{ id = "chain_5x_master", name = "5x Chain Master", badgeId = 0 },
+		{ id = "pilot_1000", name = "1,000m Pilot", badgeId = 0 },
+		{ id = "legend_5000", name = "5,000m Legend", badgeId = 0 },
+		{ id = "first_race_win", name = "First Race Win", badgeId = 0 },
+		{ id = "first_condemn", name = "First Condemn", badgeId = 0 },
+		{ id = "core_destroyer", name = "Core Destroyer", badgeId = 0 },
+		{ id = "daily_gold", name = "Daily Course Gold", badgeId = 0 },
+		{ id = "frenzy_hero", name = "Server Frenzy Hero", badgeId = 0 },
+		-- Item 246: small daily Participation Streak badge (3 CotD days).
+		{ id = "cotd_streak_3", name = "Daily Streak x3", badgeId = 0 },
+	},
+	COTD_STREAK_BADGE_DAYS = 3, -- item 246
+	COTD_STREAK_BADGE_RUBBLE = 150, -- item 246: one-time burst with the badge
 }
 
 -- FP4 Section 3 (rows 56-90): Shared-Course Multiplayer Races overhaul.
@@ -1894,13 +2079,60 @@ balance.CREATOR_CODE = {
 	RUBBLE = 100,
 }
 
+-- FP5 item 248: codes carry an optional expiry date ("" = never), a
+-- global max-redemption cap (0 = unlimited; counted in GameCore core
+-- state), and may grant a cosmetic in ANY slot, not just Rubble.
 balance.REDEEM_CODES = {
 	-- FP4 row 202: launch codes for the experience description / socials.
-	LAUNCH = { rubble = 100, cosmeticSlot = nil, cosmeticId = nil },
-	ROCKET = { rubble = 150, cosmeticSlot = nil, cosmeticId = nil },
-	DEMOLISH = { rubble = 250, cosmeticSlot = nil, cosmeticId = nil },
-	ROCKETDAY = { rubble = 120, cosmeticSlot = nil, cosmeticId = nil },
-	DEMOLISH21 = { rubble = 200, cosmeticSlot = "trail", cosmeticId = "embers" },
+	LAUNCH = {
+		rubble = 100,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
+	ROCKET = {
+		rubble = 150,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
+	DEMOLISH = {
+		rubble = 250,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
+	ROCKETDAY = {
+		rubble = 120,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
+	DEMOLISH21 = {
+		rubble = 200,
+		cosmeticSlot = "trail",
+		cosmeticId = "embers",
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
+	VOLCANO21 = {
+		rubble = 200,
+		cosmeticSlot = "skin",
+		cosmeticId = "magma_lava",
+		expiresAt = "2027-06-30",
+		maxRedemptions = 0,
+	},
+	LIKEGOAL1000 = {
+		rubble = 250,
+		cosmeticSlot = nil,
+		cosmeticId = nil,
+		expiresAt = "",
+		maxRedemptions = 0,
+	},
 }
 
 -- Pre-built live-ops updates (BRIEF §6.10: first two pre-built before launch)

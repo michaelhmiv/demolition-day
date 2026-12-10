@@ -1200,6 +1200,13 @@ CosmeticShop.DECAL_VISUALS = {
 		rgb = { 246, 196, 24 },
 		accentRgb = { 24, 26, 32 },
 	},
+	-- FP5 item 237: free Railside Studio group-perk nose-art decal.
+	railside_studio = {
+		cosmeticId = "railside_studio",
+		kind = "band",
+		rgb = { 64, 170, 220 },
+		accentRgb = { 246, 196, 24 },
+	},
 } :: { [string]: DecalVisualDef }
 
 function CosmeticShop.decalVisual(decalId: string): DecalVisualDef?

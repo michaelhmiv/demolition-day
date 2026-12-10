@@ -29,6 +29,8 @@ local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
+local Retention = require(Shared:WaitForChild("Retention"))
+local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -43,6 +45,10 @@ export type HubCallbacks = {
 	onSpectate: (number) -> (),
 	onRedeemCode: ((string) -> ())?,
 	onClaimDailyLogin: (() -> ())?,
+	-- FP5 items 232/235/237: PB ghost toggle, What's New gift, group perk.
+	onTogglePBGhost: ((boolean) -> ())?,
+	onClaimWhatsNewGift: (() -> ())?,
+	onClaimGroupPerk: (() -> ())?,
 	onRerollContract: ((number) -> ())?,
 	onEquipCosmetic: ((string, string) -> ())?,
 	onBuyRubbleSink: ((string) -> ())?,
@@ -162,6 +168,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local lastPreviewDragX = 0
 	local shopFilterMode = "all"
 	local contractsTab = "contracts"
+	local loginPopupShown = false
 	local dailyRewardClaimedDate = ""
 	local _ = dailyRewardClaimedDate
 
@@ -315,6 +322,121 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		end
 	end)
 
+	-- FP5 item 234: Event / Update Countdown signage pill.
+	local updateCountdownLbl = Instance.new("TextLabel")
+	updateCountdownLbl.Name = "UpdateCountdownSign"
+	updateCountdownLbl.Size = UDim2.fromOffset(320, 24)
+	updateCountdownLbl.AnchorPoint = Vector2.new(0.5, 0)
+	updateCountdownLbl.Position = UDim2.new(0.5, 0, 0, topInset + 122)
+	updateCountdownLbl.BackgroundColor3 = Color3.fromRGB(52, 36, 10)
+	updateCountdownLbl.BackgroundTransparency = 0.15
+	updateCountdownLbl.Font = UiTheme.FONT_DISPLAY
+	updateCountdownLbl.Text = Retention.updateCountdownText(os.date("!%Y-%m-%d"))
+	updateCountdownLbl.TextColor3 = C.GOLD
+	updateCountdownLbl.TextSize = 12
+	updateCountdownLbl.TextScaled = true
+	updateCountdownLbl.ZIndex = 8
+	updateCountdownLbl.Parent = root
+	UiTheme.addCorner(updateCountdownLbl, 8)
+	UiTheme.addStroke(updateCountdownLbl, C.GOLD, 1.5)
+	UiTheme.addTextStroke(updateCountdownLbl, 1.5)
+
+	-- FP5 item 244: Session Goal nudge (shown when one upgrade from a tier).
+	local sessionGoalLbl = Instance.new("TextLabel")
+	sessionGoalLbl.Name = "SessionGoalNudge"
+	sessionGoalLbl.Size = UDim2.fromOffset(320, 24)
+	sessionGoalLbl.AnchorPoint = Vector2.new(0.5, 0)
+	sessionGoalLbl.Position = UDim2.new(0.5, 0, 0, topInset + 150)
+	sessionGoalLbl.BackgroundColor3 = Color3.fromRGB(16, 44, 52)
+	sessionGoalLbl.BackgroundTransparency = 0.15
+	sessionGoalLbl.Font = UiTheme.FONT_DISPLAY
+	sessionGoalLbl.Text = ""
+	sessionGoalLbl.TextColor3 = C.CYAN
+	sessionGoalLbl.TextSize = 12
+	sessionGoalLbl.TextScaled = true
+	sessionGoalLbl.Visible = false
+	sessionGoalLbl.ZIndex = 8
+	sessionGoalLbl.Parent = root
+	UiTheme.addCorner(sessionGoalLbl, 8)
+	UiTheme.addStroke(sessionGoalLbl, C.CYAN, 1.5)
+	UiTheme.addTextStroke(sessionGoalLbl, 1.5)
+
+	-- FP5 item 229: 7-Day Login Streak popup (first daily join, once per
+	-- session). Tiles rebuild from Retention.loginStreakTiles on show.
+	local loginPopup = Instance.new("Frame")
+	loginPopup.Name = "LoginStreakPopup"
+	loginPopup.Size = UDim2.fromOffset(360, 210)
+	loginPopup.AnchorPoint = Vector2.new(0.5, 0.5)
+	loginPopup.Position = UDim2.fromScale(0.5, 0.42)
+	loginPopup.BackgroundColor3 = C.PANEL_NAVY
+	loginPopup.Visible = false
+	loginPopup.ZIndex = 40
+	loginPopup.Parent = root
+	UiTheme.styleCard(loginPopup, C.GOLD, 14, 2)
+	local loginPopupTitle = Instance.new("TextLabel")
+	loginPopupTitle.Size = UDim2.new(1, -20, 0, 26)
+	loginPopupTitle.Position = UDim2.fromOffset(10, 8)
+	loginPopupTitle.BackgroundTransparency = 1
+	loginPopupTitle.Font = UiTheme.FONT_ARCADE
+	loginPopupTitle.Text = "7-DAY LOGIN STREAK!"
+	loginPopupTitle.TextColor3 = C.GOLD
+	loginPopupTitle.TextSize = 18
+	loginPopupTitle.TextScaled = true
+	loginPopupTitle.ZIndex = 41
+	loginPopupTitle.Parent = loginPopup
+	UiTheme.addTextStroke(loginPopupTitle, 2)
+	local loginTilesRow = Instance.new("Frame")
+	loginTilesRow.Size = UDim2.new(1, -20, 0, 58)
+	loginTilesRow.Position = UDim2.fromOffset(10, 42)
+	loginTilesRow.BackgroundTransparency = 1
+	loginTilesRow.ZIndex = 41
+	loginTilesRow.Parent = loginPopup
+	local loginTilesLayout = Instance.new("UIListLayout")
+	loginTilesLayout.FillDirection = Enum.FillDirection.Horizontal
+	loginTilesLayout.Padding = UDim.new(0, 4)
+	loginTilesLayout.Parent = loginTilesRow
+	local loginPopupSub = Instance.new("TextLabel")
+	loginPopupSub.Size = UDim2.new(1, -20, 0, 30)
+	loginPopupSub.Position = UDim2.fromOffset(10, 106)
+	loginPopupSub.BackgroundTransparency = 1
+	loginPopupSub.Font = UiTheme.FONT_BOLD
+	loginPopupSub.Text = "Day 7 unlocks the exclusive APEX CARBON skin!"
+	loginPopupSub.TextColor3 = C.TEXT_MUTED
+	loginPopupSub.TextSize = 12
+	loginPopupSub.TextWrapped = true
+	loginPopupSub.ZIndex = 41
+	loginPopupSub.Parent = loginPopup
+	local loginClaimBtn = Instance.new("TextButton")
+	loginClaimBtn.Name = "LoginStreakClaimButton"
+	loginClaimBtn.Size = UDim2.new(0.58, -8, 0, 42)
+	loginClaimBtn.Position = UDim2.fromOffset(10, 144)
+	loginClaimBtn.Font = UiTheme.FONT_ARCADE
+	loginClaimBtn.Text = "CLAIM TODAY!"
+	loginClaimBtn.TextColor3 = C.TEXT_DARK
+	loginClaimBtn.TextSize = 15
+	loginClaimBtn.ZIndex = 41
+	loginClaimBtn.Parent = loginPopup
+	UiTheme.styleButton(loginClaimBtn, C.GOLD, C.GOLD, 10)
+	loginClaimBtn.Activated:Connect(function()
+		loginPopup.Visible = false
+		if callbacks.onClaimDailyLogin ~= nil then
+			callbacks.onClaimDailyLogin()
+		end
+	end)
+	local loginCloseBtn = Instance.new("TextButton")
+	loginCloseBtn.Name = "LoginStreakCloseButton"
+	loginCloseBtn.Size = UDim2.new(0.38, -8, 0, 42)
+	loginCloseBtn.Position = UDim2.new(0.58, 2, 0, 144)
+	loginCloseBtn.Font = UiTheme.FONT_DISPLAY
+	loginCloseBtn.Text = "LATER"
+	loginCloseBtn.TextColor3 = C.TEXT_WHITE
+	loginCloseBtn.TextSize = 13
+	loginCloseBtn.ZIndex = 41
+	loginCloseBtn.Parent = loginPopup
+	UiTheme.styleButton(loginCloseBtn, C.CARD_ROW, C.BORDER_SUBTLE, 10)
+	loginCloseBtn.Activated:Connect(function()
+		loginPopup.Visible = false
+	end)
 	local coopPill = Instance.new("Frame")
 	coopPill.Name = "CoopMeterPill"
 	coopPill.Size = UDim2.fromScale(1, 1)
@@ -1573,11 +1695,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				{
 					{ id = "contracts", label = "CONTRACTS" },
 					{ id = "badges", label = "BADGES" },
+					{ id = "records", label = "RECORDS" },
 				}
 			do
 				local tBtn = Instance.new("TextButton")
 				tBtn.Name = "ContractsSubTab_" .. tDef.id
-				tBtn.Size = UDim2.fromScale(0.49, 1)
+				tBtn.Size = UDim2.fromScale(0.325, 1)
 				tBtn.Font = UiTheme.FONT_DISPLAY
 				tBtn.Text = tDef.label
 				tBtn.TextColor3 = C.TEXT_WHITE
@@ -1597,7 +1720,30 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				end)
 			end
 
-			if contractsTab == "badges" then
+			if contractsTab == "records" then
+				-- FP5 item 240: Personal Records tab (per-theme bests, biggest
+				-- single hit, longest 5x Chain, fastest 1,000m split).
+				local recCard = Instance.new("Frame")
+				recCard.Name = "PersonalRecordsCard"
+				recCard.LayoutOrder = 2
+				recCard.Size = UDim2.new(1, 0, 0, 190)
+				recCard.BackgroundColor3 = C.CARD_DARK
+				recCard.ZIndex = 19
+				recCard.Parent = drawerBody
+				UiTheme.styleCard(recCard, C.GOLD, 10, 1.5)
+				local recLbl = Instance.new("TextLabel")
+				recLbl.Size = UDim2.new(1, -20, 1, -16)
+				recLbl.Position = UDim2.fromOffset(10, 8)
+				recLbl.BackgroundTransparency = 1
+				recLbl.Font = UiTheme.FONT_BOLD
+				recLbl.Text = Retention.personalRecordsText(profile)
+				recLbl.TextColor3 = C.TEXT_WHITE
+				recLbl.TextSize = 13
+				recLbl.TextXAlignment = Enum.TextXAlignment.Left
+				recLbl.TextYAlignment = Enum.TextYAlignment.Top
+				recLbl.ZIndex = 20
+				recLbl.Parent = recCard
+			elseif contractsTab == "badges" then
 				-- FP4 row 209: Badges / Achievements with live progress bars.
 				for idx, badge in CosmeticShop.badgeProgress(profile) do
 					local row = Instance.new("Frame")
@@ -1658,6 +1804,29 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					UiTheme.addCorner(bFill, 5)
 				end
 			else
+				-- FP5 item 228: Weekly Mega-Contract progress card.
+				local megaCard = Instance.new("Frame")
+				megaCard.Name = "WeeklyMegaCard"
+				megaCard.LayoutOrder = 0
+				megaCard.Size = UDim2.new(1, 0, 0, 52)
+				megaCard.BackgroundColor3 = C.CARD_DARK
+				megaCard.ZIndex = 19
+				megaCard.Parent = drawerBody
+				UiTheme.styleCard(megaCard, C.GOLD, 10, 1.5)
+				local megaLbl = Instance.new("TextLabel")
+				megaLbl.Size = UDim2.new(1, -20, 1, -8)
+				megaLbl.Position = UDim2.fromOffset(10, 4)
+				megaLbl.BackgroundTransparency = 1
+				megaLbl.Font = UiTheme.FONT_DISPLAY
+				megaLbl.Text = Retention.weeklyMegaText(
+					profile,
+					LiveEvents.weekKeyForDate(os.date("!%Y-%m-%d"))
+				)
+				megaLbl.TextColor3 = C.TEXT_WHITE
+				megaLbl.TextSize = 12
+				megaLbl.TextWrapped = true
+				megaLbl.ZIndex = 20
+				megaLbl.Parent = megaCard
 				local active = if type(profile.ActiveContracts) == "table"
 					then profile.ActiveContracts
 					else {}
@@ -2132,6 +2301,63 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			end
 
 			if selectedShopTab == "daily" then
+				-- FP5 item 235: What's New card (once per version bump).
+				local whatsNewNow = Retention.whatsNewCard(profile)
+				if whatsNewNow ~= nil then
+					local wnCard = Instance.new("Frame")
+					wnCard.Name = "WhatsNewCard"
+					wnCard.LayoutOrder = 1
+					wnCard.Size = UDim2.new(1, 0, 0, 104)
+					wnCard.BackgroundColor3 = C.CARD_DARK
+					wnCard.ZIndex = 19
+					wnCard.Parent = drawerBody
+					UiTheme.styleCard(wnCard, C.GOLD, 12, 2)
+					local wnTitle = Instance.new("TextLabel")
+					wnTitle.Size = UDim2.new(1, -20, 0, 22)
+					wnTitle.Position = UDim2.fromOffset(10, 6)
+					wnTitle.BackgroundTransparency = 1
+					wnTitle.Font = UiTheme.FONT_ARCADE
+					wnTitle.Text = "WHAT'S NEW!"
+					wnTitle.TextColor3 = C.GOLD
+					wnTitle.TextSize = 15
+					wnTitle.TextXAlignment = Enum.TextXAlignment.Left
+					wnTitle.ZIndex = 20
+					wnTitle.Parent = wnCard
+					UiTheme.addTextStroke(wnTitle, 1.5)
+					local wnBullets = Instance.new("TextLabel")
+					wnBullets.Size = UDim2.new(1, -20, 0, 36)
+					wnBullets.Position = UDim2.fromOffset(10, 30)
+					wnBullets.BackgroundTransparency = 1
+					wnBullets.Font = UiTheme.FONT_BOLD
+					local bulletLines: { string } = {}
+					for _, bText in (whatsNewNow :: Retention.WhatsNewCard).bullets do
+						table.insert(bulletLines, "• " .. bText)
+					end
+					wnBullets.Text = table.concat(bulletLines, "\n")
+					wnBullets.TextColor3 = C.TEXT_WHITE
+					wnBullets.TextSize = 11
+					wnBullets.TextXAlignment = Enum.TextXAlignment.Left
+					wnBullets.TextYAlignment = Enum.TextYAlignment.Top
+					wnBullets.ZIndex = 20
+					wnBullets.Parent = wnCard
+					local wnClaimBtn = Instance.new("TextButton")
+					wnClaimBtn.Name = "WhatsNewClaimButton"
+					wnClaimBtn.Size = UDim2.new(1, -20, 0, 30)
+					wnClaimBtn.Position = UDim2.new(0, 10, 1, -38)
+					wnClaimBtn.Font = UiTheme.FONT_DISPLAY
+					wnClaimBtn.Text = (whatsNewNow :: Retention.WhatsNewCard).claimLabel
+					wnClaimBtn.TextColor3 = C.TEXT_DARK
+					wnClaimBtn.TextSize = 13
+					wnClaimBtn.ZIndex = 20
+					wnClaimBtn.Parent = wnCard
+					UiTheme.styleButton(wnClaimBtn, C.GOLD, C.GOLD, 8)
+					wnClaimBtn.Activated:Connect(function()
+						if callbacks.onClaimWhatsNewGift ~= nil then
+							callbacks.onClaimWhatsNewGift()
+						end
+					end)
+				end
+
 				-- 7-Day Daily Login Reward Streak Calendar + Redeem Codes (Rows 81 & 236)
 				local streakDay = math.floor((profile.DailyLoginStreak :: number?) or 0)
 				local canClaim = lastState.dailyLoginAvailable == true
@@ -2273,6 +2499,109 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				creatorLbl.TextXAlignment = Enum.TextXAlignment.Left
 				creatorLbl.ZIndex = 20
 				creatorLbl.Parent = drawerBody
+
+				-- FP5 item 238: Favorite & Like Goal board (thank-you code only;
+				-- gameplay is NEVER gated behind likes).
+				local likeCard = Instance.new("Frame")
+				likeCard.Name = "LikeGoalCard"
+				likeCard.LayoutOrder = 6
+				likeCard.Size = UDim2.new(1, 0, 0, 52)
+				likeCard.BackgroundColor3 = C.CARD_DARK
+				likeCard.ZIndex = 19
+				likeCard.Parent = drawerBody
+				UiTheme.styleCard(likeCard, C.BORDER_SUBTLE, 10, 1.5)
+				local likeLbl = Instance.new("TextLabel")
+				likeLbl.Size = UDim2.new(1, -20, 1, -8)
+				likeLbl.Position = UDim2.fromOffset(10, 4)
+				likeLbl.BackgroundTransparency = 1
+				likeLbl.Font = UiTheme.FONT_DISPLAY
+				local likeCountNow = if type(lastState.likeGoalCount) == "number"
+					then math.floor(lastState.likeGoalCount :: number)
+					else 0
+				likeLbl.Text = Retention.likeGoalText(likeCountNow)
+				likeLbl.TextColor3 = C.TEXT_WHITE
+				likeLbl.TextSize = 12
+				likeLbl.TextWrapped = true
+				likeLbl.ZIndex = 20
+				likeLbl.Parent = likeCard
+
+				-- FP5 item 237: Railside Studio Group Member Perk.
+				local groupCard = Instance.new("Frame")
+				groupCard.Name = "GroupPerkCard"
+				groupCard.LayoutOrder = 7
+				groupCard.Size = UDim2.new(1, 0, 0, 52)
+				groupCard.BackgroundColor3 = C.CARD_DARK
+				groupCard.ZIndex = 19
+				groupCard.Parent = drawerBody
+				UiTheme.styleCard(groupCard, C.BORDER_SUBTLE, 10, 1.5)
+				local groupLbl = Instance.new("TextLabel")
+				groupLbl.Size = UDim2.new(0.66, -8, 1, -8)
+				groupLbl.Position = UDim2.fromOffset(10, 4)
+				groupLbl.BackgroundTransparency = 1
+				groupLbl.Font = UiTheme.FONT_DISPLAY
+				groupLbl.Text = Retention.groupPerkText()
+				groupLbl.TextColor3 = C.TEXT_WHITE
+				groupLbl.TextSize = 12
+				groupLbl.TextWrapped = true
+				groupLbl.ZIndex = 20
+				groupLbl.Parent = groupCard
+				local groupBtn = Instance.new("TextButton")
+				groupBtn.Name = "GroupPerkButton"
+				groupBtn.Size = UDim2.new(0.32, -4, 0, 36)
+				groupBtn.Position = UDim2.new(0.68, 0, 0.5, -18)
+				groupBtn.Font = UiTheme.FONT_DISPLAY
+				groupBtn.Text = if profile.GroupPerkClaimed == true
+					then "DECAL OWNED"
+					else "CLAIM DECAL"
+				groupBtn.TextColor3 = C.TEXT_WHITE
+				groupBtn.TextSize = 12
+				groupBtn.ZIndex = 20
+				groupBtn.Parent = groupCard
+				UiTheme.styleButton(groupBtn, C.CYAN_DARK, C.CYAN, 8)
+				groupBtn.Activated:Connect(function()
+					if callbacks.onClaimGroupPerk ~= nil then
+						callbacks.onClaimGroupPerk()
+					end
+				end)
+
+				-- FP5 item 232: SHOW PB GHOST settings toggle.
+				local ghostCard = Instance.new("Frame")
+				ghostCard.Name = "PBGhostSettingsCard"
+				ghostCard.LayoutOrder = 8
+				ghostCard.Size = UDim2.new(1, 0, 0, 52)
+				ghostCard.BackgroundColor3 = C.CARD_DARK
+				ghostCard.ZIndex = 19
+				ghostCard.Parent = drawerBody
+				UiTheme.styleCard(ghostCard, C.BORDER_SUBTLE, 10, 1.5)
+				local ghostLbl = Instance.new("TextLabel")
+				ghostLbl.Size = UDim2.new(0.66, -8, 1, -8)
+				ghostLbl.Position = UDim2.fromOffset(10, 4)
+				ghostLbl.BackgroundTransparency = 1
+				ghostLbl.Font = UiTheme.FONT_DISPLAY
+				ghostLbl.Text = "Race your Personal Best ghost on normal runs!"
+				ghostLbl.TextColor3 = C.TEXT_WHITE
+				ghostLbl.TextSize = 12
+				ghostLbl.TextWrapped = true
+				ghostLbl.ZIndex = 20
+				ghostLbl.Parent = ghostCard
+				local ghostOn = profile.ShowPBGhost == true
+				local ghostBtn = Instance.new("TextButton")
+				ghostBtn.Name = "ShowPBGhostButton"
+				ghostBtn.Size = UDim2.fromOffset(120, 36)
+				ghostBtn.Position = UDim2.new(1, -128, 0.5, -18)
+				ghostBtn.Font = UiTheme.FONT_DISPLAY
+				ghostBtn.Text = if ghostOn then "SHOW PB GHOST: ON" else "SHOW PB GHOST: OFF"
+				ghostBtn.TextColor3 = C.TEXT_WHITE
+				ghostBtn.TextSize = 11
+				ghostBtn.TextScaled = true
+				ghostBtn.ZIndex = 20
+				ghostBtn.Parent = ghostCard
+				UiTheme.styleButton(ghostBtn, if ghostOn then C.GOLD else C.CARD_ROW, C.GOLD, 8)
+				ghostBtn.Activated:Connect(function()
+					if callbacks.onTogglePBGhost ~= nil then
+						callbacks.onTogglePBGhost(not ghostOn)
+					end
+				end)
 			elseif selectedShopTab == "passes" then
 				-- Fix Pass 4 rows 14/16/20/23: dedicated GAME PASSES tab with
 				-- benefit bullets, launch-week strikethrough badge, live prices,
@@ -3187,7 +3516,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			seedLbl.Position = UDim2.fromOffset(12, 8)
 			seedLbl.BackgroundTransparency = 1
 			seedLbl.Font = UiTheme.FONT_ARCADE
-			seedLbl.Text = CosmeticShop.cotdSeedLabel(todayStr, seedNum)
+			seedLbl.Text = Retention.dailyCourseName(todayStr, seedNum)
+				.. " • "
+				.. CosmeticShop.cotdSeedLabel(todayStr, seedNum)
 			seedLbl.TextColor3 = C.GOLD
 			seedLbl.TextSize = 16
 			seedLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -3215,6 +3546,20 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			seedInfo.TextXAlignment = Enum.TextXAlignment.Left
 			seedInfo.ZIndex = 20
 			seedInfo.Text = seedInfo.Text .. " - " .. formatDailyCountdown()
+			-- FP5 item 230: live pilots + percentile + medal targets.
+			local pilotsNow = if type(lastState.cotdPilotsToday) == "number"
+				then math.floor(lastState.cotdPilotsToday :: number)
+				else 0
+			local percentileNow = if type(lastState.cotdPercentileText) == "string"
+				then lastState.cotdPercentileText :: string
+				else "Fly today to set your rank!"
+			seedInfo.Text = seedInfo.Text
+				.. "\n"
+				.. Retention.pilotsTodayText(pilotsNow)
+				.. " • "
+				.. percentileNow
+				.. "\n"
+				.. Retention.dailyMedalText()
 			seedInfo.Parent = seedCard
 
 			local topHead = Instance.new("TextLabel")
@@ -4403,6 +4748,42 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			end
 			friendBonusBadge.Visible = #friendNames > 0
 			friendBonusBadge.Text = HubLayout.friendBonusText(friendNames)
+
+			-- FP5 item 244: Session Goal nudge from the live profile.
+			local goalNow = Retention.sessionGoal(state.profile)
+			sessionGoalLbl.Visible = goalNow ~= nil
+			if goalNow ~= nil then
+				sessionGoalLbl.Text = "SESSION GOAL: " .. (goalNow :: Retention.SessionGoal).text
+			end
+			-- FP5 item 229: first-join login streak popup (once per session).
+			if not loginPopupShown and state.dailyLoginAvailable == true then
+				loginPopupShown = true
+				(loginPopup :: Frame).Visible = true
+				for _, child in loginTilesRow:GetChildren() do
+					if child:IsA("GuiObject") then
+						child:Destroy()
+					end
+				end
+				local streakNow = math.floor(
+					((state.profile :: { [string]: any }).DailyLoginStreak :: number?) or 0
+				)
+				for _, tile in Retention.loginStreakTiles(streakNow, true) do
+					local tileLbl = Instance.new("TextLabel")
+					tileLbl.Size = UDim2.new(1 / 7, -4, 1, 0)
+					tileLbl.BackgroundColor3 = if tile.claimed
+						then C.GREEN_DARK
+						elseif tile.isDay7Skin then C.ORANGE_DARK
+						else C.CARD_ROW
+					tileLbl.Font = UiTheme.FONT_BOLD
+					tileLbl.Text = string.format("D%d\n%s", tile.day, tile.label)
+					tileLbl.TextColor3 = if tile.isDay7Skin then C.GOLD else C.TEXT_WHITE
+					tileLbl.TextSize = 10
+					tileLbl.TextScaled = true
+					tileLbl.ZIndex = 42
+					tileLbl.Parent = loginTilesRow
+					UiTheme.addCorner(tileLbl, 6)
+				end
+			end
 
 			-- Co-op Server Demolition Meter (Row 23)
 			local coopProg = if type(state.coopDemolitionProgress) == "number"

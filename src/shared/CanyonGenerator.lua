@@ -36,6 +36,7 @@ local DamageModel = require("./DamageModel")
 local DestructionPhysics = require("./DestructionPhysics")
 local Landscape = require("./Landscape")
 local PickupJuice = require("./PickupJuice")
+local LiveEvents = require("./LiveEvents")
 
 type FieldPartSpec = DamageModel.FieldPartSpec
 
@@ -648,6 +649,21 @@ function CanyonGenerator.generateSegment(
 				archetypeId = if segmentIndex % 2 == 0 then "skyway_arch" else "bridge_span"
 			end
 		end
+	end
+
+	-- FP5 item 241: Glass Madness live event re-weights glass upward and
+	-- renormalizes (exactly 1.0 while the flag is off, so every shipped
+	-- distribution and the Monte Carlo gate stay bit-identical).
+	local liveGlassMult = LiveEvents.glassWeightMultForDate(nil)
+	if liveGlassMult > 1 then
+		local g2 = effWeights.glass * liveGlassMult
+		local sum2 = g2 + effWeights.wood + effWeights.stone + effWeights.steel
+		effWeights = {
+			glass = g2 / sum2,
+			wood = effWeights.wood / sum2,
+			stone = effWeights.stone / sum2,
+			steel = effWeights.steel / sum2,
+		}
 	end
 
 	local parts: { FieldPartSpec } = {}

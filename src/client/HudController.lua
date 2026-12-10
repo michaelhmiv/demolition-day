@@ -867,6 +867,65 @@ function HudController.init()
 				end
 			end)
 		end,
+		-- FP5 item 232: SHOW PB GHOST settings toggle.
+		onTogglePBGhost = function(enabled: boolean)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "toggle_pb_ghost",
+						enabled = enabled,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					local onNow = false
+					if type(res.data.showPBGhost) == "boolean" then
+						onNow = res.data.showPBGhost :: boolean
+					end
+					HudController.showServerCallout(
+						if onNow then "PB GHOST: ON — race yourself!" else "PB GHOST: OFF"
+					)
+				else
+					HudController.showServerCallout("PB Ghost toggle failed — try again!")
+				end
+			end)
+		end,
+		-- FP5 item 235: What's New gift claim.
+		onClaimWhatsNewGift = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "claim_whats_new_gift" })
+				end)
+				if ok and type(res) == "table" and res.ok and type(res.data) == "table" then
+					HudController.showServerCallout(
+						"UPDATE GIFT! "
+							.. UiTheme.formatRubbleDelta((res.data.rubbleGranted :: number?) or 0)
+							.. " claimed!"
+					)
+				else
+					HudController.showServerCallout("Update gift already claimed!")
+				end
+			end)
+		end,
+		-- FP5 item 237: Railside Studio group decal claim (server-verified).
+		onClaimGroupPerk = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "claim_group_perk" })
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout("Railside Studio decal unlocked!")
+				else
+					local reason237 = if type(res) == "table" then tostring(res.reason) else "?"
+					if reason237 == "already_claimed" then
+						HudController.showServerCallout("Railside Studio decal already owned!")
+					else
+						HudController.showServerCallout(
+							"Join the Railside Studio group to claim the decal!"
+						)
+					end
+				end
+			end)
+		end,
 		onRerollContract = function(slotIndex: number)
 			task.spawn(function()
 				local ok, res = pcall(function()

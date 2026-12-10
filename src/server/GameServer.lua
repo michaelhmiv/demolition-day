@@ -9,6 +9,7 @@
 ]]
 
 local BadgeService = game:GetService("BadgeService")
+local GroupService = game:GetService("GroupService")
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -28,6 +29,7 @@ local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
+local Retention = require(Shared:WaitForChild("Retention"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
@@ -48,6 +50,24 @@ end
 
 local function getUtcWeekKey(): string
 	return os.date("!%Y-W%W")
+end
+
+-- FP5 item 236: award native badges for newly earned retention badges.
+-- badgeId = 0 placeholders (Creator Hub step) are skipped, never invented.
+local function awardRetentionBadges(player: Player, badges: any)
+	if type(badges) ~= "table" then
+		return
+	end
+	for _, def in badges do
+		local badgeId = (def :: { [string]: any }).badgeId
+		if type(badgeId) == "number" and badgeId > 0 then
+			task.spawn(function()
+				pcall(function()
+					BadgeService:AwardBadge(player.UserId, badgeId :: number)
+				end)
+			end)
+		end
+	end
 end
 
 local function getRemotes(): Folder
@@ -285,6 +305,12 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 	if sess == nil then
 		return nil
 	end
+	-- FP5 item 238: supervisor-stamped like count at/over the goal unlocks
+	-- the thank-you redeem code (never gameplay itself).
+	local likeCountNow = math.floor((sess.profile.LikeGoalCount :: number?) or 0)
+	if Retention.likeGoalReached(likeCountNow) then
+		sess.profile.LikeGoalReached = true
+	end
 	local activeFlyers: {
 		{
 			userId: number,
@@ -372,6 +398,15 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		),
 		weeklyRaceWins = math.floor((sess.profile.WeeklyRaceWins :: number?) or 0),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
+		-- FP5 items 230/244: Daily Course event name/pilots/percentile and
+		-- the Session Goal nudge, rendered by the hub surfaces.
+		cotdEventName = Retention.dailyCourseName(getUtcDate()),
+		cotdPilotsToday = GameCore.cotdPilotsTodayCount(core, getUtcDate()),
+		cotdPercentileText = GameCore.cotdPercentileTextFor(core, userId, getUtcDate()),
+		sessionGoalText = if Retention.sessionGoal(sess.profile) ~= nil
+			then (Retention.sessionGoal(sess.profile) :: Retention.SessionGoal).text
+			else "",
+		likeGoalCount = likeCountNow,
 		-- FP4 row 207: Daily Course modal data (seed, date, global top 10).
 		cotdDate = getUtcDate(),
 		cotdSeed = CanyonGenerator.dailySeedForDate(getUtcDate()),
@@ -754,6 +789,40 @@ function GameServer.start()
 			TrackSystem.formatTrackSummary(data.TrackLevels),
 			#(data.ActiveContracts or {})
 		)
+		-- FP5 items 233/247/249: comeback boost, friend-beat toast (friends
+		-- currently in this server whose best beat my last-seen baseline),
+		-- and D1/D7 cohort outcome logging. All evaluated BEFORE the
+		-- last-seen stamp re-anchors the baselines to this join.
+		if data.FirstSeenDate == "" then
+			data.FirstSeenDate = getUtcDate()
+		end
+		local comebackGranted, _comebackExpiry = MetaSystem.claimComebackBonus(data, os.time())
+		if comebackGranted then
+			serverEvent:FireClient(player, "ServerCallout", {
+				message = "Welcome Back! Free 10-Min 2x Rubble Boost!",
+				actorUserId = player.UserId,
+			})
+		end
+		for otherUid, otherSess in core.sessions do
+			if otherUid ~= player.UserId then
+				local okFriend, isFriend = pcall(function()
+					return player:IsFriendsWithAsync(otherUid)
+				end)
+				if okFriend and isFriend == true then
+					local friendBest = math.floor((otherSess.profile.BestDistance :: number?) or 0)
+					MetaSystem.markFriendBeat(data, otherUid, otherSess.name, friendBest)
+				end
+			end
+		end
+		if type(data.PendingFriendBeatToast) == "string" and data.PendingFriendBeatToast ~= "" then
+			serverEvent:FireClient(player, "ServerCallout", {
+				message = data.PendingFriendBeatToast,
+				actorUserId = player.UserId,
+			})
+			MetaSystem.clearPendingFriendBeat(data)
+		end
+		Telemetry.logRetentionCohorts(player, Retention.cohortOutcomes(data))
+		MetaSystem.stampLastSeen(data, os.time())
 
 		local snap = makeStateSnapshot(player.UserId)
 		if snap ~= nil then
@@ -1358,6 +1427,8 @@ function GameServer.start()
 				end
 			end
 		end
+		-- FP5 item 236: native badges earned by this settle.
+		awardRetentionBadges(player, res.newBadges)
 		serverEvent:FireClient(player, "RunSettled", res)
 		-- FP5 item 163: fireworks over the pad on a new Personal Best.
 		if res.isNewPB == true then
@@ -1404,6 +1475,7 @@ function GameServer.start()
 				end
 			end
 			refreshHubRocketPad(player.UserId)
+			awardRetentionBadges(player, res.newBadges)
 			Telemetry.logEconomyEvent(player, "upgrade_line", tostring(payload.lineId), res.cost)
 			local snap = makeStateSnapshot(player.UserId)
 			if snap ~= nil then
@@ -1430,6 +1502,7 @@ function GameServer.start()
 		if ok then
 			-- FP5 item 171: the plunger slams when prestige lands.
 			HubBuilder.triggerCondemnSlam()
+			awardRetentionBadges(player, res.newBadges)
 			refreshHubRocketPad(player.UserId)
 			Telemetry.logEconomyEvent(player, "condemn", "prestige", res.condemnLevel)
 			local snap = makeStateSnapshot(player.UserId)
@@ -1607,6 +1680,63 @@ function GameServer.start()
 				end
 			end
 			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "claim_whats_new_gift" then
+			-- FP5 item 235: What's New gift (once per version bump).
+			local ok, reason, res =
+				GameCore.handleClaimWhatsNewGift(core, player.UserId, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "claim_group_perk" then
+			-- FP5 item 237: membership is verified HERE with the Roblox API;
+			-- the client payload can never self-grant the decal.
+			local groupId = balance.RETENTION_FP5.GROUP_PERK.GROUP_ID
+			local isMember237 = false
+			if type(groupId) == "number" and groupId > 0 then
+				-- GroupService:GetRolesInGroupAsync is the current API
+				-- (GetRankInGroup[Async] are deprecated): any returned
+				-- role above Guest rank 0 means verified membership.
+				local okRoles, roles = pcall(function()
+					return GroupService:GetRolesInGroupAsync(player.UserId, groupId :: number)
+				end)
+				if okRoles and type(roles) == "table" then
+					for _, role in roles do
+						local roleRank = (role :: any).Rank
+						if type(roleRank) ~= "number" or roleRank > 0 then
+							isMember237 = true
+							break
+						end
+					end
+				end
+			end
+			local ok, reason, res = GameCore.handleClaimGroupPerk(
+				core,
+				player.UserId,
+				{ isGroupMember = isMember237 },
+				os.clock()
+			)
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "toggle_pb_ghost" then
+			-- FP5 item 232: SHOW PB GHOST settings toggle.
+			local ok, reason, res =
+				GameCore.handleTogglePBGhost(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "thank_frenzy_buyer" then
 			-- FP5 item 208: hub thank-you pays the Frenzy buyer +10 RBL.
 			local okT, reasonT, resT =
@@ -1694,7 +1824,8 @@ function GameServer.start()
 			end
 			return { ok = ok, reason = reason, data = res }
 		end
-		local ok, reason, res = GameCore.handleRedeemCode(core, player.UserId, payload, os.clock())
+		local ok, reason, res =
+			GameCore.handleRedeemCode(core, player.UserId, payload, os.clock(), getUtcDate())
 		if ok then
 			Telemetry.logEconomyEvent(
 				player,
