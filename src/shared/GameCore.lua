@@ -1806,6 +1806,9 @@ function GameCore.handleFlightIntent(
 			themeId = themeId,
 			nearestFuelAhead = nearestFuelAhead,
 			coreLockTargetPos = run.coreLockTargetPos,
+			-- FP5 item 205: bubble telemetry for the client shield ring.
+			invulnerableSecondsLeft = math.max(0, run.postRefuelInvulnerableUntil - run.elapsed),
+			refuelSweepsCleared = run.refuelSweepsCleared,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
 			ablativeEquipped = run.stats.behaviors.hull_ablative == true,
 			coreLockUnlocked = run.stats.behaviors.guidance_core_lock == true,
@@ -2285,6 +2288,9 @@ function GameCore.handleSettleRun(
 			isNewPB = metaResult.isNewPB,
 			pbDistanceDelta = metaResult.pbDistanceDelta,
 			offer2xThisRun = if raceMatchSettle ~= nil then false else metaResult.offer2xThisRun,
+			-- FP5 item 201: Run Complete surfaces the Starter Pack popup
+			-- exactly once, on the Run 3 settle.
+			starterPackPopup = metaResult.starterPackPopup == true and raceMatchSettle == nil,
 			-- Fix Pass 4 rows 9/10: bonus locked to the final post-multiplier
 			-- total so the button and the TOTAL RUBBLE line always agree.
 			doubleThisRunBonusRubble = CurrencyFormat.computeDoubleThisRunBonus(
@@ -2789,6 +2795,10 @@ function GameCore.handleCondemn(
 			condemnLevel = newLevel,
 			condemnMultiplier = session.profile.CondemnMultiplier,
 			condemnAuraId = MetaSystem.getCondemnAuraId(newLevel),
+			-- FP5 item 221: offer the 1-time celebration bundle at Lv1 only.
+			offerFirstCondemnBundle = newLevel >= 1
+				and session.profile.FirstCondemnBundleClaimed ~= true,
+			firstCondemnBundlePriceRobux = balance.MONETIZATION.prod_first_condemn_bundle.priceRobux,
 			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel("tank_capacity", newLevel),
 		}
 end
@@ -3103,6 +3113,85 @@ function GameCore.handleBuyRubbleSink(
 			cosmeticId = grant.cosmeticId,
 			costRubble = grant.costRubble,
 			rubble = session.profile.Rubble,
+		}
+end
+
+-- FP5 item 213: apply a Marketplace-verified Game Pass to the live
+-- session profile. The caller (GameServer) only invokes this after
+-- UserOwnsGamePassAsync confirms ownership, so a client claim alone can
+-- never mint a pass. Returns whether the flag was newly applied.
+function GameCore.applyOwnedGamePass(
+	core: CoreState,
+	userId: number,
+	itemId: string
+): (boolean, string)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session"
+	end
+	local item = balance.MONETIZATION[itemId]
+	if item == nil or item.kind ~= "gamepass" then
+		return false, "not_a_gamepass"
+	end
+	local field: string? = nil
+	if itemId == "pass_2x_rubble" then
+		field = "Owns2xRubble"
+	elseif itemId == "pass_vip" then
+		field = "OwnsVIP"
+	elseif itemId == "pass_extra_loadouts" then
+		field = "OwnsExtraLoadouts"
+	end
+	if field == nil then
+		return false, "unknown_pass"
+	end
+	local profileField = field :: string
+	if session.profile[profileField] == true then
+		return false, "already_owned"
+	end
+	session.profile[profileField] = true
+	return true, "ok"
+end
+
+-- FP5 item 208: hub thank-you for the Frenzy buyer. Once per thanker per
+-- activation; pays the buyer balance.SERVER_FRENZY.THANK_RUBBLE (+10 RBL).
+function GameCore.handleThankFrenzyBuyer(
+	core: CoreState,
+	thankerUserId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[thankerUserId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not Monetization.isFrenzyActive(core.frenzy, now) then
+		return false, "frenzy_not_active", nil
+	end
+	local buyerUserId = core.frenzy.activatedByUserId
+	if buyerUserId == nil or buyerUserId == thankerUserId then
+		return false, "no_buyer_to_thank", nil
+	end
+	local buyerSession = core.sessions[buyerUserId]
+	if buyerSession == nil then
+		return false, "buyer_offline", nil
+	end
+	if type(core.frenzy.thankedByUserIds) ~= "table" then
+		core.frenzy.thankedByUserIds = {}
+	end
+	if core.frenzy.thankedByUserIds[thankerUserId] == true then
+		return false, "already_thanked", nil
+	end
+	core.frenzy.thankedByUserIds[thankerUserId] = true
+	local amount = balance.SERVER_FRENZY.THANK_RUBBLE
+	buyerSession.profile.Rubble = math.floor((buyerSession.profile.Rubble or 0) + amount)
+	buyerSession.profile.LifetimeRubbleEarned =
+		math.floor((buyerSession.profile.LifetimeRubbleEarned or 0) + amount)
+	return true,
+		"ok",
+		{
+			buyerUserId = buyerUserId,
+			buyerName = buyerSession.name,
+			thankerName = session.name,
+			rubbleGranted = amount,
 		}
 end
 

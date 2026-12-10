@@ -455,7 +455,52 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		local itemName = if type(payload.itemName) == "string"
 			then payload.itemName
 			else tostring(payload.itemId or "Item")
-		HudController.showPurchaseCelebration(itemName)
+		if payload.triggeredRefuel == true and type(payload.runId) == "number" then
+			-- FP5 item 205: resume the same run inside the bubble window.
+			local resumeRunId = math.floor(payload.runId :: number)
+			activeRunId = resumeRunId
+			activeRunIsCotD = payload.isCotD == true
+			activeRunIsRace = false
+			HudController.hideEmergencyRefuel()
+			FlightController.resumeAfterRefuel(
+				resumeRunId,
+				if type(payload.courseIndex) == "number"
+					then math.floor(payload.courseIndex :: number)
+					else 1,
+				if type(payload.pos) == "table" then payload.pos :: { number } else nil
+			)
+			HudController.setInFlight(true, false, activeRunIsCotD, false, false)
+			HudController.triggerShieldPop()
+			HudController.triggerStatusStamp("REFUEL! SHIELD BUBBLE!")
+			AudioController.setInFlight(true)
+		elseif payload.itemId == "prod_2x_this_run" then
+			-- FP5 item 203: animate the total doubling live.
+			HudController.animateDoubleThisRun(
+				if type(payload.rubbleGranted) == "number"
+					then math.floor(payload.rubbleGranted :: number)
+					else 0
+			)
+			HudController.showPurchaseCelebration(itemName)
+		else
+			HudController.showPurchaseCelebration(itemName)
+		end
+	elseif kind == "PurchaseRestored" then
+		-- FP5 item 224: crisp restored/applied toast on rejoin/verify.
+		local restoredName = if type(payload.itemName) == "string"
+			then payload.itemName
+			else tostring(payload.itemId or "Pass")
+		HudController.showPurchaseCelebration(restoredName)
+	elseif kind == "FrenzyThanked" then
+		-- FP5 item 208: confetti + toast when a hub player thanks you.
+		local thanker = if type(payload.thankerName) == "string"
+			then payload.thankerName
+			else "Someone"
+		local thankAmount = if type(payload.rubbleGranted) == "number"
+			then math.floor(payload.rubbleGranted :: number)
+			else 10
+		HudController.showFrenzyThankToast(
+			string.format("THANKED BY @%s! +%d RBL", thanker, thankAmount)
+		)
 	elseif kind == "RunSettled" then
 		EffectsController.setHubLighting()
 		EffectsController.setRocketPosition(nil)

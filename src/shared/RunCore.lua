@@ -286,6 +286,10 @@ export type RunState = {
 	emergencyRefuelsUsed: number,
 	nonQualifying: boolean,
 	doubleThisRunClaimed: boolean,
+	-- FP5 item 205: post-Continue invulnerability bubble + debris sweep.
+	postRefuelInvulnerableUntil: number,
+	refuelSweepsCleared: number,
+	lastRefuelSweep: { { segmentIndex: number, partId: string } },
 	-- Generated segments & runtimes indexed by segmentIndex
 	segments: { [number]: SegmentPlan },
 	runtimes: { [number]: SegmentRuntimeState },
@@ -478,6 +482,9 @@ function RunCore.createRun(
 		emergencyRefuelsUsed = 0,
 		nonQualifying = false,
 		doubleThisRunClaimed = false,
+		postRefuelInvulnerableUntil = 0,
+		refuelSweepsCleared = 0,
+		lastRefuelSweep = {},
 		segments = {},
 		runtimes = {},
 		collectedPickups = {},
@@ -983,7 +990,10 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				local partState = runtime.parts[partId]
 				if partState ~= nil and not partState.broken then
 					local invulnKey = string.format("%d:%s", checkIdx, partId)
-					if run.elapsed >= (run.panelInvulnUntil[invulnKey] or 0) then
+					if
+						run.elapsed >= (run.panelInvulnUntil[invulnKey] or 0)
+						and not RunCore.isInvulnerable(run)
+					then
 						local hit, t, hitPos, normal = HitDetection.sweepBodySamples(
 							p0,
 							p1,
@@ -1331,6 +1341,10 @@ function RunCore.reportImpact(
 	if partState == nil or partState.broken then
 		return nil
 	end
+	-- FP5 item 205: the post-Continue bubble absorbs every impact.
+	if RunCore.isInvulnerable(run) then
+		return nil
+	end
 
 	-- Server computes honest max impulse from rocket massClass and authoritative speed
 	local serverImpulse = run.stats.massClass * math.max(15, run.speed) * 0.52
@@ -1611,6 +1625,11 @@ end
 -- - Hard-capped at 1x per run.
 -- - Strictly disabled on Course of the Day.
 -- - Flags run as nonQualifying so it CANNOT set PB or Leaderboard records.
+-- FP5 item 205: true while the post-Continue bubble is up.
+function RunCore.isInvulnerable(run: RunState): boolean
+	return run.elapsed < run.postRefuelInvulnerableUntil
+end
+
 function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 	if run.isCotD then
 		return false, "disabled_on_cotd"
@@ -1628,6 +1647,39 @@ function RunCore.tryEmergencyRefuel(run: RunState): (boolean, string)
 		return false, "ground_crash_ineligible"
 	end
 
+	-- FP5 item 205: 1.5s invulnerability bubble from this instant.
+	run.postRefuelInvulnerableUntil = run.elapsed + balance.EMERGENCY_REFUEL.INVULNERABILITY_SECONDS
+	-- FP5 item 205: clear the 60-stud forward corridor so the resumed
+	-- rocket never meets an instant re-crash. Swept parts break with NO
+	-- damage/rubble credit (clearance only, never a payout exploit).
+	local sweep: { { segmentIndex: number, partId: string } } = {}
+	local curSeg205 = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	for checkIdx = math.max(1, curSeg205 - 1), curSeg205 + 2 do
+		local runtime205 = run.runtimes[checkIdx]
+		if runtime205 ~= nil then
+			for _, partId205 in runtime205.partOrder do
+				local ps205 = runtime205.parts[partId205]
+				if ps205 ~= nil and not ps205.broken then
+					local ahead205 = run.pos[3] - ps205.spec.position[3]
+					local dx205 = ps205.spec.position[1] - run.pos[1]
+					local dy205 = ps205.spec.position[2] - run.pos[2]
+					local lateral205 = math.sqrt(dx205 * dx205 + dy205 * dy205)
+					local inSweep = ahead205 > 0
+						and ahead205 <= balance.EMERGENCY_REFUEL.SWEEP_FORWARD_STUDS
+						and lateral205 <= balance.EMERGENCY_REFUEL.SWEEP_CORRIDOR_RADIUS_STUDS
+					if inSweep then
+						ps205.broken = true
+						ps205.health = 0
+						ps205.crackState = 3
+						runtime205.brokenCount += 1
+						table.insert(sweep, { segmentIndex = checkIdx, partId = partId205 })
+					end
+				end
+			end
+		end
+	end
+	run.lastRefuelSweep = sweep
+	run.refuelSweepsCleared += #sweep
 	run.emergencyRefuelsUsed += 1
 	run.nonQualifying = true
 	run.ended = false

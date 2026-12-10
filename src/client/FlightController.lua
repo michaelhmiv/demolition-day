@@ -31,6 +31,13 @@ local FlightController = {}
 
 local activeRunId: number? = nil
 local activeCourseIndex = 1
+-- FP5 item 205: launch identity remembered so an Emergency Refuel resume
+-- rebuilds the exact same rocket mid-run instead of relaunching.
+local lastLaunchLevels: TrackSystem.TrackLevels? = nil
+local lastLaunchSkin = ""
+local lastLaunchCondemn = 0
+local lastLaunchTrail = ""
+local lastLaunchDecal = ""
 local touchSteerX = 0
 local touchSteerY = 0
 local invertY = false
@@ -780,6 +787,11 @@ function FlightController.onRunStarted(
 )
 	activeRunId = runId
 	activeCourseIndex = courseIndex
+	lastLaunchLevels = levels
+	lastLaunchSkin = equippedSkin or ""
+	lastLaunchCondemn = condemnLevel or 0
+	lastLaunchTrail = equippedTrail or ""
+	lastLaunchDecal = equippedDecal or ""
 	for _, rivalState in rivalRigs do
 		RocketVisuals.destroy(rivalState.rig)
 	end
@@ -840,6 +852,41 @@ function FlightController.onRunStarted(
 		RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail, equippedDecal)
 	activeRig = launchedRig
 	RocketVisuals.setLaunching(launchedRig)
+end
+
+-- FP5 item 205: resume the SAME run after an Emergency Refuel purchase.
+-- Rebuilds the wrecked rig from the remembered launch identity, restores
+-- the mid-run position, and re-arms intent sending for this runId.
+function FlightController.resumeAfterRefuel(runId: number, courseIndex: number, pos: { number }?)
+	activeRunId = runId
+	activeCourseIndex = courseIndex
+	crashActive = false
+	crashElapsed = 0
+	launchPadPos = nil
+	launchElapsed = 0
+	touchSteerX = 0
+	touchSteerY = 0
+	touchThrottle = false
+	touchAirBrake = false
+	shakeMagnitude = 0
+	shakeDir = Vector3.zero
+	if activeRig ~= nil then
+		RocketVisuals.destroy(activeRig)
+		activeRig = nil
+	end
+	activeRig = RocketVisuals.create(
+		lastLaunchLevels,
+		lastLaunchSkin,
+		lastLaunchCondemn,
+		nil,
+		lastLaunchTrail,
+		lastLaunchDecal
+	)
+	local resumePos = if type(pos) == "table" then pos else { 0, 22, 0 }
+	local worldPos = LaneLayout.toWorld(courseIndex, resumePos)
+	targetRocketPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
+	renderRocketPos = targetRocketPos
+	frameRocketPos = targetRocketPos
 end
 
 -- Keeps smoking wreck visible in the canyon behind Run Complete modal (#42)

@@ -443,6 +443,12 @@ balance.EMERGENCY_REFUEL = {
 	HULL_RESTORE_FRACTION = 0.50,
 	PRICE_ROBUX = 25,
 	COUNTDOWN_SECONDS = 4, -- Fix Pass 4 row 7: clear 4-second countdown popup
+	-- FP5 item 205: post-Continue protection (1.5s bubble + 60-stud sweep).
+	INVULNERABILITY_SECONDS = 1.5,
+	SWEEP_FORWARD_STUDS = 60,
+	SWEEP_CORRIDOR_RADIUS_STUDS = 14,
+	-- FP5 item 204: near-miss PB/milestone copy fires within this gap.
+	NEAR_MISS_GAP_METERS = 300,
 }
 
 --------------------------------------------------------------------------------
@@ -1202,6 +1208,8 @@ balance.MONETIZATION = {
 		benefitBullets = {
 			"Unlock +4 Build Loadout slots (6 total)",
 			"2 free presets included — swap builds in 1 tap",
+			-- FP5 item 211: Specialization Core synergy, verbatim hook copy.
+			"Save Ram, Speed, Ricochet & Endurance builds for 1-tap swapping!",
 		},
 	},
 
@@ -1239,6 +1247,26 @@ balance.MONETIZATION = {
 		kind = "devproduct",
 		category = "continue",
 		priceRobux = 25,
+		productId = 0,
+		grantsPower = false,
+	},
+	-- FP5 item 207: 2x Rubble (30 Min) consumable boost (speed only).
+	prod_2x_30min_boost = {
+		id = "prod_2x_30min_boost",
+		name = "2x Rubble (30 Min)",
+		kind = "devproduct",
+		category = "boost",
+		priceRobux = 39,
+		productId = 0,
+		grantsPower = false,
+	},
+	-- FP5 item 221: 1-time First Condemn Celebration Bundle.
+	prod_first_condemn_bundle = {
+		id = "prod_first_condemn_bundle",
+		name = "First Condemn Celebration Bundle",
+		kind = "devproduct",
+		category = "bundle",
+		priceRobux = 79,
 		productId = 0,
 		grantsPower = false,
 	},
@@ -1785,20 +1813,31 @@ balance.MONETIZATION = {
 		name = "Medium Rubble Crate",
 		kind = "devproduct",
 		category = "rubble_pack",
-		priceRobux = 79,
+		priceRobux = 49, -- FP5 item 209: retuned 79 -> 49
 		productId = 0,
 		grantsPower = false,
 		scaleRunMultiple = 30,
 	},
 	rubble_pack_large = {
 		id = "rubble_pack_large",
+		name = "Large Rubble Vault",
+		kind = "devproduct",
+		category = "rubble_pack",
+		priceRobux = 119, -- FP5 item 209: retuned 249 -> 119 at 85x
+		productId = 0,
+		grantsPower = false,
+		scaleRunMultiple = 85,
+	},
+	-- FP5 item 209: new Mega tier atop the dynamic ladder.
+	rubble_pack_mega = {
+		id = "rubble_pack_mega",
 		name = "Mega Rubble Vault",
 		kind = "devproduct",
 		category = "rubble_pack",
-		priceRobux = 249,
+		priceRobux = 299,
 		productId = 0,
 		grantsPower = false,
-		scaleRunMultiple = 100,
+		scaleRunMultiple = 250,
 	},
 } :: { [string]: MonetizationItem }
 
@@ -1813,10 +1852,46 @@ balance.STARTER_PACK = {
 balance.SERVER_FRENZY = {
 	DURATION_SECONDS = 900, -- 15 minutes
 	MULTIPLIER = 2.0,
+	-- FP5 item 208: each hub THANK tap pays the Frenzy buyer +10 RBL.
+	THANK_RUBBLE = 10,
+	-- FP5 item 220: extension prompt in the final minute of a hyped hub.
+	EXTENSION_PROMPT_SECONDS = 60,
+	FULL_HUB_PLAYERS = 8,
 }
 
 balance.IMPULSE_2X_THIS_RUN = {
 	RECENT_AVG_THRESHOLD_MULT = 1.5, -- shown on new PB or > 1.5x recent average
+	-- FP5 item 203: the average is the last 5 settled runs, not all 10.
+	ROLLING_WINDOW_RUNS = 5,
+}
+
+-- FP5 item 207: 2x Rubble (30 Min) consumable boost terms.
+balance.BOOST_2X_30MIN = {
+	PRICE_ROBUX = 39,
+	DURATION_SECONDS = 1800,
+}
+
+-- FP5 item 221: First Condemn Celebration Bundle terms (1-time/account).
+balance.FIRST_CONDEMN_BUNDLE = {
+	PRICE_ROBUX = 79,
+	TRAIL_ID = "prestige_condemn",
+	BOOST_DURATION_SECONDS = 1800,
+	MIN_CONDEMN_LEVEL = 1,
+}
+
+-- FP5 item 214: ProcessReceipt idempotency ring capacity. The ordered
+-- ring (profile.ProcessedReceiptIds) is the ProfileStore-saved source of
+-- truth; the legacy dict is rebuilt from it and pruned to the window.
+balance.RECEIPTS = {
+	RING_CAPACITY = 64,
+}
+
+-- FP5 item 216: Creator Code slot. No partner at launch (activeCreator
+-- empty) so the slot renders honestly and codes answer Coming Soon.
+balance.CREATOR_CODE = {
+	CODE = "CREATOR",
+	activeCreator = "",
+	RUBBLE = 100,
 }
 
 balance.REDEEM_CODES = {

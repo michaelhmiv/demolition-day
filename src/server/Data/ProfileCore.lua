@@ -192,6 +192,11 @@ function ProfileCore.defaultData(): ProfileData
 		OwnsVIP = false,
 		OwnsExtraLoadouts = false,
 		ProcessedReceipts = {},
+		-- FP5 item 214: receipt idempotency ring buffer (ordered, capped).
+		ProcessedReceiptIds = {},
+		-- FP5 items 216/221: creator-code partner + condemn bundle claim.
+		SupportedCreator = "",
+		FirstCondemnBundleClaimed = false,
 		RedeemedCodes = {},
 		-- v2.3 retention & contracts fields (Rows 87, 88, 236, 237)
 		DailyLoginStreak = 0,
@@ -400,6 +405,47 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	if type(data.ActiveContracts) ~= "table" or #data.ActiveContracts < 3 then
 		data.ActiveContracts = defaultContracts()
 	end
+
+	-- FP5 item 214: repair the receipt ring (strings only, deduped, capped
+	-- at 64) and rebuild the legacy dict from it so storage stays bounded.
+	do
+		local ring: { string } = {}
+		local seen: { [string]: boolean } = {}
+		if type(data.ProcessedReceiptIds) == "table" then
+			for _, rid in data.ProcessedReceiptIds do
+				if type(rid) == "string" and rid ~= "" and not seen[rid] then
+					seen[rid] = true
+					table.insert(ring, rid)
+				end
+			end
+		end
+		if type(data.ProcessedReceipts) == "table" then
+			local legacy: { string } = {}
+			for ridKey in data.ProcessedReceipts do
+				if type(ridKey) == "string" and not seen[ridKey] then
+					table.insert(legacy, ridKey)
+				end
+			end
+			table.sort(legacy)
+			for _, rid in legacy do
+				seen[rid] = true
+				table.insert(ring, rid)
+			end
+		end
+		while #ring > 64 do
+			table.remove(ring, 1)
+		end
+		data.ProcessedReceiptIds = ring
+		local rebuilt: { [string]: boolean } = {}
+		for _, rid in ring do
+			rebuilt[rid] = true
+		end
+		data.ProcessedReceipts = rebuilt
+	end
+	if type(data.SupportedCreator) ~= "string" then
+		data.SupportedCreator = ""
+	end
+	data.FirstCondemnBundleClaimed = data.FirstCondemnBundleClaimed == true
 
 	-- Repair RecentRunPayouts (keep last 10 finite non-negative numbers)
 	local cleanRecent: { number } = {}

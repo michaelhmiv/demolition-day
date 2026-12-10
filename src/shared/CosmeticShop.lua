@@ -697,6 +697,13 @@ CosmeticShop.TRAIL_VISUALS = {
 		0.62,
 		26
 	),
+	-- FP5 item 221: exclusive First Condemn bundle trail.
+	prestige_condemn = trailVisual(
+		{ { 255, 215, 90 }, { 206, 86, 12 }, { 168, 118, 255 } },
+		{ 255, 200, 60 },
+		0.52,
+		40
+	),
 }
 
 function CosmeticShop.trailVisual(trailId: string): TrailVisualDef?

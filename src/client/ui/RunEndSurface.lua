@@ -36,12 +36,16 @@ export type RunEndCallbacks = {
 	onOdometerTick: (() -> ())?,
 	onRaceRematch: (() -> ())?,
 	onRaceEmote: ((string) -> ())?,
+	-- FP5 item 201: Run 3 settle opens the Starter Pack drawer.
+	onShowStarterPack: (() -> ())?,
 }
 
 export type RunEndHandle = {
 	root: Frame,
 	show: ({ [string]: any }, { [string]: any }?) -> (),
 	showEmergencyRefuel: (boolean, () -> (), number?, number?, number?, string?) -> (),
+	hideEmergencyRefuel: () -> (),
+	animateDoubleThisRun: (number) -> (),
 	hide: () -> (),
 }
 
@@ -60,6 +64,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local C = UiTheme.COLORS
 	local lastWasCotD = false
 	local lastHadPodium = false
+	local lastFinalRubble = 0
 	local odometerNonce = 0
 	local refuelNonce = 0
 
@@ -480,6 +485,54 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	podiumFairLabel.ZIndex = 13
 	podiumFairLabel.Parent = podiumBox
 
+	-- FP5 item 201: Starter Pack popup button, shown once on the Run 3
+	-- settle only (server starterPackPopup flag), never mid-flight.
+	local starterBtn = Instance.new("TextButton")
+	starterBtn.Name = "StarterPackPopupButton"
+	starterBtn.LayoutOrder = 7
+	starterBtn.Size = UDim2.new(1, 0, 0, 44)
+	starterBtn.BackgroundColor3 = C.GOLD
+	starterBtn.Font = UiTheme.FONT_DISPLAY
+	starterBtn.Text = ""
+	starterBtn.Visible = false
+	starterBtn.ZIndex = 12
+	starterBtn.Parent = bodyScroll
+	UiTheme.styleRobuxButton(starterBtn, 10)
+
+	local starterTitle = Instance.new("TextLabel")
+	starterTitle.Name = "StarterPackPopupTitle"
+	starterTitle.Size = UDim2.new(1, -12, 0, 20)
+	starterTitle.Position = UDim2.fromOffset(6, 3)
+	starterTitle.BackgroundTransparency = 1
+	starterTitle.Font = UiTheme.FONT_DISPLAY
+	starterTitle.Text = "STARTER PACK — 3X VALUE!"
+	starterTitle.TextColor3 = C.TEXT_WHITE
+	starterTitle.TextSize = 13
+	starterTitle.TextScaled = true
+	starterTitle.ZIndex = 13
+	starterTitle.Parent = starterBtn
+	UiTheme.addTextStroke(starterTitle, 2)
+
+	local starterSub = Instance.new("TextLabel")
+	starterSub.Name = "StarterPackPopupSub"
+	starterSub.Size = UDim2.new(1, -12, 0, 14)
+	starterSub.Position = UDim2.fromOffset(6, 24)
+	starterSub.BackgroundTransparency = 1
+	starterSub.Font = UiTheme.FONT_BOLD
+	starterSub.Text = "Hazard Skin + Flame Trail + 30m 2x + Rubble Bundle — tap to view!"
+	starterSub.TextColor3 = Color3.fromRGB(255, 240, 200)
+	starterSub.TextSize = 10
+	starterSub.TextScaled = true
+	starterSub.ZIndex = 13
+	starterSub.Parent = starterBtn
+	UiTheme.addTextStroke(starterSub, 1.5)
+
+	starterBtn.Activated:Connect(function()
+		if callbacks.onShowStarterPack ~= nil then
+			callbacks.onShowStarterPack()
+		end
+	end)
+
 	-- Total Rubble Row + inline 2x THIS RUN button (Fix Pass 4 rows 9/10)
 	local totalRow = Instance.new("Frame")
 	totalRow.Name = "TotalRow"
@@ -529,7 +582,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	offerBtn.Position = UDim2.fromScale(0.65, 0)
 	offerBtn.Font = UiTheme.FONT_DISPLAY
 	offerBtn.Text = "2x RUN ("
-		.. UiTheme.formatRobux(balance.MONETIZATION.prod_2x_this_run.priceRobux)
+		.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_2x_this_run"))
 		.. ")"
 	offerBtn.TextColor3 = Color3.fromRGB(246, 232, 255)
 	offerBtn.TextSize = 14
@@ -1269,8 +1322,20 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				balance.EMERGENCY_REFUEL.HULL_RESTORE_FRACTION,
 				livePrice
 			) .. " (Non-qualifying)"
-			refuelValue.Text =
-				CurrencyFormat.emergencyRefuelValueLine(curChain or 1, curDist or 0, bestDist or 0)
+			-- FP5 item 204: near-miss PB/milestone copy wins when this
+			-- run ended within 300m of a goal.
+			local nearMissLine = CurrencyFormat.nearMissRefuelLine(
+				curDist or 0,
+				bestDist or 0,
+				balance.EMERGENCY_REFUEL.NEAR_MISS_GAP_METERS
+			)
+			refuelValue.Text = if nearMissLine ~= nil
+				then nearMissLine
+				else CurrencyFormat.emergencyRefuelValueLine(
+					curChain or 1,
+					curDist or 0,
+					bestDist or 0
+				)
 			refuelBuyBtn.Text = "CONTINUE — " .. UiTheme.formatRobux(livePrice)
 			refuelOverlay.Visible = true
 			backdrop.Visible = true
@@ -1340,6 +1405,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			local finalRubble = if type(summary.finalRubble) == "number"
 				then summary.finalRubble
 				else 0
+			lastFinalRubble = finalRubble
+			-- FP5 item 201: starter popup button (Run 3 settle only).
+			starterBtn.Visible = res.starterPackPopup == true
+			if res.starterPackPopup == true then
+				starterTitle.Text = "STARTER PACK "
+					.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
+					.. " — 3X VALUE!"
+			end
 
 			local racePodium = if type(res.racePodium) == "table" then res.racePodium else nil
 			-- Fix Pass 4 rows 5/6: mode pill + labeled Fly Again / Switch CTAs.
@@ -1618,6 +1691,37 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					if show2x and backdrop.Visible then
 						offerBtn.Visible = true
 					end
+				end
+			end)
+		end,
+		hideEmergencyRefuel = function()
+			refuelNonce += 1
+			refuelOverlay.Visible = false
+		end,
+		-- FP5 item 203: live doubling animation on 2x purchase.
+		animateDoubleThisRun = function(bonusRubble: number)
+			odometerNonce += 1
+			local myOdo = odometerNonce
+			local fromVal = lastFinalRubble
+			local toVal = fromVal + math.max(0, math.floor(bonusRubble))
+			offerBtn.Visible = false
+			totalLeft.Text = "TOTAL RUBBLE x2!"
+			task.spawn(function()
+				local steps = 14
+				for i = 1, steps do
+					if odometerNonce ~= myOdo or not backdrop.Visible then
+						return
+					end
+					local eased = 1 - ((1 - (i / steps)) ^ 2)
+					local val = math.floor(fromVal + (toVal - fromVal) * eased + 0.5)
+					totalRight.Text = UiTheme.formatRubbleDelta(val)
+					if callbacks.onOdometerTick ~= nil and (i % 2 == 1) then
+						callbacks.onOdometerTick()
+					end
+					task.wait(0.05)
+				end
+				if odometerNonce == myOdo then
+					totalRight.Text = UiTheme.formatRubbleDelta(toVal)
 				end
 			end)
 		end,

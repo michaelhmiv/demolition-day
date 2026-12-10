@@ -62,6 +62,8 @@ UiTheme.COLORS = {
 	ROBUX_DARK = Color3.fromRGB(88, 28, 146),
 	ROBUX_STROKE = Color3.fromRGB(224, 184, 255),
 	ROBUX_TEAL = Color3.fromRGB(32, 214, 196),
+	-- FP5 item 218: vibrant purple -> emerald Robux gradient terminus.
+	ROBUX_GRADIENT_TO = Color3.fromRGB(24, 205, 150),
 
 	-- Gold / Blue accents
 	GOLD = Color3.fromRGB(252, 212, 44),
@@ -918,12 +920,23 @@ end
 -- Fix Pass 4 rows 3/22: the dedicated Robux button theme (purple/teal
 -- accent), used for paid prompts and never for Rubble spending.
 function UiTheme.styleRobuxButton(btn: GuiButton, cornerRadius: number?): UIScale
-	return UiTheme.styleButton(
+	local scale = UiTheme.styleButton(
 		btn,
 		UiTheme.COLORS.ROBUX,
 		UiTheme.COLORS.ROBUX_STROKE,
 		cornerRadius or UiLayout.BUTTON_CORNER_RADIUS
 	)
+	-- FP5 item 218: every Robux button wears the same vibrant purple ->
+	-- emerald gradient (uniform with the white Robux price text on top).
+	local grad = btn:FindFirstChildOfClass("UIGradient")
+	if grad ~= nil then
+		grad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, UiTheme.COLORS.ROBUX),
+			ColorSequenceKeypoint.new(1, UiTheme.COLORS.ROBUX_GRADIENT_TO),
+		})
+		grad.Rotation = 45
+	end
+	return scale
 end
 
 local jumpHideWired = false
@@ -1014,6 +1027,29 @@ end
 local monetizationPromptInFlight = false
 local purchaseFinishedHook: ((string, boolean) -> ())? = nil
 
+-- FP5 item 217: flight guard provider (HudController supplies isFlying).
+-- No Robux popup may interrupt active flight; the run-end Emergency
+-- Refuel choice is the only intentional exception.
+local flightGuardProvider: (() -> boolean)? = nil
+
+function UiTheme.setFlightGuardProvider(provider: () -> boolean)
+	flightGuardProvider = provider
+end
+
+-- FP5 item 215: Robux funnel hook (HudController forwards steps to the
+-- server Telemetry logger; AnalyticsService events are server-logged).
+local funnelHook: ((string, string) -> ())? = nil
+
+function UiTheme.setFunnelHook(hook: (string, string) -> ())
+	funnelHook = hook
+end
+
+local function emitFunnel(step: string, itemId: string)
+	if funnelHook ~= nil then
+		funnelHook(step, itemId)
+	end
+end
+
 function UiTheme.setPurchaseFinishedHook(hook: (string, boolean) -> ())
 	purchaseFinishedHook = hook
 end
@@ -1042,6 +1078,13 @@ function UiTheme.promptMonetizationItem(
 		onNotice("Coming Soon!")
 		return
 	end
+	-- FP5 items 215/217: funnel PromptShown + never interrupt flight.
+	emitFunnel("PromptShown", itemId)
+	local inFlightNow = flightGuardProvider ~= nil and flightGuardProvider()
+	if not CurrencyFormat.canPromptRobuxDuringFlight(itemId, inFlightNow == true) then
+		onNotice("Finish your run first — the Shop opens in the Hub!")
+		return
+	end
 	local player = Players.LocalPlayer
 	if player == nil then
 		return
@@ -1064,6 +1107,7 @@ function UiTheme.promptMonetizationItem(
 		monetizationPromptInFlight = false
 		setButtonProcessing(button, false, originalText)
 	end)
+	emitFunnel("PromptClicked", itemId)
 	pcall(function()
 		if item.kind == "gamepass" then
 			MarketplaceService:PromptGamePassPurchase(player, item.productId)
@@ -1127,20 +1171,31 @@ function UiTheme.promptGiftMonetizationItem(
 	end)
 end
 
--- Fix Pass 4 row 25: celebrate a completed Game Pass purchase client-side
--- (developer products celebrate via the server PurchaseCompleted event).
+-- FP5 items 213/215: live Game Pass refresh + funnel completion steps.
+-- The hook notifies the server, which re-verifies ownership with
+-- UserOwnsGamePassAsync before applying anything (never trust the client).
 MarketplaceService.PromptGamePassPurchaseFinished:Connect(
 	function(_player: Player, gamePassId: number, purchased: boolean)
-		if purchased and purchaseFinishedHook ~= nil then
-			for id, item in balance.MONETIZATION do
-				if
-					item.kind == "gamepass"
-					and item.productId == gamePassId
-					and item.productId > 0
-				then
+		for id, item in balance.MONETIZATION do
+			if item.kind == "gamepass" and item.productId == gamePassId and item.productId > 0 then
+				emitFunnel(if purchased then "PurchaseCompleted" else "PurchaseCanceled", id)
+				if purchased and purchaseFinishedHook ~= nil then
 					purchaseFinishedHook(id, true)
-					break
 				end
+				break
+			end
+		end
+	end
+)
+
+-- FP5 item 215: developer-product prompt outcomes complete the funnel
+-- client-side (the server PurchaseCompleted event still celebrates).
+MarketplaceService.PromptPurchaseFinished:Connect(
+	function(_player: Player, productId: number, wasPurchased: boolean)
+		for id, item in balance.MONETIZATION do
+			if item.kind == "devproduct" and item.productId == productId and item.productId > 0 then
+				emitFunnel(if wasPurchased then "PurchaseCompleted" else "PurchaseCanceled", id)
+				break
 			end
 		end
 	end

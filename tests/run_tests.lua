@@ -38,6 +38,7 @@ local specs = {
 	require("./v25_races_depth.spec"),
 	require("./v25_hub_life.spec"),
 	require("./v25_cosmetics_slice8.spec"),
+	require("./v25_monetization_slice9.spec"),
 }
 
 local passed = 0

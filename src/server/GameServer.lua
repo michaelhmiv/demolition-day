@@ -348,6 +348,9 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		),
 		featuredPedestals = Monetization.getFeaturedPedestalItems(getUtcDate()),
 		frenzyActiveUntil = core.frenzy.activeUntil,
+		-- FP5 item 208: who bought the active Frenzy (thank-you target).
+		frenzyActivatedByUserId = core.frenzy.activatedByUserId,
+		frenzyActivatedByName = core.frenzy.activatedByName,
 		coopDemolitionProgress = core.coopDemolitionProgress,
 		coopDemolitionGoal = core.coopDemolitionGoal,
 		serverKingUserId = core.serverKingUserId,
@@ -756,6 +759,39 @@ function GameServer.start()
 		if snap ~= nil then
 			serverEvent:FireClient(player, "StateSync", snap)
 		end
+		-- FP5 items 213/224: verify owned Game Passes live on join and
+		-- announce any newly applied pass with a restored toast.
+		task.spawn(function()
+			local anyApplied213 = false
+			for passId213, passItem213 in balance.MONETIZATION do
+				if passItem213.kind == "gamepass" and passItem213.productId > 0 then
+					local okOwn213, owns213 = pcall(function()
+						return MarketplaceService:UserOwnsGamePassAsync(
+							player,
+							passItem213.productId
+						)
+					end)
+					if okOwn213 and owns213 == true then
+						local applied213 =
+							GameCore.applyOwnedGamePass(core, player.UserId, passId213)
+						if applied213 then
+							anyApplied213 = true
+							serverEvent:FireClient(player, "PurchaseRestored", {
+								itemId = passId213,
+								itemName = passItem213.name,
+							})
+						end
+					end
+				end
+			end
+			if anyApplied213 then
+				refreshHubRocketPad(player.UserId)
+				local snap213 = makeStateSnapshot(player.UserId)
+				if snap213 ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap213)
+				end
+			end
+		end)
 		-- Notify hub of updated player/pad state
 		serverEvent:FireAllClients("HubUpdated", { courseIndex = sess.courseIndex })
 	end
@@ -1571,6 +1607,68 @@ function GameServer.start()
 				end
 			end
 			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "thank_frenzy_buyer" then
+			-- FP5 item 208: hub thank-you pays the Frenzy buyer +10 RBL.
+			local okT, reasonT, resT =
+				GameCore.handleThankFrenzyBuyer(core, player.UserId, os.time())
+			if okT and resT ~= nil then
+				local buyerPlayerT = playersById[resT.buyerUserId :: number]
+				if buyerPlayerT ~= nil then
+					serverEvent:FireClient(buyerPlayerT, "FrenzyThanked", {
+						thankerName = resT.thankerName,
+						rubbleGranted = resT.rubbleGranted,
+					})
+					local snapT = makeStateSnapshot(resT.buyerUserId :: number)
+					if snapT ~= nil then
+						serverEvent:FireClient(buyerPlayerT, "StateSync", snapT)
+					end
+				end
+			end
+			return { ok = okT, reason = reasonT, data = resT }
+		elseif type(payload) == "table" and payload.action == "log_robux_funnel" then
+			-- FP5 item 215: client funnel steps land in AnalyticsService here.
+			local stepF = if type(payload.step) == "string" then payload.step else ""
+			local itemF = if type(payload.itemId) == "string" then payload.itemId else ""
+			if Telemetry.isValidFunnelStep(stepF) and balance.MONETIZATION[itemF] ~= nil then
+				Telemetry.logRobuxFunnel(player, stepF, itemF)
+				return { ok = true, reason = "ok", data = nil }
+			end
+			return { ok = false, reason = "invalid_funnel_step", data = nil }
+		elseif type(payload) == "table" and payload.action == "gamepass_purchase_finished" then
+			-- FP5 item 213: live refresh; never trust the client claim,
+			-- re-verify with UserOwnsGamePassAsync before applying.
+			local passItemId = if type(payload.itemId) == "string" then payload.itemId else ""
+			local passDef = balance.MONETIZATION[passItemId]
+			local passInvalid = passDef == nil
+				or (passDef ~= nil and passDef.kind ~= "gamepass")
+				or (passDef ~= nil and not (passDef.productId > 0))
+			if passInvalid or passDef == nil then
+				return { ok = false, reason = "unknown_pass", data = nil }
+			end
+			local okOwnP, ownsP = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player, passDef.productId)
+			end)
+			if not okOwnP or ownsP ~= true then
+				return { ok = false, reason = "pass_not_owned", data = nil }
+			end
+			local appliedP, applyReasonP =
+				GameCore.applyOwnedGamePass(core, player.UserId, passItemId)
+			if appliedP then
+				serverEvent:FireClient(player, "PurchaseRestored", {
+					itemId = passItemId,
+					itemName = passDef.name,
+				})
+				refreshHubRocketPad(player.UserId)
+			end
+			local snapP = makeStateSnapshot(player.UserId)
+			if snapP ~= nil then
+				serverEvent:FireClient(player, "StateSync", snapP)
+			end
+			return {
+				ok = true,
+				reason = if appliedP then "applied" else applyReasonP,
+				data = { applied = appliedP },
+			}
 		elseif type(payload) == "table" and payload.action == "claim_vip_daily" then
 			-- FP5 item 194: VIP daily bonus chest.
 			local ok, reason, res =
@@ -1653,6 +1751,13 @@ function GameServer.start()
 		local outcome =
 			GameCore.handleProcessReceipt(core, userId, receiptId, matchedItemId, os.time())
 		local buyer = playersById[userId]
+		-- FP5 item 225: PurchaseGranted ONLY after the profile mutation
+		-- (receipt ring entry) is recorded; transient errors retry.
+		local sess225 = core.sessions[userId]
+		local profile225 = if sess225 ~= nil then sess225.profile else {}
+		if Monetization.decidePurchase(outcome, profile225, receiptId) ~= "PurchaseGranted" then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
 		if outcome.granted or outcome.reason == "already_processed" then
 			-- Row 142: frenzy celebration fires once via flushCallouts below.
 			if buyer ~= nil and outcome.granted then
@@ -1669,6 +1774,23 @@ function GameServer.start()
 						itemName = grantedDef.name,
 					})
 				end
+				-- FP5 item 205: sweep the cleared corridor visually and
+				-- hand the client everything needed to resume this run.
+				local refuelRun225 = if sess225 ~= nil then sess225.activeRun else nil
+				if outcome.triggeredRefuel and refuelRun225 ~= nil then
+					local built225 = builtCourses[userId]
+					if built225 ~= nil then
+						for _, sweep225 in refuelRun225.lastRefuelSweep do
+							FieldBuilder.applyCrackAndBreak(
+								built225,
+								sweep225.segmentIndex,
+								sweep225.partId,
+								3,
+								nil
+							)
+						end
+					end
+				end
 				serverEvent:FireClient(buyer, "PurchaseCompleted", {
 					itemId = matchedItemId,
 					itemName = if grantedItem ~= nil
@@ -1677,6 +1799,10 @@ function GameServer.start()
 					rubbleGranted = outcome.rubbleGranted,
 					triggeredFrenzy = outcome.triggeredFrenzy,
 					triggeredRefuel = outcome.triggeredRefuel,
+					runId = if refuelRun225 ~= nil then refuelRun225.runId else nil,
+					pos = if refuelRun225 ~= nil then refuelRun225.pos else nil,
+					courseIndex = if sess225 ~= nil then sess225.courseIndex else nil,
+					isCotD = if refuelRun225 ~= nil then refuelRun225.isCotD else nil,
 				})
 				Telemetry.logEconomyEvent(
 					buyer,

@@ -151,6 +151,36 @@ function Telemetry.logEconomyEvent(player: Player?, action: string, detail: stri
 	})
 end
 
+-- FP5 item 215: Robux funnel steps (PromptShown, PromptClicked,
+-- PurchaseCompleted, PurchaseCanceled) logged as EconomyEvent rows so
+-- conversion per offer is visible without a sixth custom event kind.
+Telemetry.FUNNEL_STEPS = {
+	"PromptShown",
+	"PromptClicked",
+	"PurchaseCompleted",
+	"PurchaseCanceled",
+}
+
+function Telemetry.isValidFunnelStep(step: string): boolean
+	for _, valid in Telemetry.FUNNEL_STEPS do
+		if valid == step then
+			return true
+		end
+	end
+	return false
+end
+
+function Telemetry.logRobuxFunnel(player: Player?, step: string, itemId: string)
+	if not Telemetry.isValidFunnelStep(step) then
+		return
+	end
+	safeLog(player, Telemetry.EVENTS.ECONOMY_EVENT, 1, {
+		action = "robux_funnel",
+		step = step,
+		itemId = itemId,
+	})
+end
+
 function Telemetry.logErrorBreadcrumb(player: Player?, operation: string, detail: string)
 	safeLog(player, Telemetry.EVENTS.ERROR_BREADCRUMB, 1, {
 		operation = operation,

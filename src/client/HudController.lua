@@ -560,6 +560,24 @@ function HudController.init()
 		onNotice = function(msg: string)
 			HudController.showServerCallout(msg)
 		end,
+		-- FP5 item 201: Run 3 settle -> Starter Pack drawer, once.
+		onShowStarterPack = function()
+			isRunEndVisible = false
+			if runEnd ~= nil then
+				runEnd.hide()
+			end
+			updateSettingsVisibility(true)
+			if shop ~= nil then
+				shop.setVisible(false)
+			end
+			if hub ~= nil then
+				hub.setVisible(true)
+				if latestState ~= nil then
+					hub.refresh(latestState)
+				end
+				hub.openDrawer("starter")
+			end
+		end,
 		onOdometerTick = function()
 			if onOdometerTickCb ~= nil then
 				onOdometerTickCb()
@@ -969,6 +987,22 @@ function HudController.init()
 				end
 			end)
 		end,
+		-- FP5 item 208: THANK the Frenzy buyer from the hub.
+		onThankFrenzy = function()
+			task.spawn(function()
+				local okThank, resThank = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "thank_frenzy_buyer" })
+				end)
+				if okThank and type(resThank) == "table" and resThank.ok then
+					HudController.showServerCallout("Thanks sent! The Frenzy buyer gets +10 RBL!")
+				else
+					local reason = if type(resThank) == "table"
+						then tostring(resThank.reason)
+						else "unavailable"
+					HudController.showServerCallout("Thank unavailable: " .. reason)
+				end
+			end)
+		end,
 		onBuyRubbleSink = function(sinkId: string)
 			task.spawn(function()
 				local ok, res = pcall(function()
@@ -1058,6 +1092,41 @@ function HudController.init()
 				shop.refresh(latestState)
 			end
 		end
+	end)
+
+	-- FP5 item 217: Robux prompts never interrupt active flight.
+	UiTheme.setFlightGuardProvider(function()
+		return isFlying
+	end)
+	-- FP5 item 215: forward every Robux funnel step to the server logger.
+	UiTheme.setFunnelHook(function(step: string, itemId: string)
+		task.spawn(function()
+			pcall(function()
+				redeemCodeFn:InvokeServer({
+					action = "log_robux_funnel",
+					step = step,
+					itemId = itemId,
+				})
+			end)
+		end)
+	end)
+	-- FP5 item 213: a finished Game Pass prompt asks the server to
+	-- re-verify ownership live (UserOwnsGamePassAsync) and refresh.
+	UiTheme.setPurchaseFinishedHook(function(itemId: string, purchased: boolean)
+		if not purchased then
+			return
+		end
+		task.spawn(function()
+			local okPass, resPass = pcall(function()
+				return redeemCodeFn:InvokeServer({
+					action = "gamepass_purchase_finished",
+					itemId = itemId,
+				})
+			end)
+			if okPass and type(resPass) == "table" and resPass.ok then
+				HudController.showPurchaseCelebration(itemId)
+			end
+		end)
 	end)
 end
 
@@ -1285,7 +1354,8 @@ function HudController.showPurchaseCelebration(itemName: string)
 	if onPurchaseHookCb ~= nil then
 		onPurchaseHookCb(itemName)
 	end
-	HudController.showServerCallout("PURCHASE COMPLETE! " .. itemName)
+	-- FP5 item 224: one crisp restored/applied toast for every completion.
+	HudController.showServerCallout("Purchase Restored / Applied! " .. itemName)
 	local screen = screenGuiRef
 	if screen == nil then
 		return
@@ -1327,6 +1397,28 @@ function HudController.showPurchaseCelebration(itemName: string)
 			burst:Destroy()
 		end
 	end)
+end
+
+-- FP5 item 205: hide the refuel overlay when the purchase lands and the
+-- server resumes the run (the countdown nonce is cancelled).
+function HudController.hideEmergencyRefuel()
+	if runEnd ~= nil then
+		runEnd.hideEmergencyRefuel()
+	end
+	updateSettingsVisibility(true)
+end
+
+-- FP5 item 203: animate TOTAL RUBBLE doubling on a 2x This Run purchase.
+function HudController.animateDoubleThisRun(bonusRubble: number)
+	if runEnd ~= nil then
+		runEnd.animateDoubleThisRun(bonusRubble)
+	end
+end
+
+-- FP5 item 208: Frenzy thank-you confetti + toast for the buyer.
+function HudController.showFrenzyThankToast(message: string)
+	HudController.showPurchaseCelebration(message)
+	HudController.showServerCallout(message)
 end
 
 function HudController.onFlightTick(state: { [string]: any })

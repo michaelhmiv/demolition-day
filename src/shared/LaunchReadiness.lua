@@ -85,8 +85,11 @@ LaunchReadiness.APPROVED_PRICES = {
 	prod_server_frenzy = 129,
 	prod_emergency_refuel = 25,
 	rubble_pack_small = 19,
-	rubble_pack_medium = 79,
-	rubble_pack_large = 249,
+	rubble_pack_medium = 49, -- FP5 item 209
+	rubble_pack_large = 119, -- FP5 item 209
+	rubble_pack_mega = 299, -- FP5 item 209
+	prod_2x_30min_boost = 39, -- FP5 item 207
+	prod_first_condemn_bundle = 79, -- FP5 item 221
 }
 
 -- §8 price bands for cosmetic categories (Robux).

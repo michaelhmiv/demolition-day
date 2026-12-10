@@ -51,6 +51,8 @@ export type HubCallbacks = {
 	-- FP5 items 186/194/199: randomize toggle, VIP daily chest, wishlist pin.
 	onToggleRandomizeCosmetics: ((boolean) -> ())?,
 	onClaimVipDaily: (() -> ())?,
+	-- FP5 item 208: THANK the Frenzy buyer (+10 RBL social pop).
+	onThankFrenzy: (() -> ())?,
 	onSetWishlist: ((string) -> ())?,
 	onQueueRace: ((string, boolean, boolean?, string?, string?) -> ())?,
 	onRaceReady: ((boolean) -> ())?,
@@ -204,6 +206,24 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	UiTheme.addCorner(rubblePill, 10)
 	local rubbleStroke = UiTheme.addStroke(rubblePill, C.GOLD, 2)
 	UiTheme.addTextStroke(rubblePill, 2)
+
+	-- FP5 item 219: glowing VIP Daily Bonus indicator on the Hub HUD.
+	local vipDailyLbl = Instance.new("TextLabel")
+	vipDailyLbl.Name = "VipDailyBonusIndicator"
+	vipDailyLbl.Size = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_WIDTH + 72, 22)
+	vipDailyLbl.Position = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_X, topInset + 76)
+	vipDailyLbl.BackgroundColor3 = Color3.fromRGB(74, 52, 8)
+	vipDailyLbl.BackgroundTransparency = 0.10
+	vipDailyLbl.Font = UiTheme.FONT_DISPLAY
+	vipDailyLbl.Text = ""
+	vipDailyLbl.TextColor3 = C.GOLD
+	vipDailyLbl.TextSize = 11
+	vipDailyLbl.Visible = false
+	vipDailyLbl.ZIndex = 7
+	vipDailyLbl.Parent = root
+	UiTheme.addCorner(vipDailyLbl, 8)
+	UiTheme.addStroke(vipDailyLbl, C.GOLD, 2.5)
+	UiTheme.addTextStroke(vipDailyLbl, 1.5)
 
 	-- FP5 item 141: Race Rating / Division badge on the hub HUD nameplate.
 	local divisionPill = Instance.new("TextLabel")
@@ -1026,7 +1046,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	-- benefit, shows stacking state when already active, and offers gifting.
 	local frenzyModal = Instance.new("Frame")
 	frenzyModal.Name = "FrenzyConfirmModal"
-	frenzyModal.Size = UDim2.fromOffset(340, 232)
+	frenzyModal.Size = UDim2.fromOffset(340, 278) -- FP5 item 208: room for THANK button
 	frenzyModal.AnchorPoint = Vector2.new(0.5, 0.5)
 	frenzyModal.Position = UDim2.new(0.5, 0, 0.5, math.floor(topInset * 0.3))
 	frenzyModal.BackgroundColor3 = C.PANEL_NAVY
@@ -1120,12 +1140,37 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		frenzyModal.Visible = false
 	end)
 
+	-- FP5 item 208: THANK @Buyer! — fires confetti for the buyer and a
+	-- +10 RBL social pop on their balance (server-enforced, once each).
+	local frenzyThankBtn = Instance.new("TextButton")
+	frenzyThankBtn.Name = "ThankFrenzyButton"
+	frenzyThankBtn.Size = UDim2.new(1, -24, 0, 36)
+	frenzyThankBtn.Position = UDim2.fromOffset(12, 202)
+	frenzyThankBtn.Font = UiTheme.FONT_DISPLAY
+	frenzyThankBtn.Text = "THANK @Player!"
+	frenzyThankBtn.TextColor3 = C.TEXT_WHITE
+	frenzyThankBtn.TextSize = 13
+	frenzyThankBtn.Visible = false
+	frenzyThankBtn.ZIndex = 31
+	frenzyThankBtn.Parent = frenzyModal
+	UiTheme.styleButton(frenzyThankBtn, C.ORANGE, Color3.fromRGB(255, 224, 180), 10)
+	UiTheme.addTextStroke(frenzyThankBtn, 2)
+	frenzyThankBtn.Activated:Connect(function()
+		if callbacks.onThankFrenzy ~= nil then
+			callbacks.onThankFrenzy()
+		end
+	end)
+
 	frenzyBtn.Activated:Connect(function()
 		local price = UiTheme.getDisplayPriceRobux("prod_server_frenzy")
 		local untilT = if type(lastState.frenzyActiveUntil) == "number"
 			then lastState.frenzyActiveUntil
 			else 0
 		local state = CurrencyFormat.frenzyButtonState(untilT, os.time(), price)
+		local hubCount = if type(lastState.hubPlayers) == "table"
+			then #(lastState.hubPlayers :: { any })
+			else 0
+		local extension = CurrencyFormat.frenzyExtensionPrompt(untilT, os.time(), hubCount, price)
 		if state.active then
 			frenzyModalStatus.Text = string.format(
 				"ACTIVE NOW — %dm left. Buying again adds +15 minutes!",
@@ -1135,6 +1180,26 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		else
 			frenzyModalStatus.Text = "Not active yet — be the spark for the whole server!"
 			frenzyConfirmBtn.Text = "ACTIVATE 15 MIN — " .. UiTheme.formatRobux(price)
+		end
+		-- FP5 item 220: extension prompt with 60s left on a hyped hub.
+		if extension.show then
+			frenzyModalStatus.Text = string.format(
+				"Only %ds of Frenzy left — extend it for everyone!",
+				extension.secondsLeft
+			)
+			frenzyConfirmBtn.Text = extension.subtitle:upper()
+		end
+		-- FP5 item 208: thank button only when someone else bought it.
+		local buyerId = if type(lastState.frenzyActivatedByUserId) == "number"
+			then lastState.frenzyActivatedByUserId
+			else nil
+		local buyerName = if type(lastState.frenzyActivatedByName) == "string"
+			then lastState.frenzyActivatedByName :: string
+			else ""
+		local ownId = if type(lastState.userId) == "number" then lastState.userId else 0
+		frenzyThankBtn.Visible = state.active and buyerId ~= nil and buyerId ~= ownId
+		if frenzyThankBtn.Visible then
+			frenzyThankBtn.Text = CurrencyFormat.frenzyThankLabel(buyerName)
 		end
 		UiTheme.hideJumpButtonAlways()
 		frenzyModal.Visible = true
@@ -2192,6 +2257,22 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						callbacks.onNotice("Enter a valid promo code!")
 					end
 				end)
+
+				-- FP5 item 216: Creator Code / Support a Creator slot.
+				local creatorLbl = Instance.new("TextLabel")
+				creatorLbl.Name = "CreatorCodeSlot"
+				creatorLbl.LayoutOrder = 5
+				creatorLbl.Size = UDim2.new(1, 0, 0, 20)
+				creatorLbl.BackgroundTransparency = 1
+				creatorLbl.Font = UiTheme.FONT_BOLD
+				creatorLbl.Text =
+					"CREATOR CODE / SUPPORT A CREATOR — enter a creator code above (partner codes open at launch!)"
+				creatorLbl.TextColor3 = C.TEXT_MUTED
+				creatorLbl.TextSize = 11
+				creatorLbl.TextWrapped = true
+				creatorLbl.TextXAlignment = Enum.TextXAlignment.Left
+				creatorLbl.ZIndex = 20
+				creatorLbl.Parent = drawerBody
 			elseif selectedShopTab == "passes" then
 				-- Fix Pass 4 rows 14/16/20/23: dedicated GAME PASSES tab with
 				-- benefit bullets, launch-week strikethrough badge, live prices,
@@ -2245,10 +2326,26 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						badgeLbl.Text = "LAUNCH WEEK 40% OFF"
 						badgeLbl.TextColor3 = C.TEXT_DARK
 						badgeLbl.TextSize = 11
-						badgeLbl.Visible = isLaunchPass
+						badgeLbl.Visible = isLaunchPass and not owned -- FP5 item 212: owned wins the slot
 						badgeLbl.ZIndex = 20
 						badgeLbl.Parent = card
 						UiTheme.addCorner(badgeLbl, 6)
+
+						-- FP5 item 212: PASSES OWNED green checkmark badge.
+						local ownedBadge = Instance.new("TextLabel")
+						ownedBadge.Name = "PassesOwnedBadge"
+						ownedBadge.Size = UDim2.fromOffset(168, 18)
+						ownedBadge.Position = UDim2.fromOffset(12, 30)
+						ownedBadge.BackgroundColor3 = C.GREEN
+						ownedBadge.Font = UiTheme.FONT_DISPLAY
+						ownedBadge.Text = "\u{2713} PASSES OWNED"
+						ownedBadge.TextColor3 = C.TEXT_WHITE
+						ownedBadge.TextSize = 11
+						ownedBadge.Visible = owned
+						ownedBadge.ZIndex = 20
+						ownedBadge.Parent = card
+						UiTheme.addCorner(ownedBadge, 6)
+						UiTheme.addTextStroke(ownedBadge, 1.5)
 
 						local dLbl = Instance.new("TextLabel")
 						dLbl.Size = UDim2.new(0.62, -12, 0, 40)
@@ -2292,8 +2389,9 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 							strikeLbl.Position = UDim2.new(0.74, 0, 0, 46)
 							strikeLbl.BackgroundTransparency = 1
 							strikeLbl.Font = UiTheme.FONT_BOLD
+							-- FP5 item 206: prominent launch-week anchor price.
 							strikeLbl.Text =
-								CurrencyFormat.formatLaunchWeekPrice(item.priceRobux, displayPrice)
+								CurrencyFormat.launchWeekSaleText(item.priceRobux, displayPrice)
 							strikeLbl.TextColor3 = C.TEXT_MUTED
 							strikeLbl.TextSize = 11
 							strikeLbl.ZIndex = 20
@@ -2407,23 +2505,40 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				-- VALUE) and live prices. Starter Pack hides when ineligible.
 				local packIds = {
 					"prod_starter_pack",
+					"prod_2x_30min_boost",
+					"prod_first_condemn_bundle",
 					"rubble_pack_small",
 					"rubble_pack_medium",
 					"rubble_pack_large",
+					"rubble_pack_mega",
 				}
 				for idx, packId in packIds do
 					local item = balance.MONETIZATION[packId]
 					if item ~= nil then
-						local showStarter = packId ~= "prod_starter_pack"
-							or CurrencyFormat.shouldShowStarterPackForProfile(profile)
-						if showStarter then
+						-- FP5 items 207/221: boost always shows; the condemn
+						-- bundle shows only at Condemn Lv1+ while unclaimed.
+						local showCard = true
+						if packId == "prod_starter_pack" then
+							showCard = CurrencyFormat.shouldShowStarterPackForProfile(profile)
+						elseif packId == "prod_first_condemn_bundle" then
+							showCard = CurrencyFormat.firstCondemnBundleOffer(
+								math.floor((profile.CondemnLevel :: number?) or 0),
+								profile.FirstCondemnBundleClaimed == true
+							)
+						end
+						if showCard then
 							local scaledAmt = if packId == "prod_starter_pack"
 								then balance.STARTER_PACK.STARTER_RUBBLE_BONUS
 								else MetaSystem.computeScaledRubblePack(profile, packId)
 							local tag = if packId == "prod_starter_pack"
 								then "ONE-TIME VALUE"
+								elseif packId == "prod_2x_30min_boost" then "30-MIN 2X BOOST"
+								elseif
+									packId == "prod_first_condemn_bundle"
+								then "1-TIME CELEBRATION"
 								else CurrencyFormat.rubblePackTag(item.scaleRunMultiple or 0)
 							local isHighlighted = packId == "rubble_pack_large"
+								or packId == "rubble_pack_mega"
 								or packId == "rubble_pack_medium"
 								or packId == "prod_starter_pack"
 
@@ -2463,6 +2578,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 									"Hazard Skin + Flame Trail + 30m 2x + %s!",
 									UiTheme.formatRubbleDelta(scaledAmt)
 								)
+							elseif packId == "prod_2x_30min_boost" then
+								-- FP5 item 207: consumable 30-min boost copy.
+								dLbl.Text = "2x Rubble for 30 minutes (stacks on temp boosts!)"
+							elseif packId == "prod_first_condemn_bundle" then
+								-- FP5 item 221: celebration bundle copy.
+								dLbl.Text =
+									"Prestige Trail + 30m 2x Rubble — rocket through prestige!"
 							else
 								dLbl.Text = string.format(
 									"%s (%dx your avg run, scales with you!)",
@@ -2475,6 +2597,34 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 							dLbl.TextXAlignment = Enum.TextXAlignment.Left
 							dLbl.ZIndex = 20
 							dLbl.Parent = card
+
+							-- FP5 item 209: exact amount wears the Rubble brick icon.
+							if item.category == "rubble_pack" then
+								local brickIcon = UiTheme.createIcon(card, "rubble_brick", 20)
+								brickIcon.Name = "RubbleBrickIcon"
+								brickIcon.Position = UDim2.fromOffset(10, 35)
+								dLbl.Position = UDim2.fromOffset(36, 34)
+							end
+
+							-- FP5 item 210: pack ribbons (cyan/gold).
+							local ribbon =
+								CurrencyFormat.rubblePackRibbon(item.scaleRunMultiple or 0)
+							if ribbon ~= nil then
+								local ribbonLbl = Instance.new("TextLabel")
+								ribbonLbl.Name = "PackRibbon"
+								ribbonLbl.Size = UDim2.fromOffset(118, 17)
+								ribbonLbl.Position = UDim2.new(0.74, -8, 0, 3)
+								ribbonLbl.BackgroundColor3 = if ribbon.kind == "gold"
+									then C.GOLD
+									else C.CYAN
+								ribbonLbl.Font = UiTheme.FONT_DISPLAY
+								ribbonLbl.Text = ribbon.text
+								ribbonLbl.TextColor3 = C.TEXT_DARK
+								ribbonLbl.TextSize = 10
+								ribbonLbl.ZIndex = 21
+								ribbonLbl.Parent = card
+								UiTheme.addCorner(ribbonLbl, 5)
+							end
 
 							local bBtn = Instance.new("TextButton")
 							bBtn.Size = UDim2.new(0.25, -8, 0, 42)
@@ -3209,6 +3359,65 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			sContents.TextXAlignment = Enum.TextXAlignment.Left
 			sContents.ZIndex = 20
 			sContents.Parent = stage
+
+			-- FP5 item 202: "3X VALUE!" side-by-side breakdown of all 4 items.
+			local valueHeader = Instance.new("TextLabel")
+			valueHeader.Name = "StarterValueHeader"
+			valueHeader.LayoutOrder = 2
+			valueHeader.Size = UDim2.new(1, 0, 0, 22)
+			valueHeader.BackgroundTransparency = 1
+			valueHeader.Font = UiTheme.FONT_DISPLAY
+			valueHeader.Text = CurrencyFormat.STARTER_VALUE_HEADER
+			valueHeader.TextColor3 = C.GOLD
+			valueHeader.TextSize = 16
+			valueHeader.TextXAlignment = Enum.TextXAlignment.Left
+			valueHeader.ZIndex = 20
+			valueHeader.Parent = drawerBody
+			UiTheme.addTextStroke(valueHeader, 2)
+
+			local valueTiles = Instance.new("Frame")
+			valueTiles.Name = "StarterValueTiles"
+			valueTiles.LayoutOrder = 2
+			valueTiles.Size = UDim2.new(1, 0, 0, 66)
+			valueTiles.BackgroundTransparency = 1
+			valueTiles.ZIndex = 19
+			valueTiles.Parent = drawerBody
+			local valueLayout = Instance.new("UIListLayout")
+			valueLayout.FillDirection = Enum.FillDirection.Horizontal
+			valueLayout.Padding = UDim.new(0, 6)
+			valueLayout.Parent = valueTiles
+			for _, vItem in
+				CurrencyFormat.starterPackValueItems(balance.STARTER_PACK.STARTER_RUBBLE_BONUS)
+			do
+				local tile = Instance.new("Frame")
+				tile.Name = "StarterValueTile_" .. vItem.id
+				tile.Size = UDim2.new(0.25, -5, 1, 0)
+				tile.BackgroundColor3 = C.CARD_DARK
+				tile.ZIndex = 20
+				tile.Parent = valueTiles
+				UiTheme.styleCard(tile, C.GOLD, 8, 1.5)
+				local tileLbl = Instance.new("TextLabel")
+				tileLbl.Size = UDim2.new(1, -8, 0, 36)
+				tileLbl.Position = UDim2.fromOffset(4, 4)
+				tileLbl.BackgroundTransparency = 1
+				tileLbl.Font = UiTheme.FONT_BOLD
+				tileLbl.Text = vItem.label
+				tileLbl.TextColor3 = C.TEXT_WHITE
+				tileLbl.TextSize = 11
+				tileLbl.TextWrapped = true
+				tileLbl.ZIndex = 21
+				tileLbl.Parent = tile
+				local tileDetail = Instance.new("TextLabel")
+				tileDetail.Size = UDim2.new(1, -8, 0, 18)
+				tileDetail.Position = UDim2.fromOffset(4, 42)
+				tileDetail.BackgroundTransparency = 1
+				tileDetail.Font = UiTheme.FONT_DISPLAY
+				tileDetail.Text = vItem.detail
+				tileDetail.TextColor3 = C.GOLD
+				tileDetail.TextSize = 11
+				tileDetail.ZIndex = 21
+				tileDetail.Parent = tile
+			end
 
 			local sBuyBtn = Instance.new("TextButton")
 			sBuyBtn.Name = "BuyStarterPackButton"
@@ -4225,6 +4434,20 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				)
 				frenzyTitle.Text = frenzyState.title
 				frenzyPrice.Text = frenzyState.subtitle
+				-- FP5 item 220: extension prompt in the final 60s of a hyped hub.
+				local extCountNow = if type(state.hubPlayers) == "table"
+					then #(state.hubPlayers :: { any })
+					else 0
+				local extPrompt = CurrencyFormat.frenzyExtensionPrompt(
+					frenzyUntil,
+					os.time(),
+					extCountNow,
+					UiTheme.getDisplayPriceRobux("prod_server_frenzy")
+				)
+				if extPrompt.show then
+					frenzyTitle.Text = extPrompt.title
+					frenzyPrice.Text = extPrompt.subtitle
+				end
 			else
 				coopText.Text = string.format(
 					"SERVER DESTRUCTION: %s / %s",
@@ -4242,6 +4465,20 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				)
 				frenzyTitle.Text = frenzyState.title
 				frenzyPrice.Text = frenzyState.subtitle
+				-- FP5 item 220: extension prompt in the final 60s of a hyped hub.
+				local extCountNow = if type(state.hubPlayers) == "table"
+					then #(state.hubPlayers :: { any })
+					else 0
+				local extPrompt = CurrencyFormat.frenzyExtensionPrompt(
+					frenzyUntil,
+					os.time(),
+					extCountNow,
+					UiTheme.getDisplayPriceRobux("prod_server_frenzy")
+				)
+				if extPrompt.show then
+					frenzyTitle.Text = extPrompt.title
+					frenzyPrice.Text = extPrompt.subtitle
+				end
 			end
 
 			-- Fix Pass 4 rows 11/12: pulsing gold Starter badge only after
@@ -4249,6 +4486,15 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			starterPackBtn.Visible = CurrencyFormat.shouldShowStarterPackForProfile(profile)
 			starterPackBtn.Text = "STARTER\n"
 				.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
+			-- FP5 item 219: glowing VIP Daily Bonus indicator (VIP only).
+			vipDailyLbl.Visible = profile.OwnsVIP == true
+			if vipDailyLbl.Visible then
+				vipDailyLbl.Text = CurrencyFormat.vipDailyBonusLabel(
+					true,
+					profile.VIPDailyBonusDate == os.date("!%Y-%m-%d"),
+					CosmeticShop.VIP_DAILY_BONUS_RUBBLE
+				)
+			end
 
 			-- Notification badges on GARAGE, SHOP (daily reward), and CONTRACTS (v2.3 Row 40)
 			-- FP4 rows 45/46: the GARAGE badge stays dark when all upgrades are maxed.

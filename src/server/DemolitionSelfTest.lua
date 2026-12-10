@@ -29,6 +29,7 @@ local TextSafety = require(Shared:WaitForChild("TextSafety"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local FieldBuilder = require(script.Parent.FieldBuilder)
@@ -2663,6 +2664,262 @@ local function checkV24LaunchReadiness(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 9 (items 201-225): receipt decision gating, ring buffer,
+-- frenzy thank-you, pass apply, creator slot, condemn bundle, bubble.
+local function checkV25MonetizationFunnel(): SelfTest.CheckResult
+	local name = "FP5 monetization funnel (items 201-225)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 225: PurchaseGranted only after the ring-recorded mutation.
+	local prof = ProfileCore.defaultData()
+	local okOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_pack_1",
+		itemId = "rubble_pack_small",
+		now = 100,
+		profile = prof,
+	})
+	if not okOut.granted then
+		return fail("rubble pack receipt not granted")
+	end
+	if Monetization.decidePurchase(okOut, prof, "st_rcpt_pack_1") ~= "PurchaseGranted" then
+		return fail("granted receipt did not decide PurchaseGranted")
+	end
+	local replayOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_pack_1",
+		itemId = "rubble_pack_small",
+		now = 101,
+		profile = prof,
+	})
+	if replayOut.granted or replayOut.rubbleGranted ~= 0 then
+		return fail("replayed receipt paid twice")
+	end
+	if Monetization.decidePurchase(replayOut, prof, "st_rcpt_pack_1") ~= "PurchaseGranted" then
+		return fail("replayed receipt should still decide PurchaseGranted")
+	end
+	local transientOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_transient",
+		itemId = "prod_emergency_refuel",
+		now = 102,
+		profile = prof,
+	})
+	if transientOut.granted then
+		return fail("refuel without a run granted")
+	end
+	if
+		Monetization.decidePurchase(transientOut, prof, "st_rcpt_transient") ~= "NotProcessedYet"
+	then
+		return fail("transient failure did not decide NotProcessedYet")
+	end
+
+	-- Item 214: ring capacity caps storage and prunes the legacy dict.
+	local ringProf = ProfileCore.defaultData()
+	for idx = 0, 69 do
+		Monetization.rememberReceipt(ringProf, "ring_" .. tostring(idx))
+	end
+	local ringIds = ringProf.ProcessedReceiptIds :: { string }
+	if #ringIds ~= 64 then
+		return fail("receipt ring did not cap at 64")
+	end
+	if Monetization.receiptSeen(ringProf, "ring_0") then
+		return fail("oldest receipt should be evicted from the ring")
+	end
+	if not Monetization.receiptSeen(ringProf, "ring_69") then
+		return fail("newest receipt missing from the ring")
+	end
+
+	-- Item 207: 30-min boost purchases stack onto the live temp boost.
+	local boostProf = ProfileCore.defaultData()
+	Monetization.processReceipt({
+		receiptId = "st_boost_1",
+		itemId = "prod_2x_30min_boost",
+		now = 500,
+		profile = boostProf,
+	})
+	if (boostProf.Temp2xBoostExpiresAt :: number?) ~= 2300 then
+		return fail("30-min boost did not set expiry")
+	end
+	Monetization.processReceipt({
+		receiptId = "st_boost_2",
+		itemId = "prod_2x_30min_boost",
+		now = 600,
+		profile = boostProf,
+	})
+	if (boostProf.Temp2xBoostExpiresAt :: number?) ~= 4100 then
+		return fail("second boost did not stack")
+	end
+
+	-- Item 221: condemn bundle gates on level and claims once.
+	local bundleProf = ProfileCore.defaultData()
+	local earlyBundle = Monetization.processReceipt({
+		receiptId = "st_bundle_early",
+		itemId = "prod_first_condemn_bundle",
+		now = 700,
+		profile = bundleProf,
+	})
+	if earlyBundle.granted or earlyBundle.reason ~= "condemn_level_too_low" then
+		return fail("condemn bundle granted before Condemn Lv1")
+	end
+	bundleProf.CondemnLevel = 1
+	local bundleOut = Monetization.processReceipt({
+		receiptId = "st_bundle_1",
+		itemId = "prod_first_condemn_bundle",
+		now = 700,
+		profile = bundleProf,
+	})
+	if not bundleOut.granted then
+		return fail("condemn bundle not granted at Lv1")
+	end
+	if not CosmeticShop.isOwned(bundleProf, "trail", "prestige_condemn") then
+		return fail("prestige trail not granted by bundle")
+	end
+	local bundleAgain = Monetization.processReceipt({
+		receiptId = "st_bundle_2",
+		itemId = "prod_first_condemn_bundle",
+		now = 701,
+		profile = bundleProf,
+	})
+	if bundleAgain.granted then
+		return fail("condemn bundle granted twice")
+	end
+
+	-- Item 216: creator slot answers honestly with no partner.
+	local creatorOk, creatorReason = MetaSystem.tryRedeemCode(ProfileCore.defaultData(), "CREATOR")
+	if creatorOk or creatorReason ~= "creator_partner_coming_soon" then
+		return fail("creator code did not report coming soon")
+	end
+
+	-- Item 201: starter popup exactly at the Run 3 settle.
+	if not CurrencyFormat.shouldTriggerStarterPackPopup(3, false) then
+		return fail("starter popup missing at Run 3")
+	end
+	if CurrencyFormat.shouldTriggerStarterPackPopup(2, false) then
+		return fail("starter popup fired before Run 3")
+	end
+	if CurrencyFormat.shouldTriggerStarterPackPopup(0, false) then
+		return fail("starter popup fired at spawn")
+	end
+
+	-- Items 208/213: pass apply + frenzy thank-you through GameCore.
+	local core = GameCore.create()
+	local buyerProf = ProfileCore.defaultData()
+	local thankerProf = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9501, "FrenzyBuyer", buyerProf)
+	GameCore.addPlayer(core, 9502, "FrenzyThanker", thankerProf)
+	local passApplied = GameCore.applyOwnedGamePass(core, 9501, "pass_vip")
+	if not passApplied or buyerProf.OwnsVIP ~= true then
+		return fail("verified pass did not apply live")
+	end
+	if GameCore.applyOwnedGamePass(core, 9501, "pass_vip") then
+		return fail("pass applied twice")
+	end
+	GameCore.handleProcessReceipt(core, 9501, "st_frenzy_1", "prod_server_frenzy", 1000)
+	local rubbleBefore = buyerProf.Rubble :: number
+	local thankOk, _thankReason, thankRes = GameCore.handleThankFrenzyBuyer(core, 9502, 1500)
+	if not thankOk or thankRes == nil or thankRes.rubbleGranted ~= 10 then
+		return fail("frenzy thank-you did not pay +10")
+	end
+	if (buyerProf.Rubble :: number) ~= rubbleBefore + 10 then
+		return fail("buyer balance did not gain the thank-you pop")
+	end
+	local thankAgain = GameCore.handleThankFrenzyBuyer(core, 9502, 1501)
+	if thankAgain then
+		return fail("second thank-you from same player paid again")
+	end
+
+	-- Item 205: bubble + sweep on controlled runtime parts.
+	local bubbleRun = RunCore.createRun(77, 4242, TrackSystem.defaultLevels(), false, false)
+	local runtime1 = bubbleRun.runtimes[1]
+	if runtime1 == nil then
+		return fail("segment 1 runtime missing")
+	end
+	local function fakePart(partId: string, pos: { number }): DamageModel.PartRuntimeState
+		return {
+			spec = {
+				id = partId,
+				kind = "wall",
+				materialId = "glass",
+				maxHealth = 5,
+				baseDamageValue = 20,
+				isLoadBearing = false,
+				isWeakPoint = false,
+				isCore = false,
+				supportedBy = {},
+				position = pos,
+				size = { 4, 4, 4 },
+				debrisLifetime = 2,
+				unanchorBatch = 0,
+			},
+			health = 5,
+			crackState = 0,
+			broken = false,
+		}
+	end
+	runtime1.parts["st_fake_ahead"] = fakePart("st_fake_ahead", { 0, 22, -30 })
+	table.insert(runtime1.partOrder, "st_fake_ahead")
+	runtime1.parts["st_fake_side"] = fakePart("st_fake_side", { 30, 22, -30 })
+	table.insert(runtime1.partOrder, "st_fake_side")
+	RunCore.endRun(bubbleRun, "fuel")
+	local refuelOk = RunCore.tryEmergencyRefuel(bubbleRun)
+	if not refuelOk then
+		return fail("controlled refuel failed")
+	end
+	if not (runtime1.parts["st_fake_ahead"] :: DamageModel.PartRuntimeState).broken then
+		return fail("60-stud sweep did not clear the ahead part")
+	end
+	if #bubbleRun.lastRefuelSweep < 1 then
+		return fail("sweep record empty")
+	end
+	if not RunCore.isInvulnerable(bubbleRun) then
+		return fail("bubble not up after refuel")
+	end
+	local duringBubble = RunCore.reportImpact(bubbleRun, 1, "st_fake_side", nil, { 0, 0, 1 })
+	if duringBubble ~= nil then
+		return fail("impact landed inside the bubble")
+	end
+	bubbleRun.elapsed += 2.0
+	if RunCore.isInvulnerable(bubbleRun) then
+		return fail("bubble never expired")
+	end
+	local afterBubble = RunCore.reportImpact(bubbleRun, 1, "st_fake_side", nil, { 0, 0, 1 })
+	if afterBubble == nil then
+		return fail("impact blocked after bubble expiry")
+	end
+
+	-- Item 215: funnel step validation.
+	if not Telemetry.isValidFunnelStep("PromptClicked") then
+		return fail("funnel step invalid")
+	end
+	if Telemetry.isValidFunnelStep("Nope") then
+		return fail("bogus funnel step accepted")
+	end
+
+	-- Item 209: dynamic pack ladder prices and multiples.
+	local packExpect = {
+		{ id = "rubble_pack_small", mult = 10, price = 19 },
+		{ id = "rubble_pack_medium", mult = 30, price = 49 },
+		{ id = "rubble_pack_large", mult = 85, price = 119 },
+		{ id = "rubble_pack_mega", mult = 250, price = 299 },
+	}
+	for _, packRow in packExpect do
+		local packDef = balance.MONETIZATION[packRow.id]
+		if
+			packDef == nil
+			or packDef.scaleRunMultiple ~= packRow.mult
+			or packDef.priceRobux ~= packRow.price
+		then
+			return fail("pack ladder mismatch: " .. packRow.id)
+		end
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "receipt decision + ring + boost stack + condemn bundle + creator slot + starter timing + pass apply + frenzy thank + bubble/sweep + funnel steps + pack ladder verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -2686,6 +2943,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24PrePublishQA)
 	SelfTest.RegisterCheck(checkV24PrePublishQA2)
 	SelfTest.RegisterCheck(checkV24LaunchReadiness)
+	-- FP5 Section 9 (items 201-225): monetization funnel integrity.
+	SelfTest.RegisterCheck(checkV25MonetizationFunnel)
 end
 
 return DemolitionSelfTest

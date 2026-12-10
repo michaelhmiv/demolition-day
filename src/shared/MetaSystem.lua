@@ -10,6 +10,7 @@ local CanyonGenerator = require("./CanyonGenerator")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
 local CosmeticShop = require("./CosmeticShop")
+local CurrencyFormat = require("./CurrencyFormat")
 
 type RunSummary = RunCore.RunSummary
 type MilestoneDef = balance.MilestoneDef
@@ -602,17 +603,19 @@ function MetaSystem.applyRunSummary(
 	allUpgradesMaxed: boolean,
 	newMilestones: { MilestoneUnlock },
 	contractStreakBonus: number,
+	-- FP5 item 201: true exactly once, when this settle is Run 3.
+	starterPackPopup: boolean,
 }
-	-- Compute recent average BEFORE pushing this run's payout
+	-- FP5 item 203: recent average is the last 5 runs, computed BEFORE
+	-- this payout is pushed (CurrencyFormat owns the rolling rule).
 	local recent = profile.RecentRunPayouts
-	local recentAvg = 0
-	if type(recent) == "table" and #recent > 0 then
-		local sum = 0
-		for _, v in recent do
-			sum += v
+	local recentSnapshot: { number } = {}
+	if type(recent) == "table" then
+		for _, v in recent :: { number } do
+			table.insert(recentSnapshot, v)
 		end
-		recentAvg = sum / #recent
 	end
+	local recentAvg = CurrencyFormat.recentRunAverage5(recentSnapshot)
 
 	-- Credit Rubble & lifetime stats
 	profile.Rubble = math.floor((profile.Rubble or 0) + summary.finalRubble)
@@ -688,21 +691,15 @@ function MetaSystem.applyRunSummary(
 	CosmeticShop.evaluateMasterySkins(profile)
 	CosmeticShop.evaluateCollectionMilestones(profile)
 
-	-- Conditional "2x This Run" impulse offer (v2.3 Row 229; Fix Pass 4 row 9:
-	-- any genuine new PB after Run 1 qualifies, OR >= 1.5x recent average)
-	local offer2x = false
-	if summary.finalRubble >= 100 then
-		if
-			(isNewPB and (profile.LifetimeRuns or 0) >= 2)
-			or (
-				recentAvg > 0
-				and summary.finalRubble
-					>= recentAvg * balance.IMPULSE_2X_THIS_RUN.RECENT_AVG_THRESHOLD_MULT
-			)
-		then
-			offer2x = true
-		end
-	end
+	-- Conditional "2x This Run" impulse offer (FP5 item 203: ONLY a new
+	-- PB after Run 1, or >1.5x the 5-run rolling average; >=100 RBL floor retained).
+	local offer2x = CurrencyFormat.shouldOffer2xThisRun(
+		isNewPB,
+		profile.LifetimeRuns or 0,
+		summary.finalRubble,
+		recentSnapshot
+	)
+	local _ = recentAvg
 
 	local purchasable = MetaSystem.hasPurchasableUpgrade(profile)
 
@@ -719,6 +716,10 @@ function MetaSystem.applyRunSummary(
 		allUpgradesMaxed = not purchasable,
 		newMilestones = newMilestones,
 		contractStreakBonus = streakBonus,
+		starterPackPopup = CurrencyFormat.shouldTriggerStarterPackPopup(
+			profile.LifetimeRuns or 0,
+			profile.StarterPackClaimed == true
+		),
 	}
 end
 
@@ -827,6 +828,28 @@ function MetaSystem.tryRedeemCode(
 	end
 	local stripped = string.gsub(rawCode, "%s+", "")
 	local code = string.upper(stripped)
+	-- FP5 item 216: Creator Code slot. With no partner configured the
+	-- honest answer is Coming Soon; a configured partner grants once.
+	local creator = balance.CREATOR_CODE
+	if code == creator.CODE then
+		if type(creator.activeCreator) ~= "string" or creator.activeCreator == "" then
+			return false, "creator_partner_coming_soon", 0
+		end
+		if type(profile.RedeemedCodes) ~= "table" then
+			profile.RedeemedCodes = {}
+		end
+		local creatorKey = "CREATOR:" .. creator.activeCreator
+		if profile.RedeemedCodes[creatorKey] == true then
+			return false, "already_redeemed", 0
+		end
+		profile.RedeemedCodes[creatorKey] = true
+		profile.SupportedCreator = creator.activeCreator
+		local creatorRubble = creator.RUBBLE or 0
+		profile.Rubble = math.floor((profile.Rubble or 0) + creatorRubble)
+		profile.LifetimeRubbleEarned =
+			math.floor((profile.LifetimeRubbleEarned or 0) + creatorRubble)
+		return true, "ok", creatorRubble
+	end
 	local def = balance.REDEEM_CODES[code]
 	if def == nil then
 		return false, "unknown_code", 0
