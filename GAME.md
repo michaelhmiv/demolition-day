@@ -611,3 +611,10 @@ Continued from Builder #5's preserved uncommitted diff in `src/shared/balance.lu
 - **SERVER SIZE DISCREPANCY: the public page shows Server Size 50; the brief rules 10.** Place max-players was never set to the briefed value. Flagged to Michael at launch with a fix offer (Hub Game Settings).
 - Thumbnails #1/#2 still show Roblox's pending-moderation placeholder on the public page (uploaded + Active in Hub; clears on Roblox's timeline). Icon renders in Hub; appears in search/discovery after moderation.
 - Remaining follow-ups: product icon batch (attach via update endpoints); 2x Rubble Pass 149 → 249 after launch week; trailer capture (FP5 row 346 shot list); Michael's fresh-eyes playtest.
+
+## 2026-12-10 — Launch-day hotfix: hub chrome mobile layout (place v19 + v20)
+
+- Michael's first public-session phone screenshot: hub chrome covered the screen — nav rail overlapped the division pill + quick-join button, a four-deep center banner stack hung into mid-screen, launch cluster kept desktop size on phones.
+- Fix (PR #17, merged): `UiLayout.hubChromeRects` is the single layout authority for fixed hub chrome (left column stack, center column, launch cluster; compact + stacked/portrait modes, three cluster tiers). HubSurface positions all chrome from the rects and relayouts on ViewportSize changes; compact landscape alternates the update countdown and session goal in one ticker slot. New Lune spec asserts the rect geometry at 7 viewport sizes (non-overlap, center clear, coverage <= 35%). Local gates: Lune 286/286, structure 80/80.
+- PR #17's CI caught strict luau-lsp type errors in the new registry (my local analyze lacked the pinned defs). Published v19 was runtime-healthy (published SelfTest 30/30) — the errors were checker-only. PR #18 fixed the type (`{ [string]: GuiObject? }`), verified with the CI-identical analyze (exit 0), CI fully green (incl. the in-engine SelfTest job, which ran and passed), merged, published as v20. Published SelfTest v20: 30 passed / 0 failed.
+- LESSON: local luau-lsp without the pinned globalTypes defs is not the CI gate — download the defs and run the CI-identical command before pushing type-sensitive changes.
