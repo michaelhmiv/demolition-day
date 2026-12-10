@@ -22,6 +22,13 @@
 	  glass-only structures on natural line, fuel cell on flight path, one
 	  soft wood frame showing integrity cost, zero lethal low-altitude geometry.
 	- Course of the Day shared UTC daily seed.
+	- FP5 Section 4 (items 76-100): Split-Lane Forks, Slalom Gates,
+	  Over/Under Interchanges, five signature set-pieces, the Sightline
+	  Rule, Breather Valleys after landmarks, theme corridor widths,
+	  road elevation undulation, updraft exit rewards, sideline tankers,
+	  Band-3+ moving props, anti-repeat pickup lanes, the deterministic
+	  Daily Course Twist, the Deep-Band Steel Gauntlet, and landmark
+	  core spacing (every landmark core rides the 5-segment cadence).
 ]]
 
 local balance = require("./balance")
@@ -52,6 +59,15 @@ export type UpdraftSpec = {
 	liftPerSec: number,
 }
 
+export type MovingPropSpec = {
+	id: string,
+	kind: string, -- "wrecking_ball" | "drone" (item 91)
+	pivot: { number }, -- { x, y, z } swing/drift centre
+	radius: number,
+	phase: number,
+	speed: number,
+}
+
 export type SegmentPlan = {
 	seed: number,
 	segmentIndex: number,
@@ -67,6 +83,14 @@ export type SegmentPlan = {
 	-- FP4 row 302: high-altitude Sky Bonus Ring spec (nil except every 4th segment).
 	skyBonusRing: PickupJuice.SkyRingSpec?,
 	structureCount: number,
+	-- FP5 Section 4 authored tags (items 76-100).
+	signatureId: string?,
+	elevationOffset: number,
+	movingProps: { MovingPropSpec },
+	dailyTwistId: string?,
+	isBreatherValley: boolean,
+	isForkSegment: boolean,
+	isSteelGauntlet: boolean,
 }
 
 -- 10 authored segment archetypes (BRIEF §6.4a; >= 10 ensures > 8 segment spacing)
@@ -110,12 +134,133 @@ function CanyonGenerator.nextInt(rng: Rng, lo: number, hi: number): number
 	return lo + math.floor(CanyonGenerator.nextFloat(rng) * (hi - lo + 1))
 end
 
+local function mul32(a: number, b: number): number
+	-- Exact (a * b) mod 2^32 via 16-bit chunks: every partial product
+	-- stays well under 2^53, so doubles never round.
+	local aLo = a % 65536
+	local aHi = math.floor(a / 65536)
+	local bLo = b % 65536
+	local bHi = math.floor(b / 65536)
+	local lo = (aLo * bLo) % 4294967296
+	local mid = (aLo * bHi + aHi * bLo) % 4294967296
+	return (lo + mid * 65536) % 4294967296
+end
+
 function CanyonGenerator.dailySeedForDate(utcDate: string): number
 	local hash = 2166136261
 	for i = 1, #utcDate do
-		hash = ((hash * 16777619) + string.byte(utcDate, i)) % MOD32
+		-- Exact chunked multiply: hash * prime exceeds 2^53 in doubles
+		-- and used to round the low bits away (whole months of dates
+		-- collapsed onto a handful of identical daily seeds).
+		hash = (mul32(hash, 16777619) + string.byte(utcDate, i)) % MOD32
 	end
 	return math.max(1, hash)
+end
+
+-- Item 98: deterministic Daily Course Twist. The tag is a pure function
+-- of the daily seed, so every pilot flies the same twisted course; it
+-- subtly biases generation for Course of the Day runs only.
+export type DailyTwistDef = {
+	id: string,
+	name: string,
+	description: string,
+}
+
+CanyonGenerator.DAILY_TWISTS = {
+	{
+		id = "glass_rush",
+		name = "Glass Rush",
+		description = "A glass-heavy canyon: early chains shatter fast and loud.",
+	},
+	{
+		id = "skybridge_alley",
+		name = "Skybridge Alley",
+		description = "Skyway arches and bridge spans crowd the daily line.",
+	},
+	{
+		id = "tanker_canyon",
+		name = "Tanker Canyon",
+		description = "Fuel tankers line the sidelines -- bank off-line to drink deep.",
+	},
+	{
+		id = "wind_tunnel",
+		name = "Wind Tunnel",
+		description = "Thermal vents stack the course; ride the lift or burn past.",
+	},
+} :: { DailyTwistDef }
+
+local function xor32(a: number, b: number): number
+	local result = 0
+	local place = 1
+	for _ = 1, 32 do
+		local abit = a % 2
+		local bbit = b % 2
+		if abit ~= bbit then
+			result += place
+		end
+		a = (a - abit) / 2
+		b = (b - bbit) / 2
+		place *= 2
+	end
+	return result
+end
+
+function CanyonGenerator.dailyTwistForSeed(seed: number): DailyTwistDef
+	-- Splitmix32 finalizer over the full daily seed. FNV date hashes
+	-- keep only a handful of distinct low-bit patterns per year, so
+	-- any low-bit or single-LCG bucketing starves one twist for whole
+	-- years; the xor-shift-multiply avalanche uses every seed bit.
+	local z = (math.floor(math.abs(seed)) % 4294967296 + 2654435769) % 4294967296
+	z = xor32(z, math.floor(z / 65536))
+	z = mul32(z, 2246822519)
+	z = xor32(z, math.floor(z / 65536))
+	z = mul32(z, 3266489917)
+	z = xor32(z, math.floor(z / 65536))
+	local idx = math.floor(z / 4294967296 * #CanyonGenerator.DAILY_TWISTS) + 1
+	return CanyonGenerator.DAILY_TWISTS[idx]
+end
+
+function CanyonGenerator.dailyTwistForDate(utcDate: string): DailyTwistDef
+	return CanyonGenerator.dailyTwistForSeed(CanyonGenerator.dailySeedForDate(utcDate))
+end
+
+function CanyonGenerator.dailyTwistById(id: string): DailyTwistDef?
+	for _, twist in CanyonGenerator.DAILY_TWISTS do
+		if twist.id == id then
+			return twist
+		end
+	end
+	return nil
+end
+
+-- Item 92: anti-repeat pickup lane walk. Lanes cycle left/center/right
+-- by a seeded hash, but a lane already used by either of the previous
+-- two segments is skipped, so consecutive pickups never camp one edge.
+function CanyonGenerator.pickupLaneForSegment(seed: number, segmentIndex: number): string
+	local idx = math.max(1, math.floor(segmentIndex))
+	local prev1 = -1
+	local prev2 = -1
+	local lane = 0
+	for i = 1, idx do
+		local h = (math.abs(seed) % 1000003) * 31 + i * 17 + 4099
+		h = (h * 1664525 + 1013904223) % 4294967296
+		local base = math.floor((h / 4294967296) * 3)
+		lane = base
+		if lane == prev1 or lane == prev2 then
+			lane = (base + 1) % 3
+			if lane == prev1 or lane == prev2 then
+				lane = (base + 2) % 3
+			end
+		end
+		prev2 = prev1
+		prev1 = lane
+	end
+	if lane == 0 then
+		return "left"
+	elseif lane == 1 then
+		return "center"
+	end
+	return "right"
 end
 
 -- Fixed theme rotation: Suburbia -> Main Street -> Construction -> Downtown -> Landmark
@@ -137,6 +282,17 @@ function CanyonGenerator.pickArchetype(seed: number, segmentIndex: number, theme
 	for i = n, 2, -1 do
 		local j = CanyonGenerator.nextInt(rng, 1, i)
 		perm[i], perm[j] = perm[j], perm[i]
+	end
+	-- Item 96: seat the landmark set-piece on a cadence slot
+	-- (permutation position 5 lands on segment % 5 == 0), so landmark
+	-- cores only ever spawn on the 5-segment cadence -- never within
+	-- 100 studs of a cadence landmark core. Still a true permutation,
+	-- so the 8-segment spacing guarantee is untouched.
+	for swapIdx = 1, n do
+		if perm[swapIdx] == "landmark_setpiece" and swapIdx ~= 5 then
+			perm[swapIdx], perm[5] = perm[5], perm[swapIdx]
+			break
+		end
 	end
 	local idx = ((math.max(1, segmentIndex) - 1) % n) + 1
 	local chosen = perm[idx]
@@ -429,13 +585,21 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 		pickups = pickups,
 		updrafts = updrafts,
 		structureCount = 2,
+		elevationOffset = Landscape.roadElevationForSegment(segmentIndex),
+		movingProps = {},
+		isBreatherValley = false,
+		isForkSegment = false,
+		isSteelGauntlet = false,
 	}
 end
 
 function CanyonGenerator.generateSegment(
 	seed: number,
 	segmentIndex: number,
-	isFirstRun: boolean?
+	isFirstRun: boolean?,
+	-- FP5 item 98: Course of the Day runs carry the deterministic daily
+	-- twist bias; normal runs never do.
+	isDailyCourse: boolean?
 ): SegmentPlan
 	if isFirstRun and segmentIndex <= Landscape.TEACHING_SEGMENTS then
 		return CanyonGenerator.generateTeachingSegment(seed, segmentIndex)
@@ -451,11 +615,52 @@ function CanyonGenerator.generateSegment(
 
 	local rng = CanyonGenerator.createRng(seed * 31337 + segmentIndex * 9973 + 17)
 
+	-- FP5 item 98: Daily Course Twist biases (CotD only, subtle by design).
+	local dailyTwistId: string? = nil
+	local effWeights = band.materialWeights
+	local tankerChanceEff = band.tankerChance
+	local updraftChanceEff = band.updraftChance
+	local isValleyEarly = Landscape.isBreatherValleySegment(segmentIndex)
+	if isDailyCourse == true then
+		local twist = CanyonGenerator.dailyTwistForSeed(seed)
+		dailyTwistId = twist.id
+		if twist.id == "glass_rush" then
+			local g = band.materialWeights.glass * balance.CANYON_FP5.GLASS_RUSH_WEIGHT_BOOST
+			local w = band.materialWeights.wood
+			local st = band.materialWeights.stone
+			local sl = band.materialWeights.steel
+			local sumW = g + w + st + sl
+			effWeights = { glass = g / sumW, wood = w / sumW, stone = st / sumW, steel = sl / sumW }
+		elseif twist.id == "tanker_canyon" then
+			tankerChanceEff =
+				math.min(0.3, band.tankerChance * balance.CANYON_FP5.TANKER_CANYON_BOOST)
+		elseif twist.id == "wind_tunnel" then
+			updraftChanceEff =
+				math.min(0.65, band.updraftChance * balance.CANYON_FP5.WIND_TUNNEL_BOOST)
+		elseif
+			twist.id == "skybridge_alley"
+			and archetypeId ~= "skyway_arch"
+			and archetypeId ~= "bridge_span"
+			and archetypeId ~= "breather_gap"
+			and not isValleyEarly
+		then
+			if CanyonGenerator.nextFloat(rng) < balance.CANYON_FP5.SKYBRIDGE_ALLEY_BIAS_CHANCE then
+				archetypeId = if segmentIndex % 2 == 0 then "skyway_arch" else "bridge_span"
+			end
+		end
+	end
+
 	local parts: { FieldPartSpec } = {}
 	local pickups: { PickupSlotSpec } = {}
 	local updrafts: { UpdraftSpec } = {}
 	local prefix = string.format("seg_%d_", segmentIndex)
 	local structureCount = 0
+	-- FP5 Section 4 shared authored-overlay state (items 76-100).
+	local interchangePlaced = false
+	local interchangeDeckZ = 0
+	local updraftRewardRing: PickupJuice.SkyRingSpec? = nil
+	local signaturePlaced: string? = nil
+	local clocktowerFuelZ: number? = nil
 
 	-- Row 266: a candidate box (centre + half-extents) must not penetrate
 	-- any already-placed part, so props never clip into buildings.
@@ -479,7 +684,19 @@ function CanyonGenerator.generateSegment(
 		return false
 	end
 
-	local halfW = balance.FLIGHT.CANYON_HALF_WIDTH - 10
+	local function unitKeyOfLocal(partId: string): string
+		local token = string.match(partId, "_(twr%d+)_")
+			or string.match(partId, "_(shop%d+)_")
+			or string.match(partId, "_(br%d+)_")
+			or string.match(partId, "_(wt%d+)_")
+		if token ~= nil then
+			return token
+		end
+		return partId
+	end
+
+	-- FP5 item 87: corridor placement width varies by theme.
+	local halfW = Landscape.corridorPlacementHalfWidthForTheme(themeId)
 	local safeMinY = balance.FLIGHT.GROUND_LETHAL_Y + 6.5 -- reachable legal geometry above ground
 	local safeMaxY = balance.FLIGHT.CANYON_CEILING_Y - 14
 
@@ -647,7 +864,12 @@ function CanyonGenerator.generateSegment(
 		end
 	end
 
-	local function addOverheadBridge(unitIdx: number, cz: number, matId: string, hasCore: boolean)
+	local function addOverheadBridge(
+		unitIdx: number,
+		cz: number,
+		matId: string,
+		hasCore: boolean
+	): number
 		structureCount += 1
 		local u = string.format("%sbr%d_", prefix, unitIdx)
 		local deckY = 24 + CanyonGenerator.nextInt(rng, 0, 12)
@@ -738,6 +960,7 @@ function CanyonGenerator.generateSegment(
 				)
 			)
 		end
+		return deckY
 	end
 
 	local function addWaterTowerOrBillboard(
@@ -960,6 +1183,15 @@ function CanyonGenerator.generateSegment(
 
 	-- Archetype-driven layout (maintains controlled density variance per 50-segment window)
 	local baseUnits = math.max(1, math.floor(band.densityTarget + 0.5))
+	if isValleyEarly then
+		-- Item 86: Breather Valley segments fly calmer after a landmark.
+		-- Street rows keep 3 units so their aerial catwalk still flies
+		-- (row 264 low + high pairing).
+		baseUnits = math.max(1, baseUnits - 1)
+		if archetypeId == "street_row" then
+			baseUnits = math.max(3, baseUnits)
+		end
+	end
 	if archetypeId == "breather_gap" then
 		baseUnits = math.max(1, baseUnits - 2)
 	elseif archetypeId == "tower_cluster" or archetypeId == "landmark_setpiece" then
@@ -971,9 +1203,46 @@ function CanyonGenerator.generateSegment(
 	local isLandmarkSeg = Landscape.isLandmarkSegment(segmentIndex, archetypeId)
 	local landmarkVariant = Landscape.landmarkVariantFor(segmentIndex)
 
+	-- FP5 Section 4 authored pacing flags (items 76/78/86/97 + signatures).
+	local isValley = isValleyEarly
+	local isFork = not isValley
+		and not isLandmarkSeg
+		and archetypeId ~= "breather_gap"
+		and archetypeId ~= "street_row"
+		and Landscape.isForkSegment(segmentIndex)
+	local isGauntlet = band.id == "band_4_abyss"
+		and segmentIndex % balance.CANYON_FP5.GAUNTLET_EVERY_N_SEGMENTS == balance.CANYON_FP5.GAUNTLET_RESIDUE
+		and not isValley
+		and not isLandmarkSeg
+		and not isFork
+		and archetypeId ~= "breather_gap"
+		and archetypeId ~= "street_row"
+	local isInterchange = segmentIndex % balance.CANYON_FP5.INTERCHANGE_EVERY_N_SEGMENTS
+			== balance.CANYON_FP5.INTERCHANGE_RESIDUE
+		and not isValley
+		and not isLandmarkSeg
+		and not isFork
+		and not isGauntlet
+		and archetypeId ~= "breather_gap"
+		and archetypeId ~= "street_row"
+	local desiredSignature: string? = nil
+	if
+		not isValley
+		and not isLandmarkSeg
+		and not isFork
+		and not isGauntlet
+		and not isInterchange
+		and archetypeId ~= "breather_gap"
+	then
+		desiredSignature = Landscape.signatureForSegment(segmentIndex, themeId)
+	end
+
 	local firstUnitX: number? = nil
 	local firstUnitZ: number? = nil
-	for i = 1, baseUnits do
+	local lastUnitX: number? = nil
+	local lastUnitZ: number? = nil
+	local unitIterations = if isFork or isGauntlet or isInterchange then 0 else baseUnits
+	for i = 1, unitIterations do
 		local fracZ = (i - 0.5) / baseUnits
 		local cz = zStart - (8 + fracZ * (segLen - 16))
 		local cx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * halfW
@@ -981,28 +1250,54 @@ function CanyonGenerator.generateSegment(
 			cx = if i % 2 == 0 then 18 else -18
 		elseif archetypeId == "pickup_slalom" then
 			cx = if i % 2 == 0 then 22 else -22
-		elseif archetypeId == "breather_gap" then
+		elseif archetypeId == "breather_gap" or isValley then
 			cx = if segmentIndex % 2 == 0 then 26 else -26
 		elseif isLandmarkSeg and i == 1 then
 			cx = 0
 		end
-		local matId = pickMaterial(rng, band.materialWeights)
+		local matId = pickMaterial(rng, effWeights)
+		-- Item 96: a landmark segment carries exactly one landmark core.
 		local hasCore = (isLandmarkSeg and i == 1)
-			or (archetypeId == "tower_cluster" and i == baseUnits)
-			or (i == baseUnits and CanyonGenerator.nextFloat(rng) < 0.35)
+			or (
+				not isLandmarkSeg
+				and (
+					(archetypeId == "tower_cluster" and i == baseUnits)
+					or (i == baseUnits and CanyonGenerator.nextFloat(rng) < 0.35)
+				)
+			)
 
 		-- Overhead bridges: skyway/bridge_span openers, plus the last
 		-- street-row unit as an aerial catwalk over the low shops (row 264).
 		if
-			((archetypeId == "skyway_arch" or archetypeId == "bridge_span") and i == 1)
-			or (archetypeId == "street_row" and i == baseUnits and baseUnits >= 3)
+			(
+				(archetypeId == "skyway_arch" or archetypeId == "bridge_span")
+				and i == 1
+				and not isValley
+			) or (archetypeId == "street_row" and i == baseUnits and baseUnits >= 3)
 		then
 			addOverheadBridge(i, cz, matId, hasCore)
 		elseif isLandmarkSeg and i == 1 then
 			-- Row 262: the rotating landmark variants (water tower, tower,
 			-- suspension bridge, clocktower, refinery tank farm).
 			if landmarkVariant == "suspension_bridge" then
-				addOverheadBridge(i, cz, matId, true)
+				-- Item 83: Suspension Bridge Crossing -- Fuel/Shield
+				-- beacons line the deck alongside the landmark core.
+				local deckY = addOverheadBridge(i, cz, matId, true)
+				signaturePlaced = "suspension_bridge"
+				table.insert(pickups, {
+					id = prefix .. "suspension_fuel",
+					kind = "fuel",
+					lineType = "detour",
+					position = { -16, deckY + 5, cz + 9 },
+					value = balance.PICKUPS.FUEL_CELL_BASE_RESTORE * band.scarcityMult,
+				})
+				table.insert(pickups, {
+					id = prefix .. "suspension_shield",
+					kind = "shield",
+					lineType = "detour",
+					position = { 16, deckY + 5, cz - 9 },
+					value = balance.PICKUPS.SHIELD_CELL_BASE_RESTORE * band.scarcityMult,
+				})
 			elseif landmarkVariant == "clocktower" then
 				addMultiStoryTower(i, 0, cz, matId, 5, true)
 			elseif landmarkVariant == "water_tower" or landmarkVariant == "refinery_tank_farm" then
@@ -1027,6 +1322,534 @@ function CanyonGenerator.generateSegment(
 		if firstUnitX == nil then
 			firstUnitX = cx
 			firstUnitZ = cz
+		end
+		lastUnitX = cx
+		lastUnitZ = cz
+	end
+
+	-- FP5 item 76: Split-Lane Fork -- the left lane is low-risk glass
+	-- with a guaranteed Shield Cell; the right lane is a heavy stone
+	-- corridor guarding a high-value Core and a Fuel Tanker. A low glass
+	-- median divides the lanes; the centre gap stays flyable.
+	if isFork then
+		structureCount += 2
+		local forkLeftId = prefix .. "fork_left"
+		for laneIdx, laneZ in { zStart - 18, zStart - 44 } do
+			local postL = prefix .. "fork_glass" .. tostring(laneIdx) .. "_postL"
+			local postR = prefix .. "fork_glass" .. tostring(laneIdx) .. "_postR"
+			for _, postSpec in { { id = postL, x = -24 }, { id = postR, x = -16 } } do
+				table.insert(
+					parts,
+					makePart(
+						postSpec.id,
+						"support",
+						"glass",
+						{ postSpec.x, 10, laneZ },
+						{ 2.2, 20, 2.2 },
+						true,
+						false,
+						false,
+						{},
+						1,
+						nil
+					)
+				)
+			end
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "fork_glass" .. tostring(laneIdx),
+					"wall",
+					"glass",
+					{ -20, 24, laneZ },
+					{ 11, 10, 2 },
+					false,
+					false,
+					false,
+					{ postL, postR },
+					1,
+					nil,
+					"fork_glass",
+					nil,
+					nil,
+					forkLeftId
+				)
+			)
+		end
+		table.insert(
+			parts,
+			makePart(
+				prefix .. "fork_median",
+				"wall",
+				"glass",
+				{ 0, 5, zStart - 34 },
+				{ 4, 10, 20 },
+				false,
+				false,
+				false,
+				{},
+				1,
+				nil,
+				"fork_median"
+			)
+		)
+		addMultiStoryTower(91, 20, zStart - 36, "stone", 3, true)
+		if not boxPenetrates(28, safeMinY + 3, zStart - 52, 3.0, 2.3, 5.0) then
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "fork_tanker",
+					"tanker",
+					"wood",
+					{ 28, safeMinY + 3, zStart - 52 },
+					{ 6, 4.5, 10 },
+					false,
+					true,
+					false,
+					{},
+					2,
+					nil,
+					"fork_tanker"
+				)
+			)
+		end
+		table.insert(pickups, {
+			id = prefix .. "fork_shield",
+			kind = "shield",
+			lineType = "detour",
+			position = { -20, 24, zStart - 31 },
+			value = balance.PICKUPS.SHIELD_CELL_BASE_RESTORE * band.scarcityMult,
+		})
+	end
+
+	-- FP5 item 97: Deep-Band Steel Gauntlet (band 4) -- riveted steel
+	-- frames leave a 20-stud centre gap: Ram builds brute-force the
+	-- frames, Speed/Guidance builds thread the needle.
+	if isGauntlet then
+		structureCount += 2
+		for portalIdx, portalZ in { zStart - 20, zStart - 48 } do
+			local structId = prefix .. "gauntlet" .. tostring(portalIdx)
+			local panelL = prefix .. "gauntlet_panelL" .. tostring(portalIdx)
+			local panelR = prefix .. "gauntlet_panelR" .. tostring(portalIdx)
+			for _, panelSpec in { { id = panelL, x = -22 }, { id = panelR, x = 22 } } do
+				table.insert(
+					parts,
+					makePart(
+						panelSpec.id,
+						"wall",
+						"steel",
+						{ panelSpec.x, 22, portalZ },
+						{ 24, 44, 3 },
+						false,
+						false,
+						false,
+						{},
+						1,
+						nil,
+						"steel_gauntlet",
+						nil,
+						nil,
+						structId
+					)
+				)
+			end
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "gauntlet_beam" .. tostring(portalIdx),
+					"roof",
+					"steel",
+					{ 0, 47, portalZ },
+					{ 68, 4, 3 },
+					false,
+					false,
+					false,
+					{ panelL, panelR },
+					2,
+					nil,
+					"steel_gauntlet",
+					nil,
+					nil,
+					structId
+				)
+			)
+		end
+	end
+
+	-- FP5 signature placement guard: a footprint box must be free of
+	-- every already-placed part before an authored set-piece lands.
+	local function footprintFree(
+		cx: number,
+		cy: number,
+		cz: number,
+		hx: number,
+		hy: number,
+		hz: number
+	): boolean
+		return not boxPenetrates(cx, cy, cz, hx, hy, hz)
+	end
+
+	-- Item 79: Suburbia Cul-de-Sac -- pitched-roof houses clustered
+	-- around a central water tower core behind a clean glass fence.
+	if desiredSignature == "cul_de_sac" then
+		local cz0 = zStart - 36
+		if footprintFree(0, 20, cz0, 9, 20, 6) then
+			addWaterTowerOrBillboard(91, 0, cz0, "wood", true)
+			signaturePlaced = "cul_de_sac"
+			for houseIdx, houseSpec in { { -26, cz0 - 8 }, { 26, cz0 + 4 } } do
+				if footprintFree(houseSpec[1], 9, houseSpec[2], 8, 9, 5) then
+					addSuburbiaOrStorefront(
+						91 + houseIdx,
+						houseSpec[1],
+						houseSpec[2],
+						"wood",
+						false
+					)
+				end
+			end
+			for fenceIdx, fenceX in { -14, 14 } do
+				local fenceZ = cz0 + 18
+				if footprintFree(fenceX, 8, fenceZ, 6, 8, 2) then
+					structureCount += 1
+					local fenceStruct = prefix .. "culdesac_fence" .. tostring(fenceIdx)
+					local postA = fenceStruct .. "_postA"
+					local postB = fenceStruct .. "_postB"
+					for _, postSpec in
+						{ { id = postA, x = fenceX - 4.5 }, { id = postB, x = fenceX + 4.5 } }
+					do
+						table.insert(
+							parts,
+							makePart(
+								postSpec.id,
+								"support",
+								"glass",
+								{ postSpec.x, 9, fenceZ },
+								{ 2.2, 18, 2.2 },
+								true,
+								false,
+								false,
+								{},
+								1,
+								nil
+							)
+						)
+					end
+					table.insert(
+						parts,
+						makePart(
+							fenceStruct,
+							"wall",
+							"glass",
+							{ fenceX, 9, fenceZ },
+							{ 11, 10, 1.6 },
+							false,
+							false,
+							false,
+							{ postA, postB },
+							1,
+							nil,
+							"culdesac_fence",
+							nil,
+							nil,
+							fenceStruct
+						)
+					)
+				end
+			end
+		end
+	end
+
+	-- Item 80: Main Street Clocktower Square -- a tall brick clocktower
+	-- flanked by awning storefronts, hidden fuel cell in the archway.
+	if desiredSignature == "clocktower_square" then
+		local cz0 = zStart - 34
+		if footprintFree(0, 28, cz0, 8, 28, 5) then
+			addMultiStoryTower(91, 0, cz0, "stone", 5, true)
+			signaturePlaced = "clocktower_square"
+			for shopIdx, shopX in { -24, 24 } do
+				if footprintFree(shopX, 9, cz0 + 2, 8, 9, 5) then
+					addSuburbiaOrStorefront(91 + shopIdx, shopX, cz0 + 2, "wood", false)
+				end
+			end
+			-- Deferred: the archway fuel cell is inserted after every
+			-- structural part exists (below), so the Sightline Rule can
+			-- guarantee its read window like any other Fuel Cell.
+			clocktowerFuelZ = cz0 + 11
+		end
+	end
+
+	-- Item 81: Construction Refinery -- twin crane booms (the second
+	-- crane works the last unit while item 64 works the first) over a
+	-- 3-tank propane chain-reaction depot that can wipe the block.
+	if desiredSignature == "refinery" then
+		local placedRefinery = false
+		local tankStruct = prefix .. "refinery_tanks"
+		local tanksFree = true
+		for tankIdx = 1, 3 do
+			if boxPenetrates(24, safeMinY + 3, zStart - 18 - (tankIdx - 1) * 13, 3.2, 3.2, 3.2) then
+				tanksFree = false
+			end
+		end
+		if tanksFree then
+			structureCount += 1
+			for tankIdx = 1, 3 do
+				table.insert(
+					parts,
+					makePart(
+						prefix .. "refinery_tank" .. tostring(tankIdx),
+						"explosive",
+						"wood",
+						{ 24, safeMinY + 3, zStart - 18 - (tankIdx - 1) * 13 },
+						{ 6, 6, 6 },
+						false,
+						true,
+						false,
+						{},
+						1,
+						nil,
+						"refinery_tank",
+						nil,
+						nil,
+						tankStruct
+					)
+				)
+			end
+			placedRefinery = true
+		end
+		if lastUnitX ~= nil and lastUnitZ ~= nil then
+			local crane2Dir = if (lastUnitX :: number) > 0 then -1 else 1
+			local craneX = (lastUnitX :: number) + crane2Dir * 11
+			local craneZ = lastUnitZ :: number
+			local crane2Struct = prefix .. "crane2"
+			local mastId = prefix .. "crane2_mast"
+			local jibId = prefix .. "crane2_jib"
+			local cableId = prefix .. "crane2_cable"
+			local loadId = prefix .. "crane2_load"
+			local mastFree = not boxPenetrates(craneX, 26, craneZ, 1.6, 26, 1.6)
+			local jibFree = not boxPenetrates(craneX - crane2Dir * 5.5, 49, craneZ, 6, 1.2, 1.2)
+			local cableFree = not boxPenetrates(lastUnitX :: number, 44, craneZ, 1, 5.5, 1)
+			local loadFree = not boxPenetrates(lastUnitX :: number, 37, craneZ, 6, 2, 5)
+			if mastFree and jibFree and cableFree and loadFree then
+				table.insert(
+					parts,
+					makePart(
+						mastId,
+						"support",
+						"steel",
+						{ craneX, 26, craneZ },
+						{ 2.6, 52, 2.6 },
+						true,
+						true,
+						false,
+						{},
+						1,
+						nil,
+						nil,
+						nil,
+						nil,
+						crane2Struct
+					)
+				)
+				table.insert(
+					parts,
+					makePart(
+						jibId,
+						"support",
+						"steel",
+						{ craneX - crane2Dir * 5.5, 49, craneZ },
+						{ 12, 1.8, 1.8 },
+						true,
+						false,
+						false,
+						{ mastId },
+						2,
+						nil,
+						nil,
+						nil,
+						nil,
+						crane2Struct
+					)
+				)
+				table.insert(
+					parts,
+					makePart(
+						cableId,
+						"wall",
+						"steel",
+						{ lastUnitX :: number, 44, craneZ },
+						{ 1.4, 10, 1.4 },
+						false,
+						true,
+						false,
+						{ jibId },
+						3,
+						nil,
+						"crane_cable",
+						nil,
+						nil,
+						crane2Struct
+					)
+				)
+				table.insert(
+					parts,
+					makePart(
+						loadId,
+						"wall",
+						"stone",
+						{ lastUnitX :: number, 37, craneZ },
+						{ 11, 3, 9 },
+						false,
+						false,
+						false,
+						{ cableId },
+						3,
+						nil,
+						"crane_load",
+						nil,
+						nil,
+						crane2Struct
+					)
+				)
+				placedRefinery = true
+			end
+		end
+		if placedRefinery then
+			signaturePlaced = "refinery"
+		end
+	end
+
+	-- Item 82: Downtown Twin Skybridge -- two glass skyscrapers linked
+	-- by three stacked glass skybridges (low, mid, high) for one
+	-- cinematic smash straight through the avenue.
+	if desiredSignature == "twin_skybridge" then
+		local cz0 = zStart - 34
+		if
+			footprintFree(-26, 20, cz0, 8, 20, 5)
+			and footprintFree(26, 20, cz0, 8, 20, 5)
+			and footprintFree(0, 22, cz0, 18.5, 3.5, 1.2)
+			and footprintFree(0, 32, cz0, 18.5, 3.5, 1.2)
+			and footprintFree(0, 42, cz0, 18.5, 3.5, 1.2)
+		then
+			addMultiStoryTower(91, -26, cz0, "glass", 4, false)
+			addMultiStoryTower(92, 26, cz0, "glass", 4, false)
+			structureCount += 1
+			local twinStruct = prefix .. "twin_skybridge"
+			local slabL = prefix .. "twr91_s4_slab"
+			local slabR = prefix .. "twr92_s4_slab"
+			for panelIdx, panelY in { 22, 32, 42 } do
+				table.insert(
+					parts,
+					makePart(
+						prefix .. "twin_skybridge_panel" .. tostring(panelIdx),
+						"wall",
+						"glass",
+						{ 0, panelY, cz0 },
+						{ 36, 6, 1.6 },
+						false,
+						false,
+						false,
+						{ slabL, slabR },
+						3,
+						nil,
+						"twin_skybridge",
+						nil,
+						nil,
+						twinStruct
+					)
+				)
+			end
+			signaturePlaced = "twin_skybridge"
+		end
+	end
+
+	-- Item 78: Over/Under Highway Interchange -- over the deck is a
+	-- clean high-speed Sky Ring line; under it, a tight pillar tunnel
+	-- whose load-bearing pillars drop the deck when they collapse.
+	if isInterchange then
+		local deckZ = zStart - 36
+		local freeAll = footprintFree(-30, 15, deckZ, 2.5, 15, 2.5)
+			and footprintFree(30, 15, deckZ, 2.5, 15, 2.5)
+			and footprintFree(-15, 15, deckZ, 2.2, 15, 2.2)
+			and footprintFree(15, 15, deckZ, 2.2, 15, 2.2)
+			and footprintFree(0, 31.5, deckZ, 34, 2, 5)
+		if freeAll then
+			structureCount += 1
+			local structId = prefix .. "interchange"
+			local pierL = prefix .. "interchange_pierL"
+			local pierR = prefix .. "interchange_pierR"
+			local pillarL = prefix .. "interchange_pillarL"
+			local pillarR = prefix .. "interchange_pillarR"
+			for _, postSpec in
+				{
+					{ id = pierL, x = -30, mat = "steel", w = 4 },
+					{ id = pierR, x = 30, mat = "steel", w = 4 },
+				}
+			do
+				table.insert(
+					parts,
+					makePart(
+						postSpec.id,
+						"support",
+						postSpec.mat,
+						{ postSpec.x, 15, deckZ },
+						{ postSpec.w, 30, 5 },
+						true,
+						false,
+						false,
+						{},
+						1,
+						nil,
+						"highway_interchange",
+						nil,
+						nil,
+						structId
+					)
+				)
+			end
+			for _, postSpec in { { id = pillarL, x = -15 }, { id = pillarR, x = 15 } } do
+				table.insert(
+					parts,
+					makePart(
+						postSpec.id,
+						"support",
+						"stone",
+						{ postSpec.x, 15, deckZ },
+						{ 3.5, 30, 4 },
+						true,
+						true,
+						false,
+						{},
+						1,
+						nil,
+						"highway_interchange",
+						nil,
+						nil,
+						structId
+					)
+				)
+			end
+			table.insert(
+				parts,
+				makePart(
+					prefix .. "interchange_deck",
+					"roof",
+					"steel",
+					{ 0, 31.5, deckZ },
+					{ 68, 3, 9 },
+					false,
+					false,
+					false,
+					{ pierL, pierR, pillarL, pillarR },
+					2,
+					nil,
+					"highway_interchange",
+					nil,
+					nil,
+					structId
+				)
+			)
+			interchangePlaced = true
+			interchangeDeckZ = deckZ
 		end
 	end
 
@@ -1070,6 +1893,7 @@ function CanyonGenerator.generateSegment(
 	if
 		(themeId == "construction" or archetypeId == "scaffold_field")
 		and not isBreatherArch
+		and not isValley
 		and firstUnitX ~= nil
 	then
 		local craneDir = if (firstUnitX :: number) > 0 then -1 else 1
@@ -1171,7 +1995,12 @@ function CanyonGenerator.generateSegment(
 	-- FP5 item 65: Shatter-Through Skybridges in Downtown -- a glass-walled
 	-- span high across the avenue; its three panels burst in one effortless
 	-- high-altitude 3-hit chain line.
-	if themeId == "downtown" and segmentIndex % 6 == 0 and archetypeId ~= "breather_gap" then
+	if
+		themeId == "downtown"
+		and segmentIndex % 6 == 0
+		and archetypeId ~= "breather_gap"
+		and not isValley
+	then
 		local bridgeZ = zStart - 34
 		local bridgeStructureId = prefix .. "skybridge"
 		local postLId = prefix .. "skybridge_postL"
@@ -1307,10 +2136,14 @@ function CanyonGenerator.generateSegment(
 	-- Destructible resource props: fuel tanker & shield depot (BRIEF §6.4c)
 	-- Charged against the same net-negative economy as pickup slots.
 	local tankerRoll = CanyonGenerator.nextFloat(rng)
-	if tankerRoll < band.tankerChance then
-		local tx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.8)
+	if tankerRoll < tankerChanceEff then
+		-- Item 90: tankers sit on readable risk-priced sidelines, never
+		-- dead-centre -- banking off the main line is the deliberate price.
+		local tankerSide = if CanyonGenerator.nextFloat(rng) < 0.5 then -1 else 1
+		local tx = tankerSide
+			* (balance.CANYON_FP5.TANKER_SIDELINE_MIN_X + CanyonGenerator.nextFloat(rng) * 8)
 		local tz = zStart - segLen * 0.62
-		if archetypeId == "breather_gap" then
+		if archetypeId == "breather_gap" or isValley then
 			tx = if tx >= 0 then 24 else -24
 		end
 		for _try = 1, 7 do
@@ -1318,8 +2151,12 @@ function CanyonGenerator.generateSegment(
 				break
 			end
 			if _try < 7 then
-				tx = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.85)
-				if archetypeId == "breather_gap" then
+				tx = tankerSide
+					* (
+						balance.CANYON_FP5.TANKER_SIDELINE_MIN_X
+						+ CanyonGenerator.nextFloat(rng) * 8
+					)
+				if archetypeId == "breather_gap" or isValley then
 					tx = if tx >= 0 then 24 else -24
 				end
 				tz = zStart - (12 + CanyonGenerator.nextFloat(rng) * (segLen - 24))
@@ -1412,6 +2249,97 @@ function CanyonGenerator.generateSegment(
 		end
 	end
 
+	-- FP5 item 84: Sightline Rule precompute. A tall opaque unit (at
+	-- least SIGHTLINE_TALL_MIN_HEIGHT tall with any non-glass part)
+	-- blocks a Fuel Cell or Updraft when one of its parts covers the
+	-- target lane inside the 60-stud approach window -- the pilot
+	-- would have under a second to read the pickup and react.
+	local tallOpaque: { [string]: boolean } = {}
+	do
+		local bottoms: { [string]: number } = {}
+		local tops: { [string]: number } = {}
+		local opaqueUnits: { [string]: boolean } = {}
+		for _, q in parts do
+			local key = unitKeyOfLocal(q.id)
+			local qBottom = q.position[2] - q.size[2] * 0.5
+			local qTop = q.position[2] + q.size[2] * 0.5
+			if bottoms[key] == nil or qBottom < (bottoms[key] :: number) then
+				bottoms[key] = qBottom
+			end
+			if tops[key] == nil or qTop > (tops[key] :: number) then
+				tops[key] = qTop
+			end
+			if q.materialId ~= "glass" then
+				opaqueUnits[key] = true
+			end
+		end
+		for key, top in tops do
+			local bottom = bottoms[key]
+			if bottom ~= nil and opaqueUnits[key] == true then
+				tallOpaque[key] = (top - bottom) >= balance.CANYON_FP5.SIGHTLINE_TALL_MIN_HEIGHT
+			end
+		end
+	end
+
+	local function sightlineBlockedAt(tx: number, ty: number, tz: number): boolean
+		local tol = balance.CANYON_FP5.SIGHTLINE_CENTRE_TOLERANCE
+		local ahead = balance.CANYON_FP5.SIGHTLINE_AHEAD_STUDS
+		for _, q in parts do
+			if tallOpaque[unitKeyOfLocal(q.id)] == true then
+				local zNear = q.position[3] + q.size[3] * 0.5
+				local zFar = q.position[3] - q.size[3] * 0.5
+				if
+					zNear > tz + 8
+					and zFar < tz + ahead
+					and math.abs(q.position[1] - tx) <= q.size[1] * 0.5 + tol
+					and math.abs(q.position[2] - ty) <= q.size[2] * 0.5 + 6
+				then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- Search the same pickup lane first (item 92 order), then deeper
+	-- into the segment, then any lane, then altitude -- first clear wins.
+	local function findSightlineClearX(
+		px0: number,
+		py: number,
+		pz: number,
+		lane: string
+	): (number, number, number)
+		if not sightlineBlockedAt(px0, py, pz) then
+			return px0, py, pz
+		end
+		local laneLo = if lane == "left" then -30 elseif lane == "right" then 14 else -8
+		local laneHi = if lane == "left" then -14 elseif lane == "right" then 30 else 8
+		for candX = laneLo, laneHi, 6 do
+			if not sightlineBlockedAt(candX, py, pz) then
+				return candX, py, pz
+			end
+		end
+		for _, pzOff in { 10, 20, -10, -20 } do
+			local candPz = pz + pzOff
+			if candPz <= zStart - 8 and candPz >= zStart - segLen + 8 then
+				for candX = laneLo, laneHi, 6 do
+					if not sightlineBlockedAt(candX, py, candPz) then
+						return candX, py, candPz
+					end
+				end
+			end
+		end
+		for candX = -30, 30, 6 do
+			if not sightlineBlockedAt(candX, py, pz) then
+				return candX, py, pz
+			end
+		end
+		if not sightlineBlockedAt(px0, safeMaxY, pz) then
+			return px0, safeMaxY, pz
+		end
+		return px0, py, pz
+	end
+
 	-- Pickup slot on a plausible reachable flight line (BRIEF §6.4c)
 	if CanyonGenerator.nextFloat(rng) < band.slotChance then
 		local slotKind: PickupKind = rollPickupSlot(rng, band.slotWeights)
@@ -1440,10 +2368,59 @@ function CanyonGenerator.generateSegment(
 			val = math.floor(balance.PICKUPS.SCORE_CELL_BASE_RUBBLE * band.coreValueMult + 0.5)
 		end
 
+		-- FP5 item 92: the pickup lane never repeats -- a seeded lane
+		-- walk (pickupLaneForSegment) keeps left/center/right from
+		-- repeating within two segments, so pilots weave the corridor
+		-- instead of camping one edge for four Fuel Cells in a row.
+		local lane = CanyonGenerator.pickupLaneForSegment(seed, segmentIndex)
+		px = if lane == "left"
+			then -24
+			elseif lane == "right" then 24
+			else (CanyonGenerator.nextFloat(rng) * 2 - 1) * 8
+
 		-- Row 263: risk pockets in a breather segment hug the side detour
 		-- line so the centre clearing stays open.
-		if archetypeId == "breather_gap" and lineType == "risk" then
+		if (archetypeId == "breather_gap" or isValley) and lineType == "risk" then
 			px = if px >= 0 then 24 else -24
+		end
+
+		-- Item 84: a Fuel Cell never spawns with a tall opaque tower
+		-- directly in front of it inside the 60-stud read window.
+		-- Breather/valley risk pockets keep their lane at the edge so
+		-- the clearing (and its barrier) stays off-centre (row 263).
+		if slotKind == "fuel" then
+			local breatherRisk = (archetypeId == "breather_gap" or isValley) and lineType == "risk"
+			if breatherRisk then
+				local edgeSide = if px < 0 then -1 else 1
+				local placedClear = not sightlineBlockedAt(px, py, pz)
+				if not placedClear then
+					for _, pzOff in { 0, 10, -10, 20, -20 } do
+						local candPz = pz + pzOff
+						if candPz <= zStart - 8 and candPz >= zStart - segLen + 8 then
+							for _, candX in { px, -px, edgeSide * 30, -edgeSide * 30 } do
+								if not sightlineBlockedAt(candX, py, candPz) then
+									px = candX
+									pz = candPz
+									placedClear = true
+									break
+								end
+							end
+						end
+						if placedClear then
+							break
+						end
+					end
+				end
+				if not placedClear then
+					px, py, pz =
+						findSightlineClearX(px, py, pz, if edgeSide < 0 then "left" else "right")
+					if math.abs(px) < 24 then
+						px = edgeSide * 24
+					end
+				end
+			else
+				px, py, pz = findSightlineClearX(px, py, pz, lane)
+			end
 		end
 
 		-- Risk-priced pocket (row 265): a destructible glass barrier on
@@ -1454,23 +2431,48 @@ function CanyonGenerator.generateSegment(
 			local barrierZ = pz + 6.5
 			local chosenPx = px
 			local chosenShift = 0
+			local firstFreePx: number? = nil
+			local firstFreeShift = 0
 			for _, cand in
 				{
 					{ px, 0 },
 					{ -px, 0 },
 					{ 24, 0 },
 					{ -24, 0 },
+					{ 14, 0 },
+					{ -14, 0 },
 					{ px, -8 },
 					{ -px, -8 },
 					{ 24, -8 },
 					{ -24, -8 },
+					{ 14, -8 },
+					{ -14, -8 },
+					{ px, -16 },
+					{ -px, -16 },
+					{ 24, -16 },
+					{ -24, -16 },
+					{ px, -24 },
+					{ -px, -24 },
+					{ 24, -24 },
+					{ -24, -24 },
 				}
 			do
 				if not boxPenetrates(cand[1], barrierY, barrierZ + cand[2], 5.6, 5.1, 1.6) then
-					chosenPx = cand[1]
-					chosenShift = cand[2]
-					break
+					if firstFreePx == nil then
+						firstFreePx = cand[1]
+						firstFreeShift = cand[2]
+					end
+					if slotKind ~= "fuel" or not sightlineBlockedAt(cand[1], py, pz + cand[2]) then
+						chosenPx = cand[1]
+						chosenShift = cand[2]
+						firstFreePx = nil
+						break
+					end
 				end
+			end
+			if firstFreePx ~= nil then
+				chosenPx = firstFreePx :: number
+				chosenShift = firstFreeShift
 			end
 			px = chosenPx
 			pz += chosenShift
@@ -1533,6 +2535,28 @@ function CanyonGenerator.generateSegment(
 			end
 		end
 
+		-- Item 84: the clip fix above may have raised py over a roof;
+		-- re-check the sightline at the raised altitude and step
+		-- sideways when a tall unit still covers the lane.
+		if slotKind == "fuel" and sightlineBlockedAt(px, py, pz) then
+			for _, candY in { safeMaxY, math.min(safeMaxY, py + 8) } do
+				if not sightlineBlockedAt(px, candY, pz) then
+					py = candY
+					break
+				end
+			end
+			-- Risk pockets keep their barrier alignment (row 265): the
+			-- altitude raise above still applies, lateral shifts do not.
+			if sightlineBlockedAt(px, py, pz) and lineType ~= "risk" then
+				for _, shiftX in { 6, -6, 12, -12 } do
+					if not sightlineBlockedAt(px + shiftX, py, pz) then
+						px += shiftX
+						break
+					end
+				end
+			end
+		end
+
 		local slot: PickupSlotSpec = {
 			id = prefix .. "slot_1",
 			kind = slotKind,
@@ -1543,17 +2567,211 @@ function CanyonGenerator.generateSegment(
 		table.insert(pickups, slot)
 	end
 
+	-- Item 80 (deferred): hidden fuel cell in the clocktower archway,
+	-- sightline-checked against the finished segment.
+	if clocktowerFuelZ ~= nil then
+		local fuelX, fuelY, fuelZ =
+			findSightlineClearX(0, safeMinY + 5, clocktowerFuelZ :: number, "center")
+		table.insert(pickups, {
+			id = prefix .. "clocktower_fuel",
+			kind = "fuel",
+			lineType = "natural",
+			position = { fuelX, fuelY, fuelZ },
+			value = balance.PICKUPS.FUEL_CELL_BASE_RESTORE * band.scarcityMult,
+		})
+	end
+
 	-- Environmental toy: thermal updraft (BRIEF §6.4b)
-	if CanyonGenerator.nextFloat(rng) < band.updraftChance then
-		local ux = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.75)
-		local uz = zStart - (16 + CanyonGenerator.nextFloat(rng) * (segLen - 32))
+	local function addUpdraft(ux0: number, uz0: number)
+		-- Item 84: updrafts get the same clear sightline as Fuel Cells.
+		local uy = safeMinY + 10
+		local ux, uz = ux0, uz0
+		if sightlineBlockedAt(ux, uy, uz) then
+			local placed = false
+			for candX = -30, 30, 6 do
+				if not sightlineBlockedAt(candX, uy, uz) then
+					ux = candX
+					placed = true
+					break
+				end
+			end
+			if not placed then
+				for _, uzOff in { 12, 24, -12, -24 } do
+					if not sightlineBlockedAt(ux0, uy, uz + uzOff) then
+						uz += uzOff
+						break
+					end
+				end
+			end
+		end
 		table.insert(updrafts, {
-			id = prefix .. "updraft_1",
-			position = { ux, safeMinY + 10, uz },
+			id = prefix .. "updraft_" .. tostring(#updrafts + 1),
+			position = { ux, uy, uz },
 			radius = 9.5,
 			height = 42,
 			liftPerSec = balance.FLIGHT.UPDRAFT_LIFT_PER_SEC,
 		})
+		-- Item 89: the vent exit always pays. When no core, skybridge or
+		-- high rooftop already sits on the exit trajectory, author a
+		-- glass skybridge panel there (Sky Bonus Ring fallback when the
+		-- authored span cannot land spot-free).
+		local hasReward = false
+		for _, q in parts do
+			local alongZ = q.position[3] <= uz - 4 and q.position[3] >= uz - 50
+			local highEnough = q.kind == "core"
+				or q.variant == "skybridge"
+				or q.position[2] + q.size[2] * 0.5 >= 38
+			if alongZ and math.abs(q.position[1] - ux) <= 18 and highEnough then
+				hasReward = true
+				break
+			end
+		end
+		if not hasReward then
+			local rewardZ = uz - 28
+			local rewardY = 46
+			local postLId = prefix .. "updraft_reward_postL"
+			local postRId = prefix .. "updraft_reward_postR"
+			local function rewardSpotFree(rz: number): boolean
+				return not boxPenetrates(ux - 9, 21.5, rz, 1.6, 21.5, 1.6)
+					and not boxPenetrates(ux + 9, 21.5, rz, 1.6, 21.5, 1.6)
+					and not boxPenetrates(ux, rewardY, rz, 10.5, 3.5, 1.2)
+			end
+			local postsFree = rewardSpotFree(rewardZ)
+				-- Breather/valley clearings stay open: near-centre vents
+				-- take the Sky Bonus Ring fallback instead of a span.
+				and not ((archetypeId == "breather_gap" or isValley) and math.abs(ux) < 25)
+			if
+				not postsFree
+				and not ((archetypeId == "breather_gap" or isValley) and math.abs(ux) < 25)
+			then
+				for _, rzOff in { -4, 4, -8, 8, -12, 12, -16, 16, -20, 20 } do
+					if rewardSpotFree(rewardZ + rzOff) then
+						rewardZ += rzOff
+						postsFree = true
+						break
+					end
+				end
+			end
+			if postsFree then
+				structureCount += 1
+				local rewardStruct = prefix .. "updraft_reward"
+				for _, postSpec in { { id = postLId, x = ux - 9 }, { id = postRId, x = ux + 9 } } do
+					table.insert(
+						parts,
+						makePart(
+							postSpec.id,
+							"support",
+							"glass",
+							{ postSpec.x, 21.5, rewardZ },
+							{ 2.2, 43, 2.2 },
+							true,
+							false,
+							false,
+							{},
+							1,
+							nil,
+							nil,
+							nil,
+							nil,
+							rewardStruct
+						)
+					)
+				end
+				table.insert(
+					parts,
+					makePart(
+						prefix .. "updraft_reward_panel",
+						"wall",
+						"glass",
+						{ ux, rewardY, rewardZ },
+						{ 20, 6, 1.8 },
+						false,
+						false,
+						false,
+						{ postLId, postRId },
+						2,
+						nil,
+						"updraft_skybridge",
+						nil,
+						nil,
+						rewardStruct
+					)
+				)
+			else
+				updraftRewardRing = {
+					position = { ux, balance.PICKUPS.SKY_RING_Y, rewardZ },
+					radius = balance.PICKUPS.SKY_RING_RADIUS,
+					rubble = balance.PICKUPS.SKY_BONUS_RUBBLE,
+				}
+			end
+		end
+	end
+
+	if CanyonGenerator.nextFloat(rng) < updraftChanceEff then
+		local ux = (CanyonGenerator.nextFloat(rng) * 2 - 1) * (halfW * 0.75)
+		local uz = zStart - (16 + CanyonGenerator.nextFloat(rng) * (segLen - 32))
+		addUpdraft(ux, uz)
+	end
+
+	-- Item 86: Breather Valley guarantees one updraft and one clearly
+	-- visible pickup choice after every landmark set-piece.
+	if isValley then
+		if #updrafts == 0 then
+			-- Opposite edge from the valley unit row (segment parity),
+			-- so the vent and its reward span keep the clearing open.
+			local valleyUx = if segmentIndex % 2 == 0 then -26 else 26
+			addUpdraft(valleyUx, zStart - 30)
+		end
+		local hasChoice = false
+		for _, slot in pickups do
+			if slot.kind ~= "empty" then
+				hasChoice = true
+			end
+		end
+		if not hasChoice then
+			table.insert(pickups, {
+				id = prefix .. "valley_choice",
+				kind = "score",
+				lineType = "natural",
+				position = { 16, safeMinY + 14, zStart - 34 },
+				value = math.floor(
+					balance.PICKUPS.SCORE_CELL_BASE_RUBBLE * band.coreValueMult + 0.5
+				),
+			})
+		end
+	end
+
+	-- Item 91: Moving Props from visual Band 3 (1,500m) -- swinging
+	-- crane wrecking balls in Construction, drifting drones elsewhere.
+	-- Pure specs only: FieldBuilder renders non-colliding decor and the
+	-- client animates it with Landscape.movingPropOffset math (zero
+	-- physics cost, fully deterministic per seed).
+	local movingProps: { MovingPropSpec } = {}
+	if
+		distStart >= balance.CANYON_FP5.MOVING_PROP_MIN_DISTANCE
+		and archetypeId ~= "breather_gap"
+		and not isValley
+		and segmentIndex % 3 == 0
+	then
+		if themeId == "construction" then
+			table.insert(movingProps, {
+				id = "wrecking_ball_1",
+				kind = "wrecking_ball",
+				pivot = { if segmentIndex % 2 == 0 then -28 else 28, 50, zStart - 30 },
+				radius = 13,
+				phase = segmentIndex * 0.7,
+				speed = 0.8,
+			})
+		else
+			table.insert(movingProps, {
+				id = "drone_1",
+				kind = "drone",
+				pivot = { if segmentIndex % 2 == 0 then -18 else 18, 48, zStart - 34 },
+				radius = 9,
+				phase = segmentIndex * 1.1,
+				speed = 0.55,
+			})
+		end
 	end
 
 	-- FP5 item 69: naturally weathered Construction/Downtown ruins carry
@@ -1572,6 +2790,30 @@ function CanyonGenerator.generateSegment(
 		end
 	end
 
+	-- Items 77/78/89: Sky Bonus Ring priority -- the interchange
+	-- over-deck line first, then the slalom weave, then the
+	-- updraft-exit fallback, then the every-8th cadence ring.
+	local finalRing = PickupJuice.skyRingForSegment(segmentIndex, distStart)
+	if interchangePlaced then
+		finalRing = {
+			position = { 0, balance.PICKUPS.SKY_RING_Y, interchangeDeckZ - 16 },
+			radius = balance.PICKUPS.SKY_RING_RADIUS,
+			rubble = balance.PICKUPS.SKY_BONUS_RUBBLE,
+		}
+	elseif updraftRewardRing ~= nil then
+		finalRing = updraftRewardRing
+	elseif archetypeId == "pickup_slalom" then
+		finalRing = {
+			position = {
+				if segmentIndex % 2 == 0 then -16 else 16,
+				balance.PICKUPS.SKY_RING_Y,
+				zStart - 34,
+			},
+			radius = balance.PICKUPS.SKY_RING_RADIUS,
+			rubble = balance.PICKUPS.SKY_BONUS_RUBBLE,
+		}
+	end
+
 	return {
 		seed = seed,
 		segmentIndex = segmentIndex,
@@ -1584,8 +2826,15 @@ function CanyonGenerator.generateSegment(
 		parts = parts,
 		pickups = pickups,
 		updrafts = updrafts,
-		skyBonusRing = PickupJuice.skyRingForSegment(segmentIndex, distStart),
+		skyBonusRing = finalRing,
 		structureCount = structureCount,
+		signatureId = signaturePlaced,
+		elevationOffset = Landscape.roadElevationForSegment(segmentIndex),
+		movingProps = movingProps,
+		dailyTwistId = dailyTwistId,
+		isBreatherValley = isValley,
+		isForkSegment = isFork,
+		isSteelGauntlet = isGauntlet,
 	}
 end
 

@@ -11,13 +11,39 @@
 
 local balance = require("../src/shared/balance")
 local CanyonGenerator = require("../src/shared/CanyonGenerator")
+local Landscape = require("../src/shared/Landscape")
 
 return {
 	{
 		name = "generator quality >= 10,000 segments (archetype variety, 8-seg spacing, theme rotation, legal geometry, slot/tanker rates)",
 		run = function()
-			local seeds = { 101, 202, 303, 404, 505, 606, 707, 808, 909, 1010 }
-			local segsPerSeed = 1000 -- 10 * 1000 = 10,000 segments
+			-- FP5 Section 4: 20 seeds (was 10). The reshaped generator streams
+			-- re-roll band-1 slot outcomes per seed; doubling the seed
+			-- count stabilises the small-n band-1 fuel rate inside the
+			-- existing tolerance (no tolerance change).
+			local seeds = {
+				101,
+				202,
+				303,
+				404,
+				505,
+				606,
+				707,
+				808,
+				909,
+				1010,
+				1111,
+				1212,
+				1313,
+				1414,
+				1515,
+				1616,
+				1717,
+				1818,
+				1919,
+				2020,
+			}
+			local segsPerSeed = 1000 -- 20 * 1000 = 20,000 segments
 			local totalSegs = 0
 
 			local bandCounts: {
@@ -128,14 +154,26 @@ return {
 					local bc = bandCounts[seg.bandId]
 					bc.total += 1
 					for _, slot in seg.pickups do
-						if slot.kind == "fuel" then
+						-- FP5 items 80/83: clocktower archway + suspension
+						-- deck fuel cells are authored guarantees, not part
+						-- of the rolled slot economy counted here (the
+						-- fork-inclusive net-fuel assertion in
+						-- v25_canyon_design.spec covers their fuel).
+						local authoredFuel = string.find(slot.id, "clocktower_fuel", 1, true) ~= nil
+							or string.find(slot.id, "suspension_fuel", 1, true) ~= nil
+						if slot.kind == "fuel" and not authoredFuel then
 							bc.fuelSlots += 1
 						elseif slot.kind == "shield" then
 							bc.shieldSlots += 1
 						end
 					end
 					for _, p in seg.parts do
-						if p.kind == "tanker" then
+						-- FP5 item 76: the Split-Lane Fork tanker is an
+						-- authored guarantee (one per fork), not part of the
+						-- rolled tanker economy this rate guards; the
+						-- Monte Carlo gate + the fork-inclusive net-fuel
+						-- assertion in v25_canyon_design.spec cover it.
+						if p.kind == "tanker" and p.variant ~= "fork_tanker" then
 							bc.tankers += 1
 						elseif p.kind == "depot" then
 							bc.depots += 1
@@ -164,6 +202,28 @@ return {
 					)
 				end
 			end
+		end,
+	},
+	{
+		name = "FP5 item 99: every sampled segment keeps a collision-free safe flight tube (18 studs)",
+		run = function()
+			local checked = 0
+			for _, seed in { 101, 202, 303, 404 } do
+				for segIdx = 1, 250 do
+					local seg = CanyonGenerator.generateSegment(seed, segIdx, false)
+					checked += 1
+					assert(
+						Landscape.hasSafeFlightTube(seg),
+						string.format(
+							"no safe flight tube seed=%d seg=%d arch=%s",
+							seed,
+							segIdx,
+							seg.archetypeId
+						)
+					)
+				end
+			end
+			assert(checked >= 1000, "safe tube sample must cover 1000 segments")
 		end,
 	},
 }

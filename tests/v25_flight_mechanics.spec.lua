@@ -71,7 +71,9 @@ local function findPart(run, pred)
 end
 
 local function findFuelSlot(run)
-	for segIdx = 1, 8 do
+	-- FP5 Section 4 reshaped early segments (forks at 3/8, clocktower at
+	-- 9 for seed 4242); the first fuel slot may sit a little deeper.
+	for segIdx = 1, 40 do
 		RunCore.ensureSegmentsAhead(run, segIdx, 2)
 		local seg = run.segments[segIdx]
 		if seg ~= nil then

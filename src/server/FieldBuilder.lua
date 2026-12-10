@@ -454,7 +454,12 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	local segLen = balance.SEGMENT_LENGTH_STUDS
 	local zMid = -(plan.distanceStart + segLen * 0.5)
 	local floorWorld = LaneLayout.toWorld(courseIndex, { 0, 0.05, zMid })
-	local fx, fy, fz = floorWorld[1], floorWorld[2], floorWorld[3]
+	local fx, fz = floorWorld[1], floorWorld[3]
+	-- FP5 items 87/88: theme corridor road width + gentle road elevation
+	-- undulation (0..1.2 studs; grounded structures never float).
+	local elevOff = plan.elevationOffset
+	local fy = floorWorld[2] + elevOff
+	local roadHalf = Landscape.roadHalfWidthForTheme(plan.themeId)
 
 	-- Row 272/261: theme-specific road surface, edge stripes, lane dashes
 	-- and crosswalk, plus worn grain patches and a crisp painted distance
@@ -463,7 +468,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	local road = acquireExteriorPart(
 		"road",
 		"RoadSlab",
-		Vector3.new(56, 0.3, segLen),
+		Vector3.new(roadHalf * 2, 0.3, segLen),
 		CFrame.new(fx, fy, fz),
 		rgbColor(roadDef.roadRgb),
 		materialEnumFromName(roadDef.materialName),
@@ -517,7 +522,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"edge",
 			if side < 0 then "EdgeStripeL" else "EdgeStripeR",
 			Vector3.new(1.1, 0.34, segLen),
-			CFrame.new(fx + side * 27.2, fy + 0.1, fz),
+			CFrame.new(fx + side * (roadHalf - 0.8), fy + 0.1, fz),
 			rgbColor(roadDef.edgeRgb),
 			Enum.Material.SmoothPlastic,
 			segFolder
@@ -527,7 +532,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"curb",
 			if side < 0 then "CurbL" else "CurbR",
 			Vector3.new(1.6, 0.85, segLen),
-			CFrame.new(fx + side * 28.6, fy + 0.3, fz),
+			CFrame.new(fx + side * (roadHalf + 1.4), fy + 0.3, fz),
 			Color3.fromRGB(198, 202, 208),
 			Enum.Material.Concrete,
 			segFolder
@@ -536,7 +541,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"sidewalk",
 			if side < 0 then "SidewalkL" else "SidewalkR",
 			Vector3.new(16, 0.5, segLen),
-			CFrame.new(fx + side * 36, fy + 0.1, fz),
+			CFrame.new(fx + side * (roadHalf + 8), fy + 0.1, fz),
 			if plan.themeId == "construction"
 				then Color3.fromRGB(150, 138, 118)
 				else Color3.fromRGB(122, 126, 134),
@@ -548,7 +553,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"streetlamp",
 			if side < 0 then "StreetLampL" else "StreetLampR",
 			Vector3.new(0.7, 13, 0.7),
-			CFrame.new(fx + side * 31, 6.5, fz - 12),
+			CFrame.new(fx + side * (roadHalf + 3), 6.5 + elevOff, fz - 12),
 			Color3.fromRGB(68, 76, 88),
 			Enum.Material.Metal,
 			segFolder
@@ -557,7 +562,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"lamp_glow",
 			if side < 0 then "LampGlowL" else "LampGlowR",
 			Vector3.new(2.2, 0.8, 1.4),
-			CFrame.new(fx + side * 29.8, 13.2, fz - 12),
+			CFrame.new(fx + side * (roadHalf + 1.8), 13.2 + elevOff, fz - 12),
 			Color3.fromRGB(255, 228, 150),
 			Enum.Material.Neon,
 			segFolder
@@ -609,7 +614,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"parked_car",
 		"ParkedCarBody",
 		Vector3.new(4.2, 1.8, 8.2),
-		CFrame.new(fx + carSide * 24.5, 1.2, fz + 8),
+		CFrame.new(fx + carSide * (roadHalf - 3.5), 1.2 + elevOff, fz + 8),
 		carColor,
 		Enum.Material.SmoothPlastic,
 		segFolder
@@ -618,7 +623,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"parked_car_cabin",
 		"ParkedCarCabin",
 		Vector3.new(3.6, 1.3, 4.2),
-		CFrame.new(fx + carSide * 24.5, 2.7, fz + 8.4),
+		CFrame.new(fx + carSide * (roadHalf - 3.5), 2.7 + elevOff, fz + 8.4),
 		Color3.fromRGB(168, 214, 242),
 		Enum.Material.Glass,
 		segFolder
@@ -630,7 +635,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"fire_hydrant",
 		"FireHydrant",
 		Vector3.new(1.5, 3.0, 1.5),
-		CFrame.new(fx + dressSide * 30.5, 1.5, fz - 20),
+		CFrame.new(fx + dressSide * (roadHalf + 2.5), 1.5 + elevOff, fz - 20),
 		Color3.fromRGB(220, 44, 44),
 		Enum.Material.Metal,
 		segFolder
@@ -640,7 +645,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"fire_hydrant",
 		"FireHydrantTop",
 		Vector3.new(2.0, 0.9, 2.0),
-		CFrame.new(fx + dressSide * 30.5, 3.4, fz - 20),
+		CFrame.new(fx + dressSide * (roadHalf + 2.5), 3.4 + elevOff, fz - 20),
 		Color3.fromRGB(250, 204, 21),
 		Enum.Material.Metal,
 		segFolder
@@ -651,7 +656,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"traffic_cone",
 			"TrafficCone",
 			Vector3.new(1.7, 2.2, 1.7),
-			CFrame.new(fx - dressSide * 26, 1.1, fz + coneOff),
+			CFrame.new(fx - dressSide * (roadHalf - 2), 1.1 + elevOff, fz + coneOff),
 			Color3.fromRGB(232, 98, 24),
 			Enum.Material.SmoothPlastic,
 			segFolder
@@ -661,12 +666,372 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"traffic_cone",
 			"TrafficConeBand",
 			Vector3.new(1.85, 0.7, 1.85),
-			CFrame.new(fx - dressSide * 26, 1.5, fz + coneOff),
+			CFrame.new(fx - dressSide * (roadHalf - 2), 1.5 + elevOff, fz + coneOff),
 			Color3.fromRGB(245, 247, 250),
 			Enum.Material.SmoothPlastic,
 			segFolder
 		)
 		coneBand.Shape = Enum.PartType.Cylinder
+	end
+
+	-- FP5 items 93/94/95/100: painted landmark chevrons, Rubble
+	-- Mileposts, per-theme roadside props and the distant landmark
+	-- silhouette. All non-colliding dressing under the segment folder.
+	if Landscape.chevronForSegment(plan.segmentIndex) then
+		for chevIdx, chevZOff in { 16, 0, -16 } do
+			for _, armSide in { -1, 1 } do
+				makeDecorPart(
+					"LandmarkChevron_" .. tostring(chevIdx) .. "_" .. tostring(armSide),
+					Vector3.new(7, 0.36, 1.6),
+					CFrame.new(fx + armSide * 2.6, fy + 0.3, fz + chevZOff + 1.4)
+						* CFrame.Angles(0, armSide * -0.7, 0),
+					Color3.fromRGB(250, 204, 21),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		local chevSlab = makeDecorPart(
+			"LandmarkChevronText",
+			Vector3.new(38, 0.36, 6),
+			CFrame.new(fx, fy + 0.3, fz + 8),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		local chevGui = Instance.new("SurfaceGui")
+		chevGui.Name = "LandmarkChevronGui"
+		chevGui.Face = Enum.NormalId.Top
+		chevGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		chevGui.PixelsPerStud = 12
+		chevGui.Parent = chevSlab
+		local chevLbl = Instance.new("TextLabel")
+		chevLbl.Size = UDim2.fromScale(1, 1)
+		chevLbl.BackgroundTransparency = 1
+		chevLbl.Font = Enum.Font.FredokaOne
+		chevLbl.Text = ">>> LANDMARK AHEAD >>>"
+		chevLbl.TextColor3 = Color3.fromRGB(16, 20, 28)
+		chevLbl.TextScaled = true
+		chevLbl.Parent = chevGui
+	end
+
+	local milepostMark = Landscape.milepostForSegment(plan.distanceStart, plan.distanceEnd)
+	if milepostMark ~= nil then
+		local postX = fx + roadHalf + 2
+		makeDecorPart(
+			"MilepostPost",
+			Vector3.new(0.7, 4, 0.7),
+			CFrame.new(postX, fy + 2, fz - 10),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		local board = makeDecorPart(
+			"MilepostSign",
+			Vector3.new(4, 2.4, 0.35),
+			CFrame.new(postX, fy + 4.6, fz - 10),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local mGui = Instance.new("SurfaceGui")
+			mGui.Name = "MilepostGui"
+			mGui.Face = face
+			mGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			mGui.PixelsPerStud = 14
+			mGui.Parent = board
+			local mLbl = Instance.new("TextLabel")
+			mLbl.Size = UDim2.fromScale(1, 1)
+			mLbl.BackgroundTransparency = 1
+			mLbl.Font = Enum.Font.FredokaOne
+			mLbl.Text = string.format("%dm", milepostMark)
+			mLbl.TextColor3 = Color3.fromRGB(16, 20, 28)
+			mLbl.TextScaled = true
+			mLbl.Parent = mGui
+		end
+	end
+
+	-- Item 95: each theme stretch gets distinct roadside props.
+	if plan.themeId == "suburbia" then
+		local mbX = fx - dressSide * (roadHalf + 3.2)
+		makeDecorPart(
+			"MailboxPost",
+			Vector3.new(0.7, 3, 0.7),
+			CFrame.new(mbX, fy + 1.5, fz - 14),
+			Color3.fromRGB(110, 82, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		makeDecorPart(
+			"MailboxBox",
+			Vector3.new(2.2, 1.8, 3),
+			CFrame.new(mbX, fy + 3.9, fz - 14),
+			Color3.fromRGB(54, 96, 180),
+			Enum.Material.Metal,
+			segFolder
+		)
+	elseif plan.themeId == "main_street" then
+		local benchX = fx + dressSide * (roadHalf + 3)
+		makeDecorPart(
+			"BenchSeat",
+			Vector3.new(6, 0.5, 1.8),
+			CFrame.new(benchX, fy + 1.6, fz + 10),
+			Color3.fromRGB(146, 96, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		makeDecorPart(
+			"BenchBack",
+			Vector3.new(6, 1.6, 0.4),
+			CFrame.new(benchX, fy + 2.8, fz + 10.9),
+			Color3.fromRGB(146, 96, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		for _, legOff in { -2.4, 2.4 } do
+			makeDecorPart(
+				"BenchLeg",
+				Vector3.new(0.5, 1.6, 1.4),
+				CFrame.new(benchX + legOff, fy + 0.8, fz + 10),
+				Color3.fromRGB(52, 58, 70),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+	elseif plan.themeId == "construction" then
+		local barX = fx - dressSide * (roadHalf - 1)
+		makeDecorPart(
+			"BarricadePlank",
+			Vector3.new(8, 1.2, 0.5),
+			CFrame.new(barX, fy + 3, fz - 18) * CFrame.Angles(0, 0.3, 0),
+			Color3.fromRGB(232, 98, 24),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		for _, legOff in { -3, 3 } do
+			makeDecorPart(
+				"BarricadeLeg",
+				Vector3.new(0.5, 3, 0.5),
+				CFrame.new(barX + legOff, fy + 1.5, fz - 18),
+				Color3.fromRGB(52, 58, 70),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+		local dumpX = fx + dressSide * (roadHalf + 3.5)
+		makeDecorPart(
+			"DumpsterBody",
+			Vector3.new(7, 4, 4),
+			CFrame.new(dumpX, fy + 2, fz + 14),
+			Color3.fromRGB(44, 96, 64),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"DumpsterLid",
+			Vector3.new(7.2, 0.5, 4.2),
+			CFrame.new(dumpX, fy + 4.2, fz + 14),
+			Color3.fromRGB(36, 78, 52),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for girderIdx, girderOff in { -0.9, 0.9 } do
+			makeDecorPart(
+				"GirderStack_" .. tostring(girderIdx),
+				Vector3.new(1.2, 1.2, 18),
+				CFrame.new(fx - dressSide * (roadHalf + 4) + girderOff, fy + 0.8, fz + 22),
+				Color3.fromRGB(74, 80, 92),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+	elseif plan.themeId == "downtown" then
+		local busX = fx + dressSide * (roadHalf + 2.5)
+		makeDecorPart(
+			"BusStopPole",
+			Vector3.new(0.5, 9, 0.5),
+			CFrame.new(busX, fy + 4.5, fz - 12),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		local busSign = makeDecorPart(
+			"BusStopSign",
+			Vector3.new(3, 2, 0.3),
+			CFrame.new(busX, fy + 8, fz - 12),
+			Color3.fromRGB(36, 120, 220),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		makeDecorPart(
+			"BusStopRoof",
+			Vector3.new(7, 0.4, 3),
+			CFrame.new(busX - dressSide * 2, fy + 7, fz - 12),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local busGui = Instance.new("SurfaceGui")
+			busGui.Name = "BusStopGui"
+			busGui.Face = face
+			busGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			busGui.PixelsPerStud = 14
+			busGui.Parent = busSign
+			local busLbl = Instance.new("TextLabel")
+			busLbl.Size = UDim2.fromScale(1, 1)
+			busLbl.BackgroundTransparency = 1
+			busLbl.Font = Enum.Font.FredokaOne
+			busLbl.Text = "BUS"
+			busLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+			busLbl.TextScaled = true
+			busLbl.Parent = busGui
+		end
+		local bbPoleX = fx - dressSide * (roadHalf + 5)
+		makeDecorPart(
+			"RoadsideBillboardPole",
+			Vector3.new(0.8, 12, 0.8),
+			CFrame.new(bbPoleX, fy + 6, fz + 20),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"RoadsideBillboardPanel",
+			Vector3.new(10, 5, 0.4),
+			CFrame.new(bbPoleX, fy + 13, fz + 20),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		local subX = fx + dressSide * (roadHalf + 4)
+		makeDecorPart(
+			"SubwayEntrance",
+			Vector3.new(6, 2.5, 8),
+			CFrame.new(subX, fy + 1.25, fz + 24),
+			Color3.fromRGB(122, 126, 134),
+			Enum.Material.Concrete,
+			segFolder
+		)
+		local subSign = makeDecorPart(
+			"SubwaySign",
+			Vector3.new(4, 1.8, 0.3),
+			CFrame.new(subX, fy + 6, fz + 24),
+			Color3.fromRGB(30, 120, 70),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		makeDecorPart(
+			"SubwaySignPost",
+			Vector3.new(0.5, 5, 0.5),
+			CFrame.new(subX, fy + 2.5, fz + 24),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local subGui = Instance.new("SurfaceGui")
+			subGui.Name = "SubwayGui"
+			subGui.Face = face
+			subGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			subGui.PixelsPerStud = 14
+			subGui.Parent = subSign
+			local subLbl = Instance.new("TextLabel")
+			subLbl.Size = UDim2.fromScale(1, 1)
+			subLbl.BackgroundTransparency = 1
+			subLbl.Font = Enum.Font.FredokaOne
+			subLbl.Text = "SUBWAY"
+			subLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+			subLbl.TextScaled = true
+			subLbl.Parent = subGui
+		end
+	else
+		local bannerX = fx - dressSide * (roadHalf + 3)
+		makeDecorPart(
+			"BannerPole",
+			Vector3.new(0.6, 14, 0.6),
+			CFrame.new(bannerX, fy + 7, fz - 8),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"BannerCloth",
+			Vector3.new(2.5, 6, 0.3),
+			CFrame.new(bannerX, fy + 10.5, fz - 8),
+			Color3.fromRGB(220, 72, 72),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+	end
+
+	-- Item 100: a distant landmark silhouette looms ahead in the fog
+	-- roughly 400 studs before its stretch is entered.
+	local silhouetteKind = Landscape.distantSilhouetteKindForSegment(plan.segmentIndex)
+	if silhouetteKind ~= nil then
+		local silZ = fz - segLen * 0.5 - 24
+		local silColor = Color3.fromRGB(52, 60, 76)
+		if silhouetteKind == "suspension_bridge" then
+			for _, towerSide in { -1, 1 } do
+				makeDecorPart(
+					"DistantLandmarkSilhouetteTower",
+					Vector3.new(5, 95, 5),
+					CFrame.new(fx + towerSide * 26, 47.5, silZ),
+					silColor,
+					Enum.Material.SmoothPlastic,
+					segFolder,
+					0.5
+				)
+			end
+			makeDecorPart(
+				"DistantLandmarkSilhouetteDeck",
+				Vector3.new(78, 4, 7),
+				CFrame.new(fx, 56, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		elseif silhouetteKind == "clocktower" or silhouetteKind == "tower" then
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTower",
+				Vector3.new(18, 105, 18),
+				CFrame.new(fx, 52.5, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+			makeDecorPart(
+				"DistantLandmarkSilhouetteSpire",
+				Vector3.new(4, 34, 4),
+				CFrame.new(fx, 122, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		else
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTower",
+				Vector3.new(20, 64, 20),
+				CFrame.new(fx, 32, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTank",
+				Vector3.new(26, 16, 26),
+				CFrame.new(fx, 72, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		end
 	end
 
 	-- Rows 246/248/249/250/251: pooled open-air exterior scenery built
@@ -1281,6 +1646,12 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	segFolder:SetAttribute("ThemeId", plan.themeId)
 	segFolder:SetAttribute("ArchetypeId", plan.archetypeId)
 	segFolder:SetAttribute("Seed", plan.seed)
+	-- FP5 Section 4 authored tags (items 76-100).
+	segFolder:SetAttribute("SignatureId", plan.signatureId or "")
+	segFolder:SetAttribute("DailyTwistId", plan.dailyTwistId or "")
+	segFolder:SetAttribute("ElevationOffset", plan.elevationOffset)
+	segFolder:SetAttribute("IsBreatherValley", plan.isBreatherValley)
+	segFolder:SetAttribute("IsForkSegment", plan.isForkSegment)
 	segFolder.Parent = built.folder
 	built.segmentFolders[plan.segmentIndex] = segFolder
 
@@ -1608,7 +1979,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 						)
 					end
 				end
-				if coreVariant == "clocktower" then
+				if coreVariant == "clocktower" or plan.signatureId == "clocktower_square" then
 					local clockFace = makeDecorPart(
 						spec.id .. "_ClockFace",
 						Vector3.new(0.35, 4.6, 4.6),
@@ -2120,6 +2491,92 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		windPE.Speed = NumberRange.new(30, 44)
 		windPE.EmissionDirection = Enum.NormalId.Top
 		windPE.Parent = anchorHost
+	end
+
+	-- FP5 item 91: Moving Props -- wrecking balls swing from crane
+	-- masts and drones drift their centres. Anchored, non-colliding
+	-- decor (zero physics); the client animates each tagged part with
+	-- the deterministic Landscape.movingPropOffset math.
+	for _, mover in plan.movingProps do
+		local pivotWorld = LaneLayout.toWorld(built.courseIndex, mover.pivot)
+		local mpx, mpy, mpz = pivotWorld[1], pivotWorld[2], pivotWorld[3]
+		local moverModel = Instance.new("Model")
+		moverModel.Name = "MovingProp_" .. mover.id
+		moverModel:SetAttribute("MovingPropKind", mover.kind)
+		moverModel:SetAttribute("MovingPropPivotX", mpx)
+		moverModel:SetAttribute("MovingPropPivotY", mpy)
+		moverModel:SetAttribute("MovingPropPivotZ", mpz)
+		moverModel:SetAttribute("MovingPropRadius", mover.radius)
+		moverModel:SetAttribute("MovingPropPhase", mover.phase)
+		moverModel:SetAttribute("MovingPropSpeed", mover.speed)
+		moverModel.Parent = segFolder
+		if mover.kind == "wrecking_ball" then
+			makeDecorPart(
+				mover.id .. "_Mast",
+				Vector3.new(1.4, mpy, 1.4),
+				CFrame.new(mpx, mpy * 0.5, mpz),
+				Color3.fromRGB(74, 80, 92),
+				Enum.Material.Metal,
+				segFolder
+			)
+			local cable = makeDecorPart(
+				mover.id .. "_Cable",
+				Vector3.new(0.5, mover.radius, 0.5),
+				CFrame.new(mpx, mpy - mover.radius * 0.5, mpz),
+				Color3.fromRGB(40, 44, 54),
+				Enum.Material.Metal,
+				moverModel
+			)
+			cable:SetAttribute("SwingRadius", mover.radius * 0.5)
+			local ball = makeDecorPart(
+				mover.id .. "_Ball",
+				Vector3.new(4.2, 4.2, 4.2),
+				CFrame.new(mpx, mpy - mover.radius, mpz),
+				Color3.fromRGB(58, 64, 76),
+				Enum.Material.Metal,
+				moverModel
+			)
+			ball.Shape = Enum.PartType.Ball
+			ball:SetAttribute("SwingRadius", mover.radius)
+		else
+			local body = makeDecorPart(
+				mover.id .. "_Body",
+				Vector3.new(3, 1.2, 4.6),
+				CFrame.new(mpx, mpy, mpz),
+				Color3.fromRGB(238, 244, 252),
+				Enum.Material.Metal,
+				moverModel
+			)
+			body:SetAttribute("MovingPropBaseX", mpx)
+			body:SetAttribute("MovingPropBaseY", mpy)
+			body:SetAttribute("MovingPropBaseZ", mpz)
+			for _, rotorOff in { -1.9, 1.9 } do
+				local rotor = makeDecorPart(
+					mover.id .. "_Rotor",
+					Vector3.new(2.6, 0.3, 2.6),
+					CFrame.new(mpx + rotorOff, mpy + 0.9, mpz),
+					Color3.fromRGB(120, 128, 140),
+					Enum.Material.Metal,
+					moverModel
+				)
+				rotor.Shape = Enum.PartType.Cylinder
+				rotor:SetAttribute("MovingPropBaseX", mpx + rotorOff)
+				rotor:SetAttribute("MovingPropBaseY", mpy + 0.9)
+				rotor:SetAttribute("MovingPropBaseZ", mpz)
+			end
+			local eye = makeDecorPart(
+				mover.id .. "_Eye",
+				Vector3.new(1, 1, 1),
+				CFrame.new(mpx, mpy, mpz - 2.4),
+				Color3.fromRGB(252, 212, 44),
+				Enum.Material.Neon,
+				moverModel
+			)
+			eye.Shape = Enum.PartType.Ball
+			eye:SetAttribute("MovingPropBaseX", mpx)
+			eye:SetAttribute("MovingPropBaseY", mpy)
+			eye:SetAttribute("MovingPropBaseZ", mpz - 2.4)
+		end
 	end
 
 	-- 4. Row 302: high-altitude Sky Bonus Ring from the segment plan

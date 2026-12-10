@@ -386,6 +386,35 @@ balance.DESTRUCT = {
 	DEBRIS_ANGULAR_DRAG = 1.8, -- item 72: exponential angular-drag coefficient (1/s)
 }
 
+-- FP5 Section 4 (items 76-100): procedural canyon design, set-pieces and
+-- pacing grammar. Pure rules live in CanyonGenerator.lua / Landscape.lua;
+-- the generator, FieldBuilder dressing and client lighting all read these
+-- single-source values. Authored overlays (fork / interchange / gauntlet)
+-- keep the cruise centre line and the band fuel rates untouched, so the
+-- Monte Carlo anti-infinite gate inputs stay exactly as tuned.
+balance.CANYON_FP5 = {
+	FORK_EVERY_N_SEGMENTS = 5, -- item 76: Split-Lane Forks every ~340m (5 x 68 studs)
+	FORK_RESIDUE = 3, -- segmentIndex % 5 == 3 (never a landmark-cadence segment)
+	SIGHTLINE_AHEAD_STUDS = 60, -- item 84: read-and-react window ahead of a pickup/updraft
+	SIGHTLINE_TALL_MIN_HEIGHT = 18, -- item 84: a "tower" unit spans at least this tall
+	SIGHTLINE_CENTRE_TOLERANCE = 2, -- item 84: sightline span widening (studs) around a blocking part
+	SAFE_TUBE_DIAMETER_STUDS = 18, -- item 99: collision-free flight tube diameter
+	VALLEY_SEGMENTS_AFTER_LANDMARK = 2, -- item 86: ~136m of Breather Valley after each landmark
+	INTERCHANGE_EVERY_N_SEGMENTS = 9, -- item 78: Over/Under Highway Interchange cadence
+	INTERCHANGE_RESIDUE = 5,
+	GAUNTLET_EVERY_N_SEGMENTS = 4, -- item 97: Deep-Band Steel Gauntlet cadence (band 4 only)
+	GAUNTLET_RESIDUE = 1,
+	GAUNTLET_GAP_HALF_WIDTH = 10, -- item 97: 20-stud centre gap between the steel frames
+	MILEPOST_EVERY_METERS = 250, -- item 94: Rubble Mileposts on the roadside
+	SILHOUETTE_AHEAD_SEGMENTS = 6, -- item 100: silhouette ~408 studs before its landmark
+	MOVING_PROP_MIN_DISTANCE = 1500, -- item 91: moving props join at visual Band 3 (1,500m)
+	TANKER_SIDELINE_MIN_X = 22, -- item 90: tankers sit on risk-priced sidelines, never dead-centre
+	GLASS_RUSH_WEIGHT_BOOST = 1.9, -- item 98: Daily Course Twist biases (CotD only)
+	TANKER_CANYON_BOOST = 1.8, -- item 98
+	WIND_TUNNEL_BOOST = 1.8, -- item 98
+	SKYBRIDGE_ALLEY_BIAS_CHANCE = 0.4, -- item 98
+}
+
 balance.EMERGENCY_REFUEL = {
 	MAX_PER_RUN = 1, -- BRIEF §6.6 hard cap
 	FUEL_RESTORE_FRACTION = 0.55,

@@ -866,8 +866,14 @@ end
 -- FP4 rows 252/254: smoothly shift sun/time, ambient, fog and atmosphere
 -- per theme stretch (and to sunset in the deepest band) from Landscape.
 function EffectsController.setThemeLighting(themeId: string, distance: number?)
-	local cfg = Landscape.lightingForDistance(themeId, distance or 0)
-	local key = themeId .. "|" .. tostring(cfg.clockTime)
+	local themeCfg = Landscape.lightingForDistance(themeId, distance or 0)
+	-- FP5 item 85: while flying, the distance-band visual escalation
+	-- (bright morning to twilight neon city) drives the light; the
+	-- per-theme table stays the fallback keyed from hub/reset calls.
+	local dist = distance or 0
+	local visualBand = Landscape.visualBandForDistance(dist)
+	local cfg = if dist > 0 then visualBand else themeCfg
+	local key = themeId .. "|" .. visualBand.id .. "|" .. tostring(cfg.clockTime)
 	if key == currentLightingKey then
 		return
 	end
@@ -1123,6 +1129,73 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									baseOff + PickupJuice.chevronBobOffset(t),
 									off.Z
 								)
+							end
+						end
+					elseif child:IsA("Model") and child:GetAttribute("MovingPropKind") ~= nil then
+						-- FP5 item 91: deterministic moving props (zero physics).
+						local moverKind = child:GetAttribute("MovingPropKind")
+						local pivotX = child:GetAttribute("MovingPropPivotX")
+						local pivotY = child:GetAttribute("MovingPropPivotY")
+						local pivotZ = child:GetAttribute("MovingPropPivotZ")
+						local moverRadius = child:GetAttribute("MovingPropRadius")
+						local moverPhase = child:GetAttribute("MovingPropPhase")
+						local moverSpeed = child:GetAttribute("MovingPropSpeed")
+						if
+							type(moverKind) == "string"
+							and type(pivotX) == "number"
+							and type(pivotY) == "number"
+							and type(pivotZ) == "number"
+							and type(moverRadius) == "number"
+							and type(moverPhase) == "number"
+							and type(moverSpeed) == "number"
+						then
+							for _, desc in child:GetDescendants() do
+								if desc:IsA("BasePart") then
+									if moverKind == "wrecking_ball" then
+										local swingR = desc:GetAttribute("SwingRadius")
+										if type(swingR) == "number" then
+											local off = Landscape.movingPropOffset(
+												"wrecking_ball",
+												t,
+												moverPhase,
+												swingR,
+												moverSpeed
+											)
+											local swingAngle = Landscape.movingPropSwingAngle(
+												t,
+												moverPhase,
+												moverSpeed
+											)
+											desc.CFrame = CFrame.new(
+												pivotX + off[1],
+												pivotY + off[2],
+												pivotZ + off[3]
+											) * CFrame.Angles(0, 0, swingAngle)
+										end
+									else
+										local baseX = desc:GetAttribute("MovingPropBaseX")
+										local baseY = desc:GetAttribute("MovingPropBaseY")
+										local baseZ = desc:GetAttribute("MovingPropBaseZ")
+										if
+											type(baseX) == "number"
+											and type(baseY) == "number"
+											and type(baseZ) == "number"
+										then
+											local off = Landscape.movingPropOffset(
+												"drone",
+												t,
+												moverPhase,
+												moverRadius,
+												moverSpeed
+											)
+											desc.CFrame = CFrame.new(
+												baseX + off[1],
+												baseY + off[2],
+												baseZ + off[3]
+											) * (desc.CFrame - desc.CFrame.Position)
+										end
+									end
+								end
 							end
 						end
 					elseif child:IsA("BasePart") then

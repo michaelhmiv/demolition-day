@@ -314,7 +314,7 @@ function RunCore.ensureSegmentsAhead(run: RunState, currentSegIndex: number, loo
 	local targetMax = currentSegIndex + lookahead
 	while run.highestSegmentGenerated < targetMax do
 		local nextIdx = run.highestSegmentGenerated + 1
-		local plan = CanyonGenerator.generateSegment(run.seed, nextIdx, run.isFirstRun)
+		local plan = CanyonGenerator.generateSegment(run.seed, nextIdx, run.isFirstRun, run.isCotD)
 		run.segments[nextIdx] = plan
 		run.runtimes[nextIdx] = DamageModel.createSegmentRuntime(nextIdx, plan.themeId, plan.parts)
 		run.highestSegmentGenerated = nextIdx

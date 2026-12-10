@@ -33,6 +33,7 @@ local specs = {
 	require("./v25_reticle_hud.spec"),
 	require("./v25_flight_mechanics.spec"),
 	require("./v25_destruction_physics.spec"),
+	require("./v25_canyon_design.spec"),
 }
 
 local passed = 0
