@@ -128,6 +128,7 @@ export type PodiumEntry = {
 	forfeited: boolean,
 	fuelRatio: number,
 	trailColor: { number },
+	powerBadge: string?, -- FP5 item 121: Tier Rank badge on the Podium
 }
 
 export type PodiumBadge = {
@@ -267,6 +268,7 @@ function RaceCore.createMatch(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?, -- FP5 item 122: loaner Core pick
 			isBot: boolean?,
 			skill: number?,
 		}
@@ -333,13 +335,15 @@ function RaceCore.createMatch(
 
 		-- Race legs are never CotD runs: isRace keeps Emergency Refuel hard
 		-- disabled and lets the run end with reason "finish" at the arch.
+		-- FP5 item 122: equalized racers fly their picked Specialization
+		-- Core on the loaner build (levels stay equalized).
 		local run = RunCore.createRun(
 			idx,
 			seed,
 			effectiveLevels,
 			false,
 			false,
-			nil,
+			if isBot then nil else p.specializationId,
 			p.condemnLevel or 0,
 			true
 		)
@@ -1058,6 +1062,11 @@ local function podiumEntryFor(_match: RaceMatch, racer: RacerEntry): PodiumEntry
 		forfeited = racer.forfeited,
 		fuelRatio = math.clamp(racer.run.fuel / math.max(1, racer.run.maxFuel), 0, 1),
 		trailColor = racer.trailColor,
+		powerBadge = TrackSystem.powerBadgeText(
+			racer.levels,
+			racer.run.specializationId,
+			racer.run.condemnLevel
+		),
 	}
 end
 

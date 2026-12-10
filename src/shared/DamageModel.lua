@@ -109,6 +109,8 @@ export type ImpactOutcome = {
 	usedAblative: boolean,
 	-- FP4 row 236: tier-behavior firings surfaced for client VFX/haptics.
 	usedShockwave: boolean,
+	shockwaveRecharged: boolean?, -- FP5 item 107: set by RunCore
+	usedJuggernautSynergy: boolean?, -- FP5 item 102: set by RunCore
 	usedIgnition: boolean,
 	usedCoreLock: boolean,
 	isCorePart: boolean?,
@@ -254,6 +256,8 @@ function DamageModel.computeHullCost(
 	end
 	if materialId == "stone" or materialId == "steel" then
 		rawCost *= (1 - stats.heavyPlatingReduction)
+		-- FP5 item 101: Battering Core cuts Stone/Steel hull cost by 30%.
+		rawCost *= (stats.heavyHullCostMult or 1.0)
 	end
 	-- FP4 row 36: floors and caps scale with max integrity. Early hits can
 	-- never cliff-dive the hull in one blow (per-hit cap 34% of max hull),
@@ -965,8 +969,12 @@ function DamageModel.applyImpact(
 					local dy = other.spec.position[2] - target.spec.position[2]
 					local lateral = math.sqrt(dx * dx + dy * dy)
 					if
-						DestructionPhysics.shrapnelEligible(stats.massClass, ahead, lateral)
-						and ahead < bestAhead
+						DestructionPhysics.shrapnelEligible(
+							stats.massClass,
+							ahead,
+							lateral,
+							stats.shrapnelRangeMult
+						) and ahead < bestAhead
 					then
 						bestAhead = ahead
 						bestId = otherId

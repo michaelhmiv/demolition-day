@@ -137,16 +137,18 @@ end
 function DestructionPhysics.shrapnelEligible(
 	massClass: number,
 	dzAhead: number,
-	lateral: number
+	lateral: number,
+	rangeMult: number?
 ): boolean
 	if finite(massClass, 0) < D.SHRAPNEL_MIN_MASS_CLASS then
 		return false
 	end
 	local ahead = finite(dzAhead, 0)
-	if ahead < D.SHRAPNEL_AHEAD_MIN_STUDS or ahead > D.SHRAPNEL_AHEAD_MAX_STUDS then
+	local range = math.max(0, finite(rangeMult or 1, 1))
+	if ahead < D.SHRAPNEL_AHEAD_MIN_STUDS or ahead > D.SHRAPNEL_AHEAD_MAX_STUDS * range then
 		return false
 	end
-	return math.abs(finite(lateral, 999)) <= D.SHRAPNEL_LATERAL_MAX_STUDS
+	return math.abs(finite(lateral, 999)) <= D.SHRAPNEL_LATERAL_MAX_STUDS * range
 end
 -- Item 55: 6-8 triangular glass shards, layout from panel area.
 function DestructionPhysics.glassShardCount(sizeX: number, sizeY: number): number

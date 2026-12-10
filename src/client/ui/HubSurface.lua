@@ -34,7 +34,7 @@ local HubSurface = {}
 
 export type HubCallbacks = {
 	onLaunchNormal: () -> (),
-	onLaunchCotD: () -> (),
+	onLaunchCotD: (string?) -> (),
 	onOpenShop: () -> (),
 	onCondemn: () -> (),
 	onSpectate: (number) -> (),
@@ -45,7 +45,7 @@ export type HubCallbacks = {
 	onBuyRubbleSink: ((string) -> ())?,
 	onPlayCosmeticSound: ((string) -> ())?,
 	onStartCosmeticTrial: ((string) -> ())?,
-	onQueueRace: ((string, boolean, boolean?, string?) -> ())?,
+	onQueueRace: ((string, boolean, boolean?, string?, string?) -> ())?,
 	onRaceReady: ((boolean) -> ())?,
 	onInviteRacer: ((number) -> ())?,
 	onNotice: (string) -> (),
@@ -801,6 +801,75 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	end)
 
 	local lastState: { [string]: any } = {}
+
+	-- FP5 item 122: Loaner Core picker (Daily Course + equalized Races).
+	-- Pick which of the 4 Specialization Cores the maxed loaner flies,
+	-- right before launching; defaults to the active Garage Core.
+	local selectedLoanerCore = ""
+	local loanerCoreButtons: { [string]: TextButton } = {}
+	local function refreshLoanerCorePicker()
+		for id2, btn in loanerCoreButtons do
+			btn.BackgroundColor3 = if id2 == selectedLoanerCore then C.GOLD else C.CARD_ROW
+			btn.TextColor3 = if id2 == selectedLoanerCore then C.BG_DARK else C.TEXT_WHITE
+		end
+	end
+	local function buildLoanerCorePicker(pickerParent: Instance, layoutOrder: number)
+		if selectedLoanerCore == "" and type(lastState.profile) == "table" then
+			local prof = lastState.profile
+			if type(prof.ActiveSpecialization) == "string" then
+				selectedLoanerCore = prof.ActiveSpecialization :: string
+			end
+		end
+		table.clear(loanerCoreButtons)
+		local frame = Instance.new("Frame")
+		frame.Name = "LoanerCorePicker"
+		frame.LayoutOrder = layoutOrder
+		frame.Size = UDim2.new(1, 0, 0, 52)
+		frame.BackgroundTransparency = 1
+		frame.ZIndex = 19
+		frame.Parent = pickerParent
+		local title = Instance.new("TextLabel")
+		title.Name = "LoanerCoreTitle"
+		title.Size = UDim2.new(1, 0, 0, 16)
+		title.BackgroundTransparency = 1
+		title.Font = UiTheme.FONT_BOLD
+		title.Text = "LOANER CORE (maxed rocket, your Core):"
+		title.TextColor3 = C.TEXT_MUTED
+		title.TextSize = 11
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.ZIndex = 20
+		title.Parent = frame
+		local btnRow = Instance.new("Frame")
+		btnRow.Name = "LoanerCoreButtons"
+		btnRow.Size = UDim2.new(1, 0, 0, 32)
+		btnRow.Position = UDim2.fromOffset(0, 18)
+		btnRow.BackgroundTransparency = 1
+		btnRow.ZIndex = 20
+		btnRow.Parent = frame
+		local grid = Instance.new("UIGridLayout")
+		grid.CellSize = UDim2.new(0.24, 0, 0, 32)
+		grid.CellPadding = UDim2.fromOffset(5, 0)
+		grid.Parent = btnRow
+		for _, def in balance.SPECIALIZATIONS do
+			local btn = Instance.new("TextButton")
+			btn.Name = "LoanerCore_" .. def.id
+			btn.Font = UiTheme.FONT_BOLD
+			btn.Text = string.upper(def.build)
+			btn.TextColor3 = C.TEXT_WHITE
+			btn.TextSize = 10
+			btn.TextTruncate = Enum.TextTruncate.AtEnd
+			btn.ZIndex = 21
+			btn.Parent = btnRow
+			UiTheme.styleButton(btn, C.CARD_ROW, C.GOLD, 6)
+			local coreId = def.id
+			btn.Activated:Connect(function()
+				selectedLoanerCore = if selectedLoanerCore == coreId then "" else coreId
+				refreshLoanerCorePicker()
+			end)
+			loanerCoreButtons[coreId] = btn
+		end
+		refreshLoanerCorePicker()
+	end
 
 	-- Fix Pass 4 rows 17/18/20: Server Frenzy confirmation modal. Explains the
 	-- benefit, shows stacking state when already active, and offers gifting.
@@ -2630,6 +2699,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				end
 			end
 
+			buildLoanerCorePicker(drawerBody, 98)
+
 			local flyBtn = Instance.new("TextButton")
 			flyBtn.Name = "FlyDailyCourseModalBtn"
 			flyBtn.LayoutOrder = 99
@@ -2644,7 +2715,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			UiTheme.addTextStroke(flyBtn, 2)
 			flyBtn.Activated:Connect(function()
 				closeDrawer()
-				callbacks.onLaunchCotD()
+				callbacks.onLaunchCotD(selectedLoanerCore)
 			end)
 		elseif activeDrawerName == "starter" then
 			-- Fix Pass 4 rows 11/12/20: Starter Pack 3D preview modal with the
@@ -3213,7 +3284,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 							inviteMode,
 							raceOpenBuilds,
 							raceAutoBackfill,
-							raceKind
+							raceKind,
+							selectedLoanerCore
 						)
 					end
 				end)
@@ -3331,6 +3403,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				refreshDrawerContent()
 			end)
 
+			buildLoanerCorePicker(drawerBody, 23)
+
 			local joinQueueBtn = Instance.new("TextButton")
 			joinQueueBtn.Name = "JoinExistingQueueButton"
 			joinQueueBtn.LayoutOrder = 23
@@ -3350,7 +3424,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			joinQueueBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind)
+					callbacks.onQueueRace(
+						"ffa",
+						raceOpenBuilds,
+						raceAutoBackfill,
+						raceKind,
+						selectedLoanerCore
+					)
 				end
 			end)
 
@@ -3369,7 +3449,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			ffaBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind)
+					callbacks.onQueueRace(
+						"ffa",
+						raceOpenBuilds,
+						raceAutoBackfill,
+						raceKind,
+						selectedLoanerCore
+					)
 				end
 			end)
 
@@ -3388,7 +3474,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			teamBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("team_2v2", raceOpenBuilds, raceAutoBackfill, raceKind)
+					callbacks.onQueueRace(
+						"team_2v2",
+						raceOpenBuilds,
+						raceAutoBackfill,
+						raceKind,
+						selectedLoanerCore
+					)
 				end
 			end)
 
@@ -3407,7 +3499,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			botBtn.Activated:Connect(function()
 				closeDrawer()
 				if callbacks.onQueueRace ~= nil then
-					callbacks.onQueueRace("bot_practice", raceOpenBuilds, true, raceKind)
+					callbacks.onQueueRace(
+						"bot_practice",
+						raceOpenBuilds,
+						true,
+						raceKind,
+						selectedLoanerCore
+					)
 				end
 			end)
 

@@ -87,6 +87,8 @@ local lastEffectiveThrottle = balance.FLIGHT.CRUISE_THROTTLE
 local lastAirBrakeHeld = false
 local latestFuelRatio = 1.0
 local latestAfterburnerUnlocked = false
+local latestThermalSurge = false
+local latestVectoredUnlocked = false
 
 local shakeMagnitude = 0
 local shakeDir = Vector3.zero
@@ -500,7 +502,9 @@ function FlightController.init()
 				latestFuelRatio,
 				latestInUpdraft,
 				latestGroundEffect,
-				latestStallBuffet
+				latestStallBuffet,
+				latestThermalSurge,
+				latestVectoredUnlocked
 			)
 			RocketVisuals.updateBoundaryShimmer(
 				activeRig,
@@ -742,6 +746,8 @@ function FlightController.onRunStarted(
 	latestAfterburnerUnlocked = false
 	latestGroundEffect = false
 	latestStallBuffet = false
+	latestThermalSurge = false
+	latestVectoredUnlocked = false
 	latestBankingActive = false
 	inputBufferState = FlightMechanics.newInputBufferState()
 
@@ -873,6 +879,8 @@ function FlightController.onFlightTick(state: { [string]: any })
 	latestStallBuffet = state.stallBuffetActive == true
 	latestBankingActive = state.bankingActive == true
 	latestAfterburnerUnlocked = state.afterburnerUnlocked == true
+	latestThermalSurge = state.thermalSurgeActive == true
+	latestVectoredUnlocked = state.vectoredUnlocked == true
 	if type(state.fuel) == "number" and type(state.maxFuel) == "number" then
 		latestFuelRatio = math.clamp(state.fuel / math.max(1, state.maxFuel), 0, 1)
 	end

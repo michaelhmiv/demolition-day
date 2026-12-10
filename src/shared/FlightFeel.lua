@@ -358,6 +358,26 @@ end
 -- Rows 227/228/236/240/241/244/245: afterburner, brake flaps, behavior
 -- pulses, sonic cone, flight camera lock, CONDEMN helix, body samples
 --------------------------------------------------------------------------------
+
+-- FP5 item 108: Guidance Vectored tier articulates the rear fins in third
+-- person. Pure deflection math: roll steers the side fins (yaw), pitch
+-- steers the top fin (pitch), each clamped to a readable +-0.6 rad swing.
+FlightFeel.VECTOR_FIN_MAX_RAD = 0.6
+
+function FlightFeel.vectorFinDeflectionRad(rollRad: number, pitchRad: number): (number, number)
+	local yaw = math.clamp(
+		finite(rollRad, 0) * 1.8,
+		-FlightFeel.VECTOR_FIN_MAX_RAD,
+		FlightFeel.VECTOR_FIN_MAX_RAD
+	)
+	local pitch = math.clamp(
+		finite(pitchRad, 0) * 1.8,
+		-FlightFeel.VECTOR_FIN_MAX_RAD,
+		FlightFeel.VECTOR_FIN_MAX_RAD
+	)
+	return yaw, pitch
+end
+
 function FlightFeel.afterburnerActive(
 	throttleNorm: number,
 	airBrake: boolean,

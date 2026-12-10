@@ -1168,8 +1168,12 @@ local function checkV24EconomyRebalance2(): SelfTest.CheckResult
 	if not okCondemn or condemnLvl ~= 1 or gateProfile.CondemnAuraId ~= "condemn_ember" then
 		return { name = name, passed = false, detail = "condemn level 1 aura grant failed" }
 	end
-	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 25 then
-		return { name = name, passed = false, detail = "condemn 1 cap must be 25" }
+	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 22 then
+		return {
+			name = name,
+			passed = false,
+			detail = "condemn 1 cap must be 22 (FP5 item 115: +2 per CONDEMN)",
+		}
 	end
 	local costBeyond = TrackSystem.getUpgradeCost("tank_capacity", 20, 1)
 	if costBeyond == nil or 120000 >= costBeyond then

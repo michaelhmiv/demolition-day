@@ -2504,6 +2504,10 @@ function HubBuilder.clearPadRocket(courseIndex: number)
 	if old ~= nil then
 		old:Destroy()
 	end
+	local oldBadge = padPart:FindFirstChild("PowerBadgePlaque")
+	if oldBadge ~= nil then
+		oldBadge:Destroy()
+	end
 	buildHoloPadRocket(padPart)
 end
 

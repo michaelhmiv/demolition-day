@@ -3332,7 +3332,7 @@ function FieldBuilder.buildRocketMorphModel(
 	equippedSkin: string,
 	condemnLevel: number
 ): Model
-	local morph: MorphDescriptor = TrackSystem.computeMorph(levels)
+	local morph: MorphDescriptor = TrackSystem.computeMorph(levels, condemnLevel) -- FP5 item 114: Tier 5 Prestige chassis on pads
 	local model = Instance.new("Model")
 	model.Name = "RocketDisplay"
 	model:SetAttribute("ChassisName", morph.chassisName)

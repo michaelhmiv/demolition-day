@@ -68,8 +68,17 @@ local SPECIALIZATION_IDS = {
 }
 
 local function normalizeSpecializationId(v: any): string
-	if type(v) == "string" and SPECIALIZATION_IDS[v] == true then
-		return v
+	if type(v) == "string" then
+		-- FP5 item 101: Battering/Interceptor display aliases for saved ids.
+		if v == "battering" then
+			return "juggernaut"
+		end
+		if v == "interceptor" then
+			return "afterburner"
+		end
+		if SPECIALIZATION_IDS[v] == true then
+			return v
+		end
 	end
 	return ""
 end
@@ -275,9 +284,9 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 		data.ActiveCosmeticTrial = clean
 	end
 
-	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
-	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).
-	local effectiveLineCap = 20 + math.min(50, math.max(0, math.floor(data.CondemnLevel)) * 5)
+	-- FP4 row 41: effective per-line cap = 20 + 2 per CONDEMN level (bonus
+	-- capped at +20, mirroring TrackSystem.getEffectiveLineMaxLevel (FP5 item 115: +2 per CONDEMN)).
+	local effectiveLineCap = 20 + math.min(20, math.max(0, math.floor(data.CondemnLevel)) * 2) -- FP5 item 115: +2 per CONDEMN, capped +20
 
 	-- Repair TrackLevels
 	local repairedTracks = defaultTrackLevels()

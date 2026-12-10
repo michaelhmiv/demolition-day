@@ -71,6 +71,12 @@ export type RocketRig = {
 	updraftArrowGui: BillboardGui,
 	coreLockSmoothPos: Vector3?,
 	sonicCone: Part,
+	-- FP5 items 104/108: Thermal Surge ribbons + Vectored rear fins.
+	thermalRibbonL: Part,
+	thermalRibbonR: Part,
+	vectorFinL: Part,
+	vectorFinR: Part,
+	vectorFinTop: Part,
 	destroyed: boolean,
 }
 
@@ -311,6 +317,34 @@ function RocketVisuals.buildModularChassis(
 				Enum.PartType.Cylinder
 			)
 		end
+	end
+
+	-- FP5 item 114: Tier 5 Prestige/Apex trophy chassis (post-CONDEMN):
+	-- a gold trophy ring + crown fin no other tier wears.
+	if tier >= 5 then
+		addChild(
+			"PrestigeTrophyRing",
+			Vector3.new(0.5, fuseDiam + 0.42, fuseDiam + 0.42),
+			Color3.fromRGB(252, 212, 44),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, -0.4) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+		addChild(
+			"PrestigeCrownFin",
+			Vector3.new(0.22, 1.5, 1.6),
+			Color3.fromRGB(252, 212, 44),
+			Enum.Material.Metal,
+			CFrame.new(0, fuseDiam * 0.5 + 0.85, fuseLen * 0.30)
+		)
+		addChild(
+			"PrestigeApexTrim",
+			Vector3.new(0.4, fuseDiam + 0.3, fuseDiam + 0.3),
+			Color3.fromRGB(190, 120, 255),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, fuseLen * 0.30) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
 	end
 
 	-- Glass canopy
@@ -622,6 +656,52 @@ function RocketVisuals.buildModularChassis(
 		end
 	end
 
+	-- FP5 item 113: one unmistakable colored band per track so any hub
+	-- bystander reads the build axis in a second (Engine orange rear,
+	-- Hull cyan mid, Warhead red front, Guidance green tail). Each band
+	-- bolts on with its own track's morph threshold and never overlaps
+	-- another track's fittings.
+	if nozzleCount >= 2 then
+		addChild(
+			"EngineBand",
+			Vector3.new(0.42, fuseDiam + 0.2, fuseDiam + 0.2),
+			Color3.fromRGB(255, 150, 40),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, fuseLen * 0.22) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+	if morph.hullArmorPlates >= 1 then
+		addChild(
+			"HullBand",
+			Vector3.new(0.42, fuseDiam + 0.2, fuseDiam + 0.2),
+			Color3.fromRGB(56, 224, 255),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, 0.4) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+	if payloadFinCount > 0 then
+		addChild(
+			"WarheadBand",
+			Vector3.new(0.42, fuseDiam + 0.2, fuseDiam + 0.2),
+			Color3.fromRGB(255, 70, 60),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, -fuseLen * 0.30) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+	if morph.guidanceStabilizers >= 2 then
+		addChild(
+			"GuidanceBand",
+			Vector3.new(0.42, fuseDiam + 0.2, fuseDiam + 0.2),
+			Color3.fromRGB(70, 230, 150),
+			Enum.Material.Neon,
+			CFrame.new(0, 0, fuseLen * 0.40) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+
 	-- Condemn Prestige Aura Halo (Row 141)
 	if condemnLevel > 0 then
 		local aura = Instance.new("PointLight")
@@ -839,11 +919,13 @@ function RocketVisuals.create(
 	flameOuter.Transparency = 0.56
 
 	local shockRings: { Part } = {}
-	for i = 1, 3 do
+	-- FP5 item 103: five glowing blue-white shock diamonds trail the nozzle
+	-- whenever the Afterburner tier holds Throttle at full song.
+	for i = 1, 5 do
 		local ring = makePart(
 			"AfterburnerShock_" .. tostring(i),
-			Vector3.new(0.18, 1.15 - i * 0.15, 1.15 - i * 0.15),
-			Color3.fromRGB(112, 226, 255),
+			Vector3.new(0.18, 1.2 - i * 0.13, 1.2 - i * 0.13),
+			Color3.fromRGB(190, 235, 255),
 			Enum.Material.Neon,
 			folder,
 			Enum.PartType.Cylinder
@@ -1173,6 +1255,52 @@ function RocketVisuals.create(
 	windEmitter.EmissionDirection = Enum.NormalId.Back
 	windEmitter.Parent = windPart
 
+	-- FP5 item 104: Thermal Surge cyan airflow ribbons wrapping the wings
+	-- for 3 seconds after an Updraft ride (shown by update()).
+	local thermalRibbonL = makePart(
+		"ThermalSurgeRibbonL",
+		Vector3.new(3.4, 0.14, 0.5),
+		Color3.fromRGB(80, 255, 240),
+		Enum.Material.Neon,
+		folder
+	)
+	thermalRibbonL.Transparency = 1
+	local thermalRibbonR = makePart(
+		"ThermalSurgeRibbonR",
+		Vector3.new(3.4, 0.14, 0.5),
+		Color3.fromRGB(80, 255, 240),
+		Enum.Material.Neon,
+		folder
+	)
+	thermalRibbonR.Transparency = 1
+
+	-- FP5 item 108: articulating Vectored rear fins (steer-driven in
+	-- update() via FlightFeel.vectorFinDeflectionRad).
+	local vectorFinL = makePart(
+		"VectorFinL",
+		Vector3.new(1.15, 0.14, 0.95),
+		Color3.fromRGB(56, 224, 255),
+		Enum.Material.Metal,
+		folder
+	)
+	vectorFinL.Transparency = 1
+	local vectorFinR = makePart(
+		"VectorFinR",
+		Vector3.new(1.15, 0.14, 0.95),
+		Color3.fromRGB(56, 224, 255),
+		Enum.Material.Metal,
+		folder
+	)
+	vectorFinR.Transparency = 1
+	local vectorFinTop = makePart(
+		"VectorFinTop",
+		Vector3.new(0.14, 1.3, 0.95),
+		Color3.fromRGB(56, 224, 255),
+		Enum.Material.Metal,
+		folder
+	)
+	vectorFinTop.Transparency = 1
+
 	-- FP4 row 240: brief sonic-boom vapor cone at the nose on Mach crossing.
 	local sonicCone = makePart(
 		"SonicBoomCone",
@@ -1235,6 +1363,11 @@ function RocketVisuals.create(
 		reticleBarH = reticleBarH,
 		reticleBarV = reticleBarV,
 		sonicCone = sonicCone,
+		thermalRibbonL = thermalRibbonL,
+		thermalRibbonR = thermalRibbonR,
+		vectorFinL = vectorFinL,
+		vectorFinR = vectorFinR,
+		vectorFinTop = vectorFinTop,
 		noseGlowTimer = 0,
 		behaviorPulseTimer = 0,
 		destroyed = false,
@@ -1281,7 +1414,10 @@ function RocketVisuals.update(
 	inUpdraft: boolean?,
 	-- FP5 items 30/37: ground-effect dust gate and stall buffet wobble.
 	groundEffectActive: boolean?,
-	stallBuffetActive: boolean?
+	stallBuffetActive: boolean?,
+	-- FP5 items 104/108: Thermal Surge ribbons + Vectored fin articulation.
+	thermalSurgeActive: boolean?,
+	vectoredUnlocked: boolean?
 )
 	if rig.destroyed then
 		return
@@ -1329,6 +1465,11 @@ function RocketVisuals.update(
 		rig.updraftArrowGui.Enabled = false
 		rig.sonicCone.Transparency = 1
 		rig.behaviorRing.Transparency = 1
+		rig.thermalRibbonL.Transparency = 1
+		rig.thermalRibbonR.Transparency = 1
+		rig.vectorFinL.Transparency = 1
+		rig.vectorFinR.Transparency = 1
+		rig.vectorFinTop.Transparency = 1
 		return
 	end
 
@@ -1388,9 +1529,9 @@ function RocketVisuals.update(
 	for idx, ring in rig.shockRings do
 		if isAfterburner then
 			ring.CFrame = rocketCF
-				* CFrame.new(0, 0, 4.4 + idx * 1.15)
+				* CFrame.new(0, 0, 4.2 + idx * 0.85)
 				* CFrame.Angles(0, math.rad(90), 0)
-			ring.Transparency = 0.25 + idx * 0.18
+			ring.Transparency = 0.16 + idx * 0.12
 		else
 			ring.Transparency = 1
 		end
@@ -1575,6 +1716,45 @@ function RocketVisuals.update(
 		rig.sonicCone.Transparency = 0.25 + coneGrow * 0.6
 	else
 		rig.sonicCone.Transparency = 1
+	end
+
+	-- FP5 item 104: cyan Thermal Surge ribbons wrap the wings while the
+	-- 3s post-Updraft surge burns.
+	if thermalSurgeActive == true then
+		local pulse = 0.30 + 0.12 * math.sin(os.clock() * 18)
+		rig.thermalRibbonL.CFrame = rocketCF
+			* CFrame.new(-rig.wingTipLedOffsetX * 0.55, 0.35, rig.wingTipLedOffsetZ - 0.4)
+			* CFrame.Angles(0, math.rad(24), math.rad(12))
+		rig.thermalRibbonR.CFrame = rocketCF
+			* CFrame.new(rig.wingTipLedOffsetX * 0.55, 0.35, rig.wingTipLedOffsetZ - 0.4)
+			* CFrame.Angles(0, -math.rad(24), -math.rad(12))
+		rig.thermalRibbonL.Transparency = pulse
+		rig.thermalRibbonR.Transparency = pulse
+	else
+		rig.thermalRibbonL.Transparency = 1
+		rig.thermalRibbonR.Transparency = 1
+	end
+
+	-- FP5 item 108: Vectored rear fins visibly articulate as you steer
+	-- left/right (roll) and up/down (pitch) in third person.
+	if vectoredUnlocked == true then
+		local finYaw, finPitch = FlightFeel.vectorFinDeflectionRad(rollRad, pitchRad)
+		rig.vectorFinL.CFrame = rocketCF
+			* CFrame.new(-1.7, 0, 3.1)
+			* CFrame.Angles(finPitch, finYaw, -finYaw * 0.7)
+		rig.vectorFinR.CFrame = rocketCF
+			* CFrame.new(1.7, 0, 3.1)
+			* CFrame.Angles(finPitch, -finYaw, finYaw * 0.7)
+		rig.vectorFinTop.CFrame = rocketCF
+			* CFrame.new(0, 1.55, 3.1)
+			* CFrame.Angles(-finPitch, 0, finYaw * 0.5)
+		rig.vectorFinL.Transparency = 0.15
+		rig.vectorFinR.Transparency = 0.15
+		rig.vectorFinTop.Transparency = 0.15
+	else
+		rig.vectorFinL.Transparency = 1
+		rig.vectorFinR.Transparency = 1
+		rig.vectorFinTop.Transparency = 1
 	end
 
 	-- FP4 row 226: wind-streak speed lines only above 100 m/s.

@@ -96,6 +96,37 @@ local function refreshHubRocketPad(userId: number)
 		(sess.profile.EquippedSkin :: string?) or "",
 		(sess.profile.CondemnLevel :: number?) or 0
 	)
+	-- FP5 items 109/121: Build Archetype Label + Total Rocket Power badge
+	-- plaque floating over the pad rocket so rivals read the build at a glance.
+	local oldBadge = pad:FindFirstChild("PowerBadgePlaque")
+	if oldBadge ~= nil then
+		oldBadge:Destroy()
+	end
+	local levels = sess.profile.TrackLevels
+	local specId = sess.profile.ActiveSpecialization :: string?
+	local condemnLv = math.floor((sess.profile.CondemnLevel :: number?) or 0)
+	local plaque = Instance.new("BillboardGui")
+	plaque.Name = "PowerBadgePlaque"
+	plaque.Size = UDim2.fromOffset(210, 52)
+	plaque.StudsOffset = Vector3.new(0, 4.6, 0)
+	plaque.MaxDistance = 64
+	plaque.Parent = pad
+	local plaqueLbl = Instance.new("TextLabel")
+	plaqueLbl.Size = UDim2.fromScale(1, 1)
+	plaqueLbl.BackgroundColor3 = Color3.fromRGB(20, 26, 42)
+	plaqueLbl.BackgroundTransparency = 0.25
+	plaqueLbl.Font = Enum.Font.FredokaOne
+	plaqueLbl.Text = string.format(
+		"%s\n%s",
+		string.upper(TrackSystem.buildArchetypeLabel(levels, specId)),
+		TrackSystem.powerBadgeText(levels, specId, condemnLv)
+	)
+	plaqueLbl.TextColor3 = Color3.fromRGB(252, 212, 44)
+	plaqueLbl.TextScaled = true
+	plaqueLbl.Parent = plaque
+	local plaqueCorner = Instance.new("UICorner")
+	plaqueCorner.CornerRadius = UDim.new(0, 10)
+	plaqueCorner.Parent = plaqueLbl
 end
 
 local function updateOrderedLeaderboard(storeName: string, userId: number, score: number)
@@ -241,7 +272,19 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		profile = sess.profile,
 		courseIndex = sess.courseIndex,
 		runNonce = sess.runNonce,
-		morph = TrackSystem.computeMorph(sess.profile.TrackLevels),
+		morph = TrackSystem.computeMorph(
+			sess.profile.TrackLevels,
+			math.floor((sess.profile.CondemnLevel :: number?) or 0)
+		),
+		buildArchetypeLabel = TrackSystem.buildArchetypeLabel(
+			sess.profile.TrackLevels,
+			sess.profile.ActiveSpecialization :: string?
+		),
+		powerBadge = TrackSystem.powerBadgeText(
+			sess.profile.TrackLevels,
+			sess.profile.ActiveSpecialization :: string?,
+			math.floor((sess.profile.CondemnLevel :: number?) or 0)
+		),
 		featuredPedestals = Monetization.getFeaturedPedestalItems(getUtcDate()),
 		frenzyActiveUntil = core.frenzy.activeUntil,
 		coopDemolitionProgress = core.coopDemolitionProgress,
@@ -815,6 +858,10 @@ function GameServer.start()
 				end
 				if ev.updraftSlingshot == true then
 					serverEvent:FireClient(player, "UpdraftSlingshot", {})
+				end
+				-- FP5 item 105: Ablative Plating recharge chime + shield pop.
+				if ev.ablativeRecharged == true then
+					serverEvent:FireClient(player, "AblativeRecharged", {})
 				end
 				if type(ev.nearMiss) == "table" then
 					serverEvent:FireClient(player, "NearMiss", ev.nearMiss)

@@ -355,6 +355,28 @@ balance.FLIGHT_MECHANICS = {
 -- engineering and weak-point gameplay. Pure rules live in
 -- DestructionPhysics.lua; DamageModel / CanyonGenerator / RunCore /
 -- FieldBuilder and the client VFX all read these single-source values.
+-- FP5 Section 5 (items 101-125): Specialization Core identity, cross-track
+-- synergies, tier-behavior cadence rules and Garage presentation numbers.
+-- Pure rules live in TrackSystem / GarageLayout / FlightMechanics; server,
+-- client visuals and specs all read these single-source values.
+balance.BUILD = {
+	SYNERGY_MIN_EACH = 10, -- item 102: BOTH tracks of a pair at Lv10+ unlock the badge
+	SLIPSTREAM_MIN_THROTTLE = 1.10, -- item 102: Slipstream efficiency only at high speed
+	SLIPSTREAM_BURN_MULT = 0.90, -- item 102: +10% efficiency at high speed
+	JUGGERNAUT_SYNERGY_CAPACITOR_FRACTION = 0.05, -- item 102: stone shatter restores +5% Air-Brake
+	ABLATIVE_RECHARGE_METERS = 1000, -- item 105: Ablative Plating recharges every 1,000m
+	NANO_REGEN_MIN_SPEED = 90, -- item 106: Nano-Hull Patch only above 90 m/s
+	NANO_REGEN_MAX_FRACTION = 0.005, -- item 106: capped at +0.5% of max hull per second
+	SHOCKWAVE_RECHARGE_EVERY_HITS = 10, -- item 107: recharge every 10th hit at 5x Chain
+	THERMAL_SURGE_RIBBON_SECONDS = 3.0, -- item 104: cyan airflow ribbons wrap the wings for 3s
+	PINBALL_BANKING_WINDOW_MULT = 1.5, -- item 101: Pinball post-bounce steering window
+	PINBALL_BANKING_STEER_MULT = 1.20, -- item 101: Pinball post-bounce steering authority
+	MARATHON_HIGH_BAND_BURN_MULT = 0.90, -- item 101: Marathon burns slower in deep bands
+	MARATHON_HIGH_BAND_MIN_DISTANCE = 3000, -- item 101: deep bands start at 3,000m (Band 3)
+	TEST_FLIGHT_RECOMMEND_RUNS = 5, -- item 112: recommendation shimmer for the first 5 runs
+	EVOLUTION_MODAL_SECONDS = 1.0, -- item 123: Rocket Evolution! celebration shows for 1s
+}
+
 balance.DESTRUCT = {
 	DOMINO_MULT = 1.25, -- item 51: falling-tower domino victim pays x1.25, zero hull
 	DOMINO_MAX_RANGE_STUDS = 28, -- item 51: adjacent-building slam reach
@@ -904,7 +926,8 @@ balance.CONDEMN = {
 	LIFETIME_DAMAGE_THRESHOLD = 750000, -- lifetime damage required per CONDEMN level (level N needs N x this)
 	MIN_LIFETIME_RUNS = 25, -- lifetime runs required per CONDEMN level (~45-60 min of play incl. hub time)
 	MULTIPLIER_PER_LEVEL = 0.25, -- permanent +25% Rubble per level
-	TRACK_CAP_BONUS_PER_LEVEL = 5, -- +5 levels per track line per CONDEMN level (20 -> 25 at Lv1)
+	TRACK_CAP_BONUS_PER_LEVEL = 2, -- FP5 item 115: +2 levels per track line per CONDEMN level (20 -> 22 at Lv1; base 20 retained, see COVERAGE row 115)
+	TRACK_CAP_BONUS_CAP = 20, -- FP5 item 115: total cap bonus from CONDEMN caps at +20 levels
 	BASE_TRACK_CAP = 20,
 	AURA_IDS = {
 		"condemn_ember",
@@ -1657,6 +1680,7 @@ export type SpecializationDef = {
 	build: string, -- "Endurance" | "Ram" | "Ricochet" | "Speed"
 	trackId: string,
 	description: string,
+	tip: string?, -- FP5 item 119: crisp one-line Build Tip shown in the Garage
 }
 
 balance.SPECIALIZATIONS = {
@@ -1665,34 +1689,98 @@ balance.SPECIALIZATIONS = {
 		name = "Marathon Core",
 		build = "Endurance",
 		trackId = "engine",
-		description = "+20% fuel capacity, -6% cruise speed, +8% fuel burn. Fly far, hit soft.",
+		description = "+20% Fuel Cell restore, +15% Updraft lift, slower deep-band fuel burn, +20% fuel capacity. -6% cruise speed, +8% burn. Fly far, hit soft.",
+		tip = "Best for long Downtown lines and Updraft recovery.",
 	},
 	{
 		id = "juggernaut",
-		name = "Juggernaut Core",
+		name = "Battering Core", -- FP5 item 101: renamed from Juggernaut Core (id unchanged for save compatibility)
 		build = "Ram",
 		trackId = "warhead",
-		description = "+0.7 Mass Class, +2.5 flat armor, -8% cruise speed, -10% turn rate. Hit like a truck, steer like one too.",
+		description = "-30% Stone/Steel hull cost, +35% Splash radius, longer forward shrapnel, +0.7 Mass Class, +2.5 flat armor. -8% cruise speed, -10% turn rate.",
+		tip = "Best for smashing through Downtown Stone & Steel.",
 	},
 	{
 		id = "pinball",
 		name = "Pinball Core",
 		build = "Ricochet",
 		trackId = "warhead",
-		description = "+35% ricochet damage, +2 ricochet bounces, -0.5 Mass Class, splash halved. Glance, don't smash.",
+		description = "+50% Ricochet damage, +2 max bounces, faster post-bounce steering window, chain to 8x. -0.5 Mass Class, splash halved.",
+		tip = "Best for banking off towers without losing the Chain.",
 	},
 	{
 		id = "afterburner",
-		name = "Afterburner Core",
+		name = "Interceptor Core", -- FP5 item 101: renamed from Afterburner Core (id unchanged for save compatibility)
 		build = "Speed",
 		trackId = "engine",
-		description = "+12% cruise speed, +20% throttle response, +15% fuel burn, -8% turn rate. Fast and thirsty.",
+		description = "+20% Top Throttle speed, Air-Brake recharges 1.5x faster (20s vs 30s), +25% Sky Ring bonus. +15% fuel burn, -8% turn rate.",
+		tip = "Best for Sky Ring lines and record-distance sprints.",
 	},
 } :: { SpecializationDef }
 
 balance.SPECIALIZATIONS_BY_ID = {} :: { [string]: SpecializationDef }
 for _, spec in balance.SPECIALIZATIONS do
 	balance.SPECIALIZATIONS_BY_ID[spec.id] = spec
+end
+
+-- FP5 item 102: Cross-Track Synergy Badges. BOTH tracks of a pair at Lv10+
+-- unlock the badge; effects apply in TrackSystem.computeStats / RunCore.
+export type SynergyDef = {
+	id: string,
+	name: string,
+	trackA: string,
+	trackB: string,
+	description: string,
+}
+
+balance.SYNERGIES = {
+	{
+		id = "slipstream",
+		name = "Slipstream",
+		trackA = "engine",
+		trackB = "guidance",
+		description = "+10% fuel efficiency at high speed",
+	},
+	{
+		id = "tough_tanks",
+		name = "Tough Tanks",
+		trackA = "engine",
+		trackB = "hull",
+		description = "+10% max hull integrity",
+	},
+	{
+		id = "hot_lance",
+		name = "Hot Lance",
+		trackA = "engine",
+		trackB = "warhead",
+		description = "+10% Core & Weak-Point focus",
+	},
+	{
+		id = "juggernaut_synergy",
+		name = "Juggernaut",
+		trackA = "hull",
+		trackB = "warhead",
+		description = "Shattering stone restores +5% Air-Brake",
+	},
+	{
+		id = "steel_weaver",
+		name = "Steel Weaver",
+		trackA = "hull",
+		trackB = "guidance",
+		description = "+10% turn rate",
+	},
+	{
+		id = "deadeye",
+		name = "Deadeye",
+		trackA = "warhead",
+		trackB = "guidance",
+		description = "+15% Ricochet damage",
+	},
+} :: { SynergyDef }
+
+balance.SYNERGIES_BY_ID = {} :: { [string]: SynergyDef }
+for _, synergy in balance.SYNERGIES do
+	balance.SYNERGIES_BY_ID[synergy.id] = synergy
 end
 
 -- FP4 row 47: endgame Rubble sinks for maxed-out players. Rubble (earned in

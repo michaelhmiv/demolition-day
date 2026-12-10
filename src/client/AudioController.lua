@@ -394,6 +394,15 @@ function AudioController.playClutchSave()
 	end)
 end
 
+-- FP5 item 105: clear recharge chime when Ablative Plating comes back
+-- online every 1,000m (bright ping + soft shield shimmer).
+function AudioController.playAblativeRecharge()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.5, 1.25)
+	task.delay(0.08, function()
+		playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.4, 1.35)
+	end)
+end
+
 -- FP5 item 39: launch-boost timing sting.
 function AudioController.playLaunchBoost()
 	playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.55, 1.8)

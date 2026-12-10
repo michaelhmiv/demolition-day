@@ -51,6 +51,7 @@ local yourPadArrow: Part? = nil
 local yourPadTween: Tween? = nil
 local lastCourseIndex = 0
 local isRunEndVisible = false
+local testFlightReturnToGarage = false -- FP5 item 111: Garage TEST FLIGHT
 local lowGraphicsMode = false
 local minimalHudMode = false
 local upgradeInFlight = false
@@ -496,15 +497,23 @@ function HudController.init()
 	runEnd = RunEndSurface.create(screen, {
 		onFlyAgain = function(isCotD: boolean)
 			isRunEndVisible = false
-			startRunEv:FireServer({ isCotD = isCotD })
+			if isCotD then
+				testFlightReturnToGarage = false
+			end
+			startRunEv:FireServer({ isCotD = isCotD, testFlight = testFlightReturnToGarage })
 		end,
 		onGoHubUpgrades = function()
 			isRunEndVisible = false
 			FlightController.onReturnToHub()
+			local returnToGarage = testFlightReturnToGarage
+			testFlightReturnToGarage = false
 			if
-				latestState ~= nil
-				and latestState.hasAffordableUpgrade == true
-				and latestState.allUpgradesMaxed ~= true
+				returnToGarage
+				or (
+					latestState ~= nil
+					and latestState.hasAffordableUpgrade == true
+					and latestState.allUpgradesMaxed ~= true
+				)
 			then
 				updateSettingsVisibility(false)
 				if hub ~= nil then
@@ -671,9 +680,18 @@ function HudController.init()
 			end)
 		end,
 		onLaunchFromGarage = function()
+			testFlightReturnToGarage = false
 			UiTheme.setModalBlur(false)
 			updateSettingsVisibility(true)
 			startRunEv:FireServer({ isCotD = false })
+		end,
+		onTestFlight = function()
+			-- FP5 item 111: test-fire the Garage Loadout; run-end returns
+			-- straight back to the Garage when desired.
+			testFlightReturnToGarage = true
+			UiTheme.setModalBlur(false)
+			updateSettingsVisibility(true)
+			startRunEv:FireServer({ isCotD = false, testFlight = true })
 		end,
 		-- Fix Pass 4 row 21: unaffordable Garage taps land on RUBBLE PACKS.
 		onNeedMoreRubble = function()
@@ -722,12 +740,17 @@ function HudController.init()
 	-- Surface 4: Hub Surface
 	hub = HubSurface.create(screen, {
 		onLaunchNormal = function()
+			testFlightReturnToGarage = false
 			setSettingsOpen(false)
 			startRunEv:FireServer({ isCotD = false })
 		end,
-		onLaunchCotD = function()
+		onLaunchCotD = function(loanerSpecializationId: string?)
+			testFlightReturnToGarage = false
 			setSettingsOpen(false)
-			startRunEv:FireServer({ isCotD = true })
+			startRunEv:FireServer({
+				isCotD = true,
+				loanerSpecializationId = loanerSpecializationId or "",
+			})
 		end,
 		onOpenShop = function()
 			setSettingsOpen(false)
@@ -894,8 +917,10 @@ function HudController.init()
 			mode: string,
 			openBuilds: boolean,
 			autoBackfill: boolean?,
-			raceKind: string?
+			raceKind: string?,
+			loanerSpecializationId: string?
 		)
+			testFlightReturnToGarage = false
 			setSettingsOpen(false)
 			startRunEv:FireServer({
 				isCotD = false,
@@ -903,6 +928,7 @@ function HudController.init()
 				openBuilds = openBuilds,
 				autoBackfill = autoBackfill == true,
 				raceKind = raceKind or "sprint",
+				loanerSpecializationId = loanerSpecializationId or "",
 			})
 		end,
 		onRaceReady = function(ready: boolean)

@@ -82,6 +82,7 @@ export type GhostWaypoint = {
 
 export type RaceQueueEntry = {
 	userId: number,
+	loanerSpecializationId: string?, -- FP5 item 122: Core pick for equalized races
 	mode: RaceCore.RaceMode,
 	openBuilds: boolean,
 	autoBackfill: boolean,
@@ -352,6 +353,7 @@ local function startRaceMatch(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
 		}
@@ -411,6 +413,7 @@ local function appendBotRoster(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
 		}
@@ -478,6 +481,7 @@ local function tryStartRaceLobby(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
 		}
@@ -492,6 +496,8 @@ local function tryStartRaceLobby(
 				name = sess.name,
 				levels = sess.profile.TrackLevels,
 				condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
+				specializationId = entry.loanerSpecializationId
+					or sess.profile.ActiveSpecialization :: string?,
 			})
 		end
 	end
@@ -709,6 +715,18 @@ function GameCore.handleQueueRace(
 	else
 		return false, "invalid_mode", nil
 	end
+	local loanerSpecPick: string? = nil
+	if payload.loanerSpecializationId ~= nil then
+		if type(payload.loanerSpecializationId) ~= "string" then
+			return false, "wrong_type", nil
+		end
+		local normLoaner =
+			TrackSystem.normalizeSpecializationId(payload.loanerSpecializationId :: string)
+		if normLoaner == "" and payload.loanerSpecializationId ~= "" then
+			return false, "invalid_specialization", nil
+		end
+		loanerSpecPick = normLoaner
+	end
 	if payload.openBuilds ~= nil and type(payload.openBuilds) ~= "boolean" then
 		return false, "wrong_type", nil
 	end
@@ -744,6 +762,7 @@ function GameCore.handleQueueRace(
 				name: string,
 				levels: TrackSystem.TrackLevels?,
 				condemnLevel: number?,
+				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
 			}
@@ -754,6 +773,8 @@ function GameCore.handleQueueRace(
 					name = session.name,
 					levels = session.profile.TrackLevels,
 					condemnLevel = math.floor((session.profile.CondemnLevel :: number?) or 0),
+					specializationId = loanerSpecPick
+						or session.profile.ActiveSpecialization :: string?,
 				},
 			}
 		appendBotRoster(roster, 3)
@@ -777,6 +798,7 @@ function GameCore.handleQueueRace(
 			raceKind = raceKind,
 			ready = false,
 			queuedAt = now,
+			loanerSpecializationId = loanerSpecPick,
 		} :: RaceQueueEntry
 	)
 	table.insert(core.pendingCallouts, {
@@ -973,6 +995,7 @@ function GameCore.handleRaceRematch(
 				name: string,
 				levels: TrackSystem.TrackLevels?,
 				condemnLevel: number?,
+				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
 			}
@@ -986,6 +1009,7 @@ function GameCore.handleRaceRematch(
 					name = other.name,
 					levels = other.profile.TrackLevels,
 					condemnLevel = math.floor((other.profile.CondemnLevel :: number?) or 0),
+					specializationId = other.profile.ActiveSpecialization :: string?,
 				})
 			end
 		end
@@ -1191,10 +1215,22 @@ function GameCore.handleStartRun(
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
 
-	-- FP4 rows 39/40: the profile's active Specialization Core applies to
-	-- normal runs (ignored inside createRun for the CotD loaner).
+	-- FP5 item 122: loaner builds (CotD) let the pilot pick which of the 4
+	-- Specialization Cores to fly right before launching; the pick rides
+	-- payload.loanerSpecializationId and defaults to the active Garage Core.
 	local activeSpec =
 		TrackSystem.normalizeSpecializationId(session.profile.ActiveSpecialization :: string?)
+	if isCotD and payload.loanerSpecializationId ~= nil then
+		if type(payload.loanerSpecializationId) ~= "string" then
+			return false, "wrong_type", nil
+		end
+		local wantedLoaner =
+			TrackSystem.normalizeSpecializationId(payload.loanerSpecializationId :: string)
+		if wantedLoaner == "" and payload.loanerSpecializationId ~= "" then
+			return false, "invalid_specialization", nil
+		end
+		activeSpec = wantedLoaner
+	end
 	local run = RunCore.createRun(
 		session.runNonce,
 		seed,
@@ -1202,7 +1238,9 @@ function GameCore.handleStartRun(
 		isFirstRun,
 		isCotD,
 		activeSpec,
-		math.floor((session.profile.CondemnLevel :: number?) or 0) -- FP4 row 41: CONDEMN track caps
+		math.floor((session.profile.CondemnLevel :: number?) or 0), -- FP4 row 41: CONDEMN track caps
+		false,
+		payload.testFlight == true -- FP5 item 111: Garage TEST FLIGHT flag
 	)
 	session.activeRun = run
 	session.notifiedContracts = {}
@@ -1252,7 +1290,11 @@ function GameCore.handleStartRun(
 				"tank_capacity",
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
 			),
-			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
+			morph = TrackSystem.computeMorph(
+				session.profile.TrackLevels,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+			isTestFlight = run.isTestFlight == true,
 		}
 end
 
@@ -1620,6 +1662,11 @@ function GameCore.handleFlightIntent(
 			stallBuffetActive = run.stallBuffetActive == true,
 			diveMomentumActive = run.diveMomentumActive == true,
 			afterburnerUnlocked = run.stats.behaviors.engine_afterburner == true,
+			-- FP5 items 104/108: Thermal Surge ribbons + Vectored fin telemetry.
+			thermalSurgeActive = run.thermalSurgeRemaining > 0,
+			thermalSurgeRemaining = run.thermalSurgeRemaining,
+			thermalSurgeUnlocked = run.stats.behaviors.engine_thermal_surge == true,
+			vectoredUnlocked = run.stats.behaviors.guidance_vectored == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
 			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is
 			-- epoch-based (os.time at purchase/co-op), so derive from os.time.
@@ -2442,8 +2489,10 @@ function GameCore.handleSelectSpecialization(
 	if not checkBurst(session, "SelectSpecialization", now) then
 		return false, "rate_limited", nil
 	end
-	local wanted = payload.specializationId :: string
-	if wanted ~= "" and balance.SPECIALIZATIONS_BY_ID[wanted] == nil then
+	local rawWanted = payload.specializationId :: string
+	-- FP5 item 101: Battering/Interceptor aliases normalize to canonical ids.
+	local wanted = TrackSystem.normalizeSpecializationId(rawWanted)
+	if rawWanted ~= "" and wanted == "" then
 		return false, "invalid_specialization", nil
 	end
 	session.profile.ActiveSpecialization = wanted

@@ -364,6 +364,10 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		-- FP5 item 39: perfect IGNITION throttle tap.
 		AudioController.playLaunchBoost()
 		HudController.triggerStatusStamp("LAUNCH BOOST!")
+	elseif kind == "AblativeRecharged" then
+		-- FP5 item 105: Ablative Plating recharge chime + shield pop.
+		AudioController.playAblativeRecharge()
+		HudController.triggerShieldPop()
 	elseif kind == "UpdraftSlingshot" then
 		HudController.triggerStatusStamp("SLINGSHOT!")
 	elseif kind == "NearMiss" then

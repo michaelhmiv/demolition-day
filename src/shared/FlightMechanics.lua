@@ -54,7 +54,8 @@ end
 function FlightMechanics.stepCapacitor(
 	state: CapacitorState,
 	held: boolean,
-	dt: number
+	dt: number,
+	regenMult: number?
 ): (CapacitorState, boolean, boolean, boolean)
 	local step = math.clamp(finite(dt, 0), 0, 0.25)
 	local charge = math.clamp(
@@ -90,7 +91,8 @@ function FlightMechanics.stepCapacitor(
 	end
 	-- Released: feathering is a held->released transition above 0% charge.
 	local feathered = state.wasHeld == true and charge > 0
-	charge = math.min(FM.AIR_BRAKE_CAPACITOR_SECONDS, charge + step * FM.AIR_BRAKE_REGEN_PER_SEC)
+	local regen = FM.AIR_BRAKE_REGEN_PER_SEC * math.max(0, finite(regenMult or 1, 1))
+	charge = math.min(FM.AIR_BRAKE_CAPACITOR_SECONDS, charge + step * regen)
 	return { charge = charge, overheatedRemaining = 0, wasHeld = false }, false, false, feathered
 end
 
@@ -214,15 +216,29 @@ end
 --------------------------------------------------------------------------------
 -- Item 33: Banking Window (Vectored tier extends/strengthens it).
 --------------------------------------------------------------------------------
-function FlightMechanics.bankingDuration(vectored: boolean): number
-	return if vectored == true then FM.BANKING_VECTOR_WINDOW_SECONDS else FM.BANKING_WINDOW_SECONDS
+function FlightMechanics.bankingDuration(vectored: boolean, pinball: boolean?): number
+	local base = if vectored == true
+		then FM.BANKING_VECTOR_WINDOW_SECONDS
+		else FM.BANKING_WINDOW_SECONDS
+	if pinball == true then
+		base *= balance.BUILD.PINBALL_BANKING_WINDOW_MULT
+	end
+	return base
 end
 
-function FlightMechanics.bankingSteerMult(active: boolean, vectored: boolean): number
+function FlightMechanics.bankingSteerMult(
+	active: boolean,
+	vectored: boolean,
+	pinball: boolean?
+): number
 	if active ~= true then
 		return 1.0
 	end
-	return if vectored == true then FM.BANKING_VECTOR_STEER_MULT else FM.BANKING_STEER_MULT
+	local mult = if vectored == true then FM.BANKING_VECTOR_STEER_MULT else FM.BANKING_STEER_MULT
+	if pinball == true then
+		mult *= balance.BUILD.PINBALL_BANKING_STEER_MULT
+	end
+	return mult
 end
 
 --------------------------------------------------------------------------------

@@ -83,6 +83,10 @@ export type RunSummary = {
 	keystoneCollapses: number?,
 	structuresCleared: number?,
 	burnTicks: number?,
+	-- FP5 Section 5 counters (optional for hand-built summaries).
+	ablativeRecharges: number?,
+	shockwavesRecharged: number?,
+	isTestFlight: boolean?,
 }
 
 export type StepImpactEvent = {
@@ -162,6 +166,8 @@ export type StepEvents = {
 	nearMiss: StepNearMissEvent?,
 	-- FP5 item 66: IGNITION DoT ticks fired this step.
 	burnTicks: { StepBurnTickEvent }?,
+	-- FP5 item 105: Ablative Plating recharged this step.
+	ablativeRecharged: boolean?,
 }
 
 export type RunState = {
@@ -245,6 +251,13 @@ export type RunState = {
 	dominoes: number,
 	keystoneCollapses: number,
 	structuresCleared: number,
+	-- FP5 Section 5 state (items 101-107/111).
+	isTestFlight: boolean,
+	nextAblativeRechargeAt: number,
+	ablativeRecharges: number,
+	shockwavesRecharged: number,
+	thermalSurgeRemaining: number,
+	juggernautSynergyRestores: number,
 	lastPickupClutchSave: boolean,
 	lastPickupReignition: boolean,
 	-- Scoring & telemetry accumulators
@@ -341,14 +354,18 @@ function RunCore.createRun(
 	-- FP4 row 41: optional CONDEMN level raising track caps (ignored on CotD).
 	condemnLevel: number?,
 	-- FP4 Section 3: true when this run is a shared-course race leg.
-	isRace: boolean?
+	isRace: boolean?,
+	-- FP5 item 111: true for Garage TEST FLIGHT runs.
+	isTestFlight: boolean?
 ): RunState
 	local effectiveLevels = if isCotD
 		then TrackSystem.getPresetBuild("cotd_loaner")
 		else TrackSystem.cloneLevels(levels, condemnLevel) -- FP4 row 41: keep CONDEMN-raised levels
 	local stats = TrackSystem.computeStats(
 		effectiveLevels,
-		if isCotD then nil else specializationId,
+		-- FP5 item 122: loaner builds (CotD/races) fly the player's picked
+		-- Specialization Core; levels stay equalized, the Core choice is theirs.
+		specializationId,
 		if isCotD then 0 else condemnLevel
 	)
 
@@ -359,6 +376,7 @@ function RunCore.createRun(
 		isCotD = isCotD,
 		isLoaner = isCotD,
 		isRace = isRace == true,
+		isTestFlight = isTestFlight == true,
 		specializationId = stats.specializationId,
 		condemnLevel = stats.condemnLevel,
 		stats = stats,
@@ -380,7 +398,7 @@ function RunCore.createRun(
 		sputterActive = false,
 		rooftopGraceUntil = 0,
 		fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS,
-		morph = TrackSystem.computeMorph(effectiveLevels),
+		morph = TrackSystem.computeMorph(effectiveLevels, stats.condemnLevel),
 		throttleCurrent = balance.FLIGHT.CRUISE_THROTTLE,
 		ricochetVelOffset = { 0, 0, 0 },
 		updraftBoostRemaining = 0,
@@ -432,6 +450,11 @@ function RunCore.createRun(
 		dominoes = 0,
 		keystoneCollapses = 0,
 		structuresCleared = 0,
+		nextAblativeRechargeAt = balance.BUILD.ABLATIVE_RECHARGE_METERS,
+		ablativeRecharges = 0,
+		shockwavesRecharged = 0,
+		thermalSurgeRemaining = 0,
+		juggernautSynergyRestores = 0,
 		lastPickupClutchSave = false,
 		lastPickupReignition = false,
 		damageDealt = 0,
@@ -476,7 +499,9 @@ function RunCore.computeFuelBurnPerSec(
 	-- FP5 item 29/30 (optional, level cruise defaults keep Monte Carlo
 	-- inputs identical): vertical intent and ground-effect state.
 	vyIntent: number?,
-	groundEffectActive: boolean?
+	groundEffectActive: boolean?,
+	-- FP5 items 101/102: distance for Marathon deep-band burn / Slipstream.
+	distanceMeters: number?
 ): number
 	local f = balance.FLIGHT
 	local clampedThrottle = math.clamp(throttle, f.MIN_THROTTLE, f.MAX_THROTTLE)
@@ -505,6 +530,22 @@ function RunCore.computeFuelBurnPerSec(
 	burn *= FlightMechanics.climbFuelMult(vyIntent or 0)
 	if groundEffectActive == true then
 		burn *= balance.FLIGHT_MECHANICS.GROUND_EFFECT_FUEL_MULT
+	end
+	-- FP5 item 102: Slipstream synergy pays +10% efficiency at high speed.
+	if
+		stats.synergies ~= nil
+		and stats.synergies.slipstream == true
+		and clampedThrottle >= balance.BUILD.SLIPSTREAM_MIN_THROTTLE
+	then
+		burn *= balance.BUILD.SLIPSTREAM_BURN_MULT
+	end
+	-- FP5 item 101: Marathon Core burns fuel slower in the deep bands.
+	if
+		stats.specializationId == "marathon"
+		and distanceMeters ~= nil
+		and (distanceMeters :: number) >= balance.BUILD.MARATHON_HIGH_BAND_MIN_DISTANCE
+	then
+		burn *= stats.highBandBurnMult or 1.0
 	end
 	return burn
 end
@@ -715,6 +756,10 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	end
 
 	run.inUpdraft = inUpdraft
+	-- FP5 item 104: Thermal Surge ribbons burn for 3s from an Updraft ride.
+	if inUpdraft and stats.behaviors.engine_thermal_surge then
+		run.thermalSurgeRemaining = balance.BUILD.THERMAL_SURGE_RIBBON_SECONDS
+	end
 	-- FP5 item 31: Updraft Slingshot on a THROTTLE-held vent exit.
 	if FlightMechanics.slingshotEligible(run.wasInUpdraft, inUpdraft, throttle, run.vel[2]) then
 		run.slingshotRemaining = balance.FLIGHT_MECHANICS.UPDRAFT_SLINGSHOT_SECONDS
@@ -727,7 +772,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		charge = run.airBrakeCharge,
 		overheatedRemaining = run.airBrakeOverheatedRemaining,
 		wasHeld = run.airBrakeWasHeld,
-	}, airBrake, safeDt)
+	}, airBrake, safeDt, stats.airBrakeRegenMult)
 	run.airBrakeCharge = capState.charge
 	run.airBrakeOverheatedRemaining = capState.overheatedRemaining
 	run.airBrakeWasHeld = capState.wasHeld
@@ -746,6 +791,9 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if run.updraftBoostRemaining > 0 then
 		run.updraftBoostRemaining = math.max(0, run.updraftBoostRemaining - safeDt)
 	end
+	if not inUpdraft and run.thermalSurgeRemaining > 0 then
+		run.thermalSurgeRemaining = math.max(0, run.thermalSurgeRemaining - safeDt)
+	end
 	if run.launchBoostRemaining > 0 then
 		run.launchBoostRemaining = math.max(0, run.launchBoostRemaining - safeDt)
 	end
@@ -755,8 +803,11 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 
 	local glidingEmpty = run.fuel == 0
 	local bankingActive = run.bankingUntil > run.elapsed
-	local bankingMult =
-		FlightMechanics.bankingSteerMult(bankingActive, stats.behaviors.guidance_vectored == true)
+	local bankingMult = FlightMechanics.bankingSteerMult(
+		bankingActive,
+		stats.behaviors.guidance_vectored == true,
+		stats.specializationId == "pinball"
+	)
 	local pitchRate = (f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5) * bankingMult
 	local pitchIntentVy = steerY * pitchRate + f.GRAVITY_DRAG_Y
 	if 0.05 > math.abs(rawSteerY) and not glidingEmpty then
@@ -827,7 +878,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		+ run.ricochetVelOffset[1]
 	local targetVy = pitchIntentVy + coreLockNudgeY
 	if inUpdraft or run.updraftBoostRemaining > 0 then
-		local lift = if inUpdraft then f.UPDRAFT_LIFT_PER_SEC else (f.UPDRAFT_LIFT_PER_SEC * 0.55)
+		local lift = (if inUpdraft then f.UPDRAFT_LIFT_PER_SEC else (f.UPDRAFT_LIFT_PER_SEC * 0.55))
+			* (stats.updraftLiftMult or 1.0)
 		if stats.behaviors.engine_thermal_surge then
 			lift *= 1.2
 		end
@@ -849,6 +901,19 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if flownDelta > 0 then
 		local flownBandId = balance.getDistanceBand(prevDistance).id
 		run.distanceByBand[flownBandId] = (run.distanceByBand[flownBandId] or 0) + flownDelta
+	end
+
+	-- FP5 item 105: Ablative Plating recharges once per 1,000m travelled
+	-- (with a recharge chime event), so deep survival stays rewarding.
+	if stats.behaviors.hull_ablative then
+		while run.distance >= run.nextAblativeRechargeAt do
+			run.nextAblativeRechargeAt += balance.BUILD.ABLATIVE_RECHARGE_METERS
+			if not run.ablativeAvailable then
+				run.ablativeAvailable = true
+				run.ablativeRecharges += 1
+				run.stepEvents.ablativeRecharged = true
+			end
+		end
 	end
 
 	-- Soft-deflecting canyon walls & ceiling with bounce impulse (#47)
@@ -1072,7 +1137,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		effectiveBrake,
 		inUpdraft,
 		pitchIntentVy,
-		run.groundEffectActive
+		run.groundEffectActive,
+		run.distance
 	) * safeDt
 	-- FP5 item 39: the launch surge itself costs zero fuel.
 	if run.launchBoostRemaining > 0 then
@@ -1081,9 +1147,20 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	run.fuel = math.max(0, run.fuel - burn)
 	run.sputterActive = (run.fuel / math.max(1, run.maxFuel)) <= f.SPUTTER_FUEL_RATIO
 
-	-- Capped slow Hull regen (BRIEF §6.7)
-	if stats.hullRegenPerSec > 0 and run.integrity > 0 and run.integrity < run.maxIntegrity then
-		run.integrity = math.min(run.maxIntegrity, run.integrity + stats.hullRegenPerSec * safeDt)
+	-- FP5 item 106: Nano-Hull Patch regen capped at +0.5% of max hull/sec,
+	-- flowing ONLY above 90 m/s (never Air-Braking or gliding on empty).
+	if
+		stats.hullRegenPerSec > 0
+		and run.integrity > 0
+		and run.speed > balance.BUILD.NANO_REGEN_MIN_SPEED
+		and not run.airBrakeActive
+		and run.fuel > 0
+	then
+		local regenRate = math.min(
+			stats.hullRegenPerSec,
+			stats.hullRegenCapPerSec or (run.maxIntegrity * balance.BUILD.NANO_REGEN_MAX_FRACTION)
+		)
+		run.integrity = math.min(run.maxIntegrity, run.integrity + regenRate * safeDt)
 	end
 
 	-- Auto-collect nearby pickups via swept capsule distance (#16 forgiving magnet)
@@ -1125,11 +1202,12 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			if dRing <= ring.radius * 0.6 then -- threaded through the hole, not just near it
 				run.collectedSkyRings[checkIdx] = true
 				run.skyBonusesCollected += 1
-				run.bankedScorePickups += ring.rubble
+				local skyRubble = math.floor(ring.rubble * (stats.skyBonusMult or 1.0) + 0.5)
+				run.bankedScorePickups += skyRubble
 				run.stepEvents.skyBonus = {
 					segmentIndex = checkIdx,
 					pos = { ring.position[1], ring.position[2], ring.position[3] },
-					rubble = ring.rubble,
+					rubble = skyRubble,
 				}
 			end
 		end
@@ -1329,6 +1407,40 @@ function RunCore.reportImpact(
 		outcome.effectiveScoreDamage *= 1.25
 		outcome.usedShockwave = true -- FP4 row 236: expanding pulse ring
 	end
+	-- FP5 item 107: Shockwave recharges every 10th hit at 5x Chain, so
+	-- aggressive Chain play keeps firing pulse waves all run long.
+	if
+		run.stats.behaviors.warhead_shockwave
+		and run.chainMultiplier >= 5
+		and nextChainHits > 0
+		and nextChainHits % balance.BUILD.SHOCKWAVE_RECHARGE_EVERY_HITS == 0
+	then
+		run.shockwaveAvailable = true
+		run.shockwavesRecharged += 1
+		outcome.shockwaveRecharged = true
+	end
+	-- FP5 item 102: Juggernaut synergy - shattering stone restores +5%
+	-- of the Air-Brake capacitor in the moment.
+	if run.stats.synergies ~= nil and run.stats.synergies.juggernaut_synergy == true then
+		local shatteredStone = false
+		for _, brokenId in outcome.newlyBrokenIds do
+			local bp = runtime.parts[brokenId]
+			if bp ~= nil and bp.spec.materialId == "stone" then
+				shatteredStone = true
+				break
+			end
+		end
+		if shatteredStone then
+			run.airBrakeCharge = math.min(
+				balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
+				run.airBrakeCharge
+					+ balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS
+						* balance.BUILD.JUGGERNAUT_SYNERGY_CAPACITOR_FRACTION
+			)
+			run.juggernautSynergyRestores += 1
+			outcome.usedJuggernautSynergy = true
+		end
+	end
 
 	outcome.ricochetAngleClass = angleClass
 	-- FP5 items 33/34: Banking Window opens on any stone/steel ricochet;
@@ -1349,7 +1461,10 @@ function RunCore.reportImpact(
 			end
 		end
 		run.bankingUntil = run.elapsed
-			+ FlightMechanics.bankingDuration(run.stats.behaviors.guidance_vectored == true)
+			+ FlightMechanics.bankingDuration(
+				run.stats.behaviors.guidance_vectored == true,
+				run.stats.specializationId == "pinball"
+			)
 	end
 
 	run.damageDealt += outcome.effectiveScoreDamage
@@ -1669,6 +1784,9 @@ function RunCore.settleRun(
 		keystoneCollapses = run.keystoneCollapses,
 		structuresCleared = run.structuresCleared,
 		burnTicks = run.burnTicks,
+		ablativeRecharges = run.ablativeRecharges,
+		shockwavesRecharged = run.shockwavesRecharged,
+		isTestFlight = run.isTestFlight == true,
 	}
 end
 

@@ -90,11 +90,15 @@ end
 
 return {
 	{
-		name = "FP4 row 41: CONDEMN needs ~45-60 min (damage + runs), +5 caps/level, per-level aura",
+		name = "FP4 row 41: CONDEMN needs ~45-60 min (damage + runs), caps/level, per-level aura",
 		run = function()
 			assertEq(balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD, 750000, "condemn damage threshold")
 			assertEq(balance.CONDEMN.MIN_LIFETIME_RUNS, 25, "condemn runs floor")
-			assertEq(balance.CONDEMN.TRACK_CAP_BONUS_PER_LEVEL, 5, "track cap bonus per level")
+			assertEq(
+				balance.CONDEMN.TRACK_CAP_BONUS_PER_LEVEL,
+				2,
+				"track cap bonus per level (FP5 item 115: +2)"
+			)
 
 			local p = ProfileCore.defaultData()
 			assertTrue(not MetaSystem.canCondemn(p), "fresh profile must not condemn")
@@ -118,50 +122,54 @@ return {
 			)
 			assertEq(
 				TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1),
-				25,
-				"cap at condemn 1"
+				22,
+				"cap at condemn 1 (FP5 item 115: 20 + 2)"
 			)
 			assertEq(
 				TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 3),
-				35,
-				"cap at condemn 3"
+				26,
+				"cap at condemn 3 (FP5 item 115: 20 + 3x2)"
 			)
 			assertTrue(
 				TrackSystem.getUpgradeCost("tank_capacity", 20, 0) == nil,
 				"level 20 is maxed without CONDEMN"
 			)
 			local c21 = TrackSystem.getUpgradeCost("tank_capacity", 20, 1)
-			local c25 = TrackSystem.getUpgradeCost("tank_capacity", 24, 1)
+			local c25 = TrackSystem.getUpgradeCost("tank_capacity", 21, 1)
 			assertTrue(c21 ~= nil and c21 > 120000, "level 21 must cost more than the Lv20 anchor")
 			assertTrue(c25 ~= nil and c25 > c21, "costs keep rising past level 20 with CONDEMN")
 			assertTrue(
-				TrackSystem.getUpgradeCost("tank_capacity", 25, 1) == nil,
-				"level 25 is maxed at CONDEMN 1"
+				TrackSystem.getUpgradeCost("tank_capacity", 22, 1) == nil,
+				"level 22 is maxed at CONDEMN 1 (FP5 item 115)"
 			)
-			assertEq(TrackSystem.getTrackMaxSums(1).engine, 100, "engine denominator at condemn 1")
+			assertEq(
+				TrackSystem.getTrackMaxSums(1).engine,
+				88,
+				"engine denominator at condemn 1 (FP5 item 115: 4x22)"
+			)
 
 			-- Persistence repair honors the CONDEMN-raised cap.
 			local saved = ProfileCore.defaultData()
 			saved.CondemnLevel = 1
 			saved.CondemnMultiplier = 1.25
-			saved.TrackLevels.tank_capacity = 25
+			saved.TrackLevels.tank_capacity = 22
 			ProfileCore.repair(saved)
 			assertEq(
 				saved.TrackLevels.tank_capacity,
-				25,
-				"repair keeps a level-25 tank at condemn 1"
+				22,
+				"repair keeps a level-22 tank at condemn 1"
 			)
 			saved.TrackLevels.tank_capacity = 99
 			ProfileCore.repair(saved)
-			assertEq(saved.TrackLevels.tank_capacity, 25, "repair clamps to the effective cap")
+			assertEq(saved.TrackLevels.tank_capacity, 22, "repair clamps to the effective cap")
 
 			-- A condemned pilot actually flies the raised caps.
 			local raised = TrackSystem.defaultLevels()
-			raised.tank_capacity = 25
+			raised.tank_capacity = 22
 			local raisedStats = TrackSystem.computeStats(raised, nil, 1)
-			assertEq(raisedStats.fuelCapacity, 400, "condemn 1 tank 25 flies at 400 fuel")
+			assertEq(raisedStats.fuelCapacity, 364, "condemn 1 tank 22 flies at 364 fuel")
 			local raisedRun = RunCore.createRun(1, 55, raised, false, false, nil, 1)
-			assertEq(raisedRun.maxFuel, 400, "created run must keep CONDEMN-raised levels")
+			assertEq(raisedRun.maxFuel, 364, "created run must keep CONDEMN-raised levels")
 
 			-- Level 2 needs the full second tranche of damage and runs.
 			p.LifetimeDamageDealt = balance.CONDEMN.LIFETIME_DAMAGE_THRESHOLD * 2

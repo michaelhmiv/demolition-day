@@ -945,12 +945,18 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				left.Position = UDim2.fromOffset(30, 0)
 				left.BackgroundTransparency = 1
 				left.Font = UiTheme.FONT_BOLD
+				-- FP5 item 121: Total Rocket Power badge on every Podium row.
+				local powerSuffix = ""
+				if type(entry.powerBadge) == "string" and entry.powerBadge ~= "" then
+					powerSuffix = " \u{2022} " .. (entry.powerBadge :: string)
+				end
 				left.Text = string.format(
-					"%s#%d %s - %s dmg",
+					"%s#%d %s - %s dmg%s",
 					medal,
 					entry.rank or idx,
 					displayNameFor(entry),
-					UiTheme.formatNumber(entry.score or 0)
+					UiTheme.formatNumber(entry.score or 0),
+					powerSuffix
 				)
 				left.TextColor3 = C.TEXT_WHITE
 				left.TextSize = 12
