@@ -333,8 +333,13 @@ return {
 			assertNear(FlightFeel.steerCurve(0), 0, 0.001, "curve zero at center")
 			assertNear(FlightFeel.steerCurve(1), 1, 0.001, "curve full at right edge")
 			assertNear(FlightFeel.steerCurve(-1), -1, 0.001, "curve full at left edge")
-			assertNear(FlightFeel.steerCurve(0.5), 0.3375, 0.001, "half stick compresses to 0.3375")
-			assertNear(FlightFeel.steerCurve(-0.5), -0.3375, 0.001, "curve is odd-symmetric")
+			assertNear(
+				FlightFeel.steerCurve(0.5),
+				0.3452,
+				0.001,
+				"half stick compresses with deadzone 0.08 + exponent 1.6"
+			)
+			assertNear(FlightFeel.steerCurve(-0.5), -0.3452, 0.001, "curve is odd-symmetric")
 			assertTrue(0.3 > math.abs(FlightFeel.steerCurve(0.3)), "center region stays precise")
 			assertEq(FlightFeel.steerCurve(0 / 0), 0, "NaN steer sanitizes to center")
 			local prev = -2
@@ -961,12 +966,9 @@ return {
 			assertTrue(okTick, "probe tick passes")
 			assertTrue(tick.airBrakeActive == true, "tick reports air-brake held")
 			assertTrue(tick.afterburnerUnlocked == true, "tank-8 build has Afterburner unlocked")
-			assertNear(
-				tick.throttle,
-				balance.FLIGHT.MAX_THROTTLE,
-				0.001,
-				"tick reports live throttle"
-			)
+			-- FP5 item 43: throttle slews over 0.35s, so one 0.1s tick
+			-- from cruise 1.0 reaches 1.0 + (1.15 / 0.35) * 0.1.
+			assertNear(tick.throttle, 1.3286, 0.001, "tick reports ramped live throttle")
 		end,
 	},
 }

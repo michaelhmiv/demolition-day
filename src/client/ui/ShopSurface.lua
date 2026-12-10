@@ -38,12 +38,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local UiLayout = require(Shared:WaitForChild("UiLayout"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -59,6 +62,10 @@ export type ShopCallbacks = {
 	onRenameLoadout: ((number?, string?, string?) -> ())?,
 	onRespecTracks: (() -> ())?,
 	onLaunchFromGarage: (() -> ())?,
+	onTestFlight: (() -> ())?, -- FP5 item 111: 1-tap Garage TEST FLIGHT
+	-- FP5 item 287: tier-unlock chord + tab-switch click hooks.
+	onTierUnlock: (() -> ())?,
+	onTabSwitch: (() -> ())?,
 	onNeedMoreRubble: (() -> ())?,
 	onClose: () -> (),
 	onNotice: (string) -> (),
@@ -114,7 +121,7 @@ local function build3DRocketInWorld(
 	morph: TrackSystem.MorphDescriptor,
 	skin: string,
 	condemnLevel: number
-): (Model, Part)
+): (Model, Part, { Part })
 	for _, child in world:GetChildren() do
 		child:Destroy()
 	end
@@ -179,6 +186,31 @@ local function build3DRocketInWorld(
 		pl.Parent = host
 	end
 
+	-- FP5 item 125: animated blueprint grid on the back wall of the
+	-- ViewportFrame world (pulsed in the RenderStepped loop).
+	local gridParts: { Part } = {}
+	for _, line in GarageLayout.blueprintGridLines() do
+		local gp = Instance.new("Part")
+		gp.Name = "BlueprintGrid"
+		gp.Anchored = true
+		gp.CanCollide = false
+		gp.CanQuery = false
+		gp.CanTouch = false
+		gp.CastShadow = false
+		gp.Material = Enum.Material.Neon
+		gp.Color = Color3.fromRGB(56, 190, 255)
+		gp.Transparency = 0.82
+		if line.axis == "x" then
+			gp.Size = Vector3.new(0.06, 9.5, 0.06)
+			gp.CFrame = CFrame.new(line.offset, GarageLayout.ROCKET_CENTER_Y, -6.5)
+		else
+			gp.Size = Vector3.new(12.5, 0.06, 0.06)
+			gp.CFrame = CFrame.new(0, GarageLayout.ROCKET_CENTER_Y + line.offset, -6.5)
+		end
+		gp.Parent = world
+		table.insert(gridParts, gp)
+	end
+
 	local model, root = RocketVisuals.buildModularChassis(world, morph, skin, condemnLevel)
 	-- Stand nose-up upright on the Garage turntable (pitch +90° around X)
 	RocketVisuals.pivotModularChassis(
@@ -186,7 +218,7 @@ local function build3DRocketInWorld(
 		root,
 		CFrame.new(0, GarageLayout.ROCKET_CENTER_Y, 0) * CFrame.Angles(math.rad(90), 0, 0)
 	)
-	return model, root
+	return model, root, gridParts
 end
 
 local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats: any): string
@@ -198,7 +230,7 @@ local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats
 			math.floor(line.perLevelDelta)
 		)
 	elseif id == "fuel_efficiency" then
-		return string.format("-%.1f%% Burn", (1 - stats.fuelBurnMult) * 100)
+		return string.format("-%.2f%% Burn", (1 - stats.fuelBurnMult) * 100) -- FP5 item 120: 2dp so late levels never read +0
 	elseif id == "throttle_power" then
 		return string.format(
 			"%d m/s (+%d)",
@@ -206,7 +238,7 @@ local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats
 			math.floor(line.perLevelDelta)
 		)
 	elseif id == "cell_potency" then
-		return string.format("+%.1f%% Cell Yield", (stats.cellPotencyMult - 1) * 100)
+		return string.format("+%.2f%% Cell Yield", (stats.cellPotencyMult - 1) * 100)
 	elseif id == "max_integrity" then
 		return string.format(
 			"%d Hull (+%d)",
@@ -214,13 +246,13 @@ local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats
 			math.floor(line.perLevelDelta)
 		)
 	elseif id == "flat_armor" then
-		return string.format("-%.1f Impact Cost", stats.flatArmor)
+		return string.format("-%.2f Impact Cost", stats.flatArmor)
 	elseif id == "heavy_plating" then
-		return string.format("-%.1f%% Heavy Cost", stats.heavyPlatingReduction * 100)
+		return string.format("-%.2f%% Heavy Cost", stats.heavyPlatingReduction * 100)
 	elseif id == "shield_potency" then
-		return string.format("+%.1f%% Shield Yield", (stats.shieldPotencyMult - 1) * 100)
+		return string.format("+%.2f%% Shield Yield", (stats.shieldPotencyMult - 1) * 100)
 	elseif id == "hull_regen" then
-		return string.format("+%.2f Hull/s", stats.hullRegenPerSec)
+		return string.format("+%.3f Hull/s", stats.hullRegenPerSec)
 	elseif id == "mass_class" then
 		return string.format("Mass %.2f", stats.massClass)
 	elseif id == "splash_radius" then
@@ -228,13 +260,16 @@ local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats
 	elseif id == "weak_point_mult" then
 		return string.format("+%d%% Core Focus", math.floor(stats.weakPointBonus * 100 + 0.5))
 	elseif id == "ricochet_mastery" then
+		-- FP5 item 120: damage % moves every level (retention caps at 92%),
+		-- so the card always shows a perceptible delta.
 		return string.format(
-			"%d Bounces (%.0f%%)",
+			"%d Bounces (%.0f%%) - %.0f%% Ricochet Dmg",
 			stats.ricochetMaxBounces,
-			stats.ricochetEnergyRetention * 100
+			stats.ricochetEnergyRetention * 100,
+			stats.ricochetDamageMult * 100
 		)
 	elseif id == "penetration" then
-		return string.format("-%.1f%% Drag", stats.penetrationDampBonus * 100)
+		return string.format("-%.2f%% Drag", stats.penetrationDampBonus * 100)
 	elseif id == "turn_rate" then
 		return string.format("%.1f Turn Rate", stats.turnRate)
 	elseif id == "throttle_response" then
@@ -242,7 +277,7 @@ local function describeLineStat(line: balance.UpgradeLineDef, lvl: number, stats
 	elseif id == "magnet_radius" then
 		return string.format("%.1f Stud Magnet", stats.magnetRadius)
 	elseif id == "air_brake" then
-		return string.format("%.0f%% Brake Eff.", (1 - stats.airBrakeFuelCostMult) * 100)
+		return string.format("%.1f%% Brake Eff.", (1 - stats.airBrakeFuelCostMult) * 100)
 	end
 	return string.format("Level %d / %d", lvl, line.maxLevel)
 end
@@ -257,7 +292,11 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	local lastDragX = 0
 	local previewModel: Model? = nil
 	local previewRoot: Part? = nil
+	local blueprintParts: { Part } = {}
 	local prevUnlockedBehaviors: { [string]: boolean } = {}
+	local prevChassisTier = 0
+	local knownChassisTier = false
+	local pendingCompareSlot = 0
 	local knownBehaviorInit = false
 	local selectedLineId: string? = nil
 	local previewStats: any = nil
@@ -412,11 +451,26 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tierEvoLabel.ZIndex = 10
 	tierEvoLabel.Parent = leftCol
 
+	-- FP5 item 109: Build Archetype Label (+ item 102 synergy badges).
+	local archetypeLabel = Instance.new("TextLabel")
+	archetypeLabel.Name = "BuildArchetypeLabel"
+	archetypeLabel.Size = UDim2.new(1, -24, 0, 12)
+	archetypeLabel.Position = UDim2.fromOffset(12, 48)
+	archetypeLabel.BackgroundTransparency = 1
+	archetypeLabel.Font = UiTheme.FONT_BOLD
+	archetypeLabel.Text = "CARDBOARD ROOKIE"
+	archetypeLabel.TextColor3 = C.GOLD
+	archetypeLabel.TextSize = 10
+	archetypeLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	archetypeLabel.TextXAlignment = Enum.TextXAlignment.Left
+	archetypeLabel.ZIndex = 10
+	archetypeLabel.Parent = leftCol
+
 	-- Studio-lit 3D ViewportFrame (rows 161/162) + drag-to-rotate.
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Rocket3DViewport"
-	viewport.Size = UDim2.new(1, -24, 1, -395)
-	viewport.Position = UDim2.fromOffset(12, 48)
+	viewport.Size = UDim2.new(1, -24, 1, -409)
+	viewport.Position = UDim2.fromOffset(12, 62)
 	viewport.BackgroundColor3 = Color3.fromRGB(18, 28, 48)
 	viewport.BackgroundTransparency = 0.14
 	viewport.Ambient = Color3.fromRGB(196, 212, 236)
@@ -512,6 +566,82 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	local boltScale = Instance.new("UIScale")
 	boltScale.Scale = 0.6
 	boltScale.Parent = boltLabel
+
+	-- FP5 item 123: Rocket Evolution! celebration modal (1s) over the
+	-- spinning 3D reveal whenever the chassis tier climbs.
+	local evolutionModal = Instance.new("Frame")
+	evolutionModal.Name = "RocketEvolutionModal"
+	evolutionModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	evolutionModal.Position = UDim2.fromScale(0.5, 0.5)
+	evolutionModal.Size = UDim2.fromOffset(230, 92)
+	evolutionModal.BackgroundColor3 = C.PANEL_NAVY
+	evolutionModal.BackgroundTransparency = 0.08
+	evolutionModal.Visible = false
+	evolutionModal.ZIndex = 16
+	evolutionModal.Parent = viewport
+	UiTheme.styleCard(evolutionModal, C.GOLD, 14, 2.5)
+
+	local evolutionLabel = Instance.new("TextLabel")
+	evolutionLabel.Name = "RocketEvolutionLabel"
+	evolutionLabel.Size = UDim2.fromScale(1, 1)
+	evolutionLabel.BackgroundTransparency = 1
+	evolutionLabel.Font = UiTheme.FONT_ARCADE
+	evolutionLabel.Text = "ROCKET EVOLUTION!"
+	evolutionLabel.TextColor3 = C.GOLD
+	evolutionLabel.TextSize = 22
+	evolutionLabel.TextScaled = true
+	evolutionLabel.TextWrapped = true
+	evolutionLabel.ZIndex = 17
+	evolutionLabel.Parent = evolutionModal
+	UiTheme.addTextStroke(evolutionLabel, 2.5)
+
+	-- FP5 item 110: 4-bar Radar profile overlay (bottom-left of viewport).
+	local radarFrame = Instance.new("Frame")
+	radarFrame.Name = "RadarProfile"
+	radarFrame.Size = UDim2.fromOffset(168, 74)
+	radarFrame.Position = UDim2.fromOffset(10, -84)
+	radarFrame.AnchorPoint = Vector2.new(0, 1)
+	radarFrame.BackgroundColor3 = C.BG_DARK
+	radarFrame.BackgroundTransparency = 0.35
+	radarFrame.ZIndex = 12
+	radarFrame.Parent = viewport
+	UiTheme.addCorner(radarFrame, 8)
+	UiTheme.addStroke(radarFrame, C.CYAN, 1.5)
+
+	local radarFills: { Frame } = {}
+	for ri, label in GarageLayout.RADAR_LABELS do
+		local rowY = 6 + (ri - 1) * 17
+		local rLbl = Instance.new("TextLabel")
+		rLbl.Name = "RadarLabel_" .. label
+		rLbl.Size = UDim2.fromOffset(72, 12)
+		rLbl.Position = UDim2.fromOffset(6, rowY)
+		rLbl.BackgroundTransparency = 1
+		rLbl.Font = UiTheme.FONT_BOLD
+		rLbl.Text = label
+		rLbl.TextColor3 = C.TEXT_MUTED
+		rLbl.TextSize = 8
+		rLbl.TextXAlignment = Enum.TextXAlignment.Left
+		rLbl.ZIndex = 13
+		rLbl.Parent = radarFrame
+		local rBg = Instance.new("Frame")
+		rBg.Name = "RadarBarBg_" .. label
+		rBg.Size = UDim2.fromOffset(82, 8)
+		rBg.Position = UDim2.fromOffset(80, rowY + 2)
+		rBg.BackgroundColor3 = C.PANEL_NAVY
+		rBg.BorderSizePixel = 0
+		rBg.ZIndex = 13
+		rBg.Parent = radarFrame
+		UiTheme.addCorner(rBg, 4)
+		local rFill = Instance.new("Frame")
+		rFill.Name = "RadarBarFill_" .. label
+		rFill.Size = UDim2.fromScale(0, 1)
+		rFill.BackgroundColor3 = C.CYAN
+		rFill.BorderSizePixel = 0
+		rFill.ZIndex = 14
+		rFill.Parent = rBg
+		UiTheme.addCorner(rFill, 4)
+		table.insert(radarFills, rFill)
+	end
 
 	local function triggerBoltOnFlash()
 		boltFlash.BackgroundTransparency = 0.45
@@ -669,8 +799,9 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				and type(lastState.profile) == "table"
 				and lastState.profile.ActiveSpecialization == def.id
 			callbacks.onSelectSpecialization(if isActive then "" else def.id)
+			local tipLine = if def.tip ~= nil then "\nBUILD TIP: " .. (def.tip :: string) else ""
 			callbacks.onNotice(
-				string.format("%s CORE: %s", string.upper(def.name), def.description)
+				string.format("%s CORE: %s%s", string.upper(def.name), def.description, tipLine)
 			)
 		end)
 		specButtons[def.id] = btn
@@ -818,11 +949,36 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	loadoutsGrid.SortOrder = Enum.SortOrder.LayoutOrder
 	loadoutsGrid.Parent = loadoutsBar
 
+	-- FP5 item 111: 1-tap TEST FLIGHT of the current Garage Loadout
+	-- (run-end offers a straight trip back to this Garage).
+	local testFlightBtn = Instance.new("TextButton")
+	testFlightBtn.Name = "TestFlightButton"
+	testFlightBtn.Size = UDim2.new(0.36, -14, 0, 48)
+	testFlightBtn.Position = UDim2.new(0, 12, 1, -58)
+	testFlightBtn.Font = UiTheme.FONT_ARCADE
+	testFlightBtn.Text = "TEST FLIGHT"
+	testFlightBtn.TextColor3 = C.TEXT_WHITE
+	testFlightBtn.TextSize = 15
+	testFlightBtn.ZIndex = 11
+	testFlightBtn.Parent = leftCol
+	UiTheme.styleButton(testFlightBtn, C.BLUE, Color3.fromRGB(150, 206, 255), 12)
+	UiTheme.addTextStroke(testFlightBtn, 2)
+	testFlightBtn.Activated:Connect(function()
+		root.Visible = false
+		if callbacks.onTestFlight ~= nil then
+			callbacks.onTestFlight()
+		elseif callbacks.onLaunchFromGarage ~= nil then
+			callbacks.onLaunchFromGarage()
+		else
+			callbacks.onClose()
+		end
+	end)
+
 	-- Direct LAUNCH FROM GARAGE button.
 	local launchGarageBtn = Instance.new("TextButton")
 	launchGarageBtn.Name = "LaunchFromGarageButton"
-	launchGarageBtn.Size = UDim2.new(1, -24, 0, 48)
-	launchGarageBtn.Position = UDim2.new(0, 12, 1, -58)
+	launchGarageBtn.Size = UDim2.new(0.62, -14, 0, 48)
+	launchGarageBtn.Position = UDim2.new(0.36, 10, 1, -58)
 	launchGarageBtn.Font = UiTheme.FONT_ARCADE
 	launchGarageBtn.Text = "LAUNCH FROM GARAGE!"
 	launchGarageBtn.TextColor3 = C.TEXT_WHITE
@@ -875,6 +1031,8 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tabsBar.Parent = rightCol
 
 	local tabButtons: { [string]: TextButton } = {}
+	-- FP5 item 287: per-track sums at last refresh (tier-crossing detector).
+	local prevTierSums: { [string]: number } = {}
 	local refreshUI: () -> () = function() end
 
 	buyModeBtn.Activated:Connect(function()
@@ -903,6 +1061,9 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		btn.Activated:Connect(function()
 			selectedTrack = trackId
 			selectedLineId = nil
+			if callbacks.onTabSwitch ~= nil then
+				callbacks.onTabSwitch()
+			end
 			refreshUI()
 		end)
 		tabButtons[trackId] = btn
@@ -986,6 +1147,82 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	UiTheme.styleButton(tierInfoClose, C.BLUE, Color3.fromRGB(150, 206, 255), 10)
 	tierInfoClose.Activated:Connect(function()
 		tierInfoModal.Visible = false
+	end)
+
+	-- FP5 item 116: Compare Loadouts quick-view modal (active vs tapped).
+	local compareModal = Instance.new("Frame")
+	compareModal.Name = "CompareLoadoutsModal"
+	compareModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	compareModal.Position = UDim2.fromScale(0.5, 0.46)
+	compareModal.Size = UDim2.fromOffset(340, 270)
+	compareModal.BackgroundColor3 = C.PANEL_NAVY
+	compareModal.Visible = false
+	compareModal.ZIndex = 44
+	compareModal.Parent = root
+	UiTheme.styleCard(compareModal, C.CYAN, 14, 2)
+
+	local compareTitle = Instance.new("TextLabel")
+	compareTitle.Name = "Title"
+	compareTitle.Size = UDim2.new(1, -24, 0, 28)
+	compareTitle.Position = UDim2.fromOffset(12, 10)
+	compareTitle.BackgroundTransparency = 1
+	compareTitle.Font = UiTheme.FONT_DISPLAY
+	compareTitle.Text = "COMPARE LOADOUTS"
+	compareTitle.TextColor3 = C.CYAN
+	compareTitle.TextSize = 19
+	compareTitle.TextXAlignment = Enum.TextXAlignment.Left
+	compareTitle.ZIndex = 45
+	compareTitle.Parent = compareModal
+	UiTheme.addTextStroke(compareTitle, 2)
+
+	local compareBody = Instance.new("TextLabel")
+	compareBody.Name = "Body"
+	compareBody.Size = UDim2.new(1, -24, 1, -96)
+	compareBody.Position = UDim2.fromOffset(12, 44)
+	compareBody.BackgroundTransparency = 1
+	compareBody.Font = UiTheme.FONT_BOLD
+	compareBody.Text = ""
+	compareBody.TextColor3 = C.TEXT_WHITE
+	compareBody.TextSize = 14
+	compareBody.TextWrapped = true
+	compareBody.TextXAlignment = Enum.TextXAlignment.Left
+	compareBody.TextYAlignment = Enum.TextYAlignment.Top
+	compareBody.ZIndex = 45
+	compareBody.Parent = compareModal
+
+	local compareApplyBtn = Instance.new("TextButton")
+	compareApplyBtn.Name = "ApplyCompareButton"
+	compareApplyBtn.Size = UDim2.fromOffset(150, 38)
+	compareApplyBtn.Position = UDim2.fromOffset(12, -50)
+	compareApplyBtn.AnchorPoint = Vector2.new(0, 1)
+	compareApplyBtn.Font = UiTheme.FONT_DISPLAY
+	compareApplyBtn.Text = "APPLY BUILD"
+	compareApplyBtn.TextColor3 = C.TEXT_WHITE
+	compareApplyBtn.TextSize = 14
+	compareApplyBtn.ZIndex = 46
+	compareApplyBtn.Parent = compareModal
+	UiTheme.styleButton(compareApplyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+	compareApplyBtn.Activated:Connect(function()
+		compareModal.Visible = false
+		if pendingCompareSlot >= 1 then
+			callbacks.onSelectLoadout(pendingCompareSlot)
+		end
+	end)
+
+	local compareCloseBtn = Instance.new("TextButton")
+	compareCloseBtn.Name = "CloseCompareButton"
+	compareCloseBtn.Size = UDim2.fromOffset(120, 38)
+	compareCloseBtn.Position = UDim2.fromOffset(-12, -50)
+	compareCloseBtn.AnchorPoint = Vector2.new(1, 1)
+	compareCloseBtn.Font = UiTheme.FONT_DISPLAY
+	compareCloseBtn.Text = "CLOSE"
+	compareCloseBtn.TextColor3 = C.TEXT_WHITE
+	compareCloseBtn.TextSize = 14
+	compareCloseBtn.ZIndex = 46
+	compareCloseBtn.Parent = compareModal
+	UiTheme.styleButton(compareCloseBtn, C.BLUE, Color3.fromRGB(150, 206, 255), 10)
+	compareCloseBtn.Activated:Connect(function()
+		compareModal.Visible = false
 	end)
 
 	local function openTierInfoModal()
@@ -1170,7 +1407,8 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 
 	-- Turntable spin + drag + animated Rubble counter (rows 162/188).
 	RunService.RenderStepped:Connect(function(dt: number)
-		if not root.Visible then
+		-- FP5 item 272: the Garage turntable only spins while visible.
+		if not MobilePerf.viewportSpinActive(root.Visible) then
 			return
 		end
 		if previewModel ~= nil and previewRoot ~= nil then
@@ -1184,6 +1422,10 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 					* CFrame.Angles(0, spinAngle, 0)
 					* CFrame.Angles(math.rad(90), 0, 0)
 			)
+		end
+		-- FP5 item 125: blueprint grid breathes subtly behind the rocket.
+		for gi, gp in blueprintParts do
+			gp.Transparency = 0.78 + 0.10 * math.sin(os.clock() * 2 + gi * 0.35)
 		end
 		if rubbleAnimActive then
 			rubbleAnimElapsed += dt
@@ -1264,7 +1506,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			rubbleAnimElapsed = 0
 			rubbleAnimActive = true
 		end
-		morphSub.Text = string.format("%s (Tier %d)", morph.chassisName, morph.chassisTier)
+		morphSub.Text = string.format(
+			"%s (Tier %d) - %s",
+			morph.chassisName,
+			morph.chassisTier,
+			TrackSystem.powerBadgeText(levels, specId, condemnLevel)
+		)
 
 		local trackMaxTotals = TrackSystem.getTrackMaxSums(condemnLevel)
 		local totalMaxLvl = trackMaxTotals.engine
@@ -1273,6 +1520,38 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			+ trackMaxTotals.guidance
 		tierEvoFill.Size = UDim2.fromScale(math.clamp(totalLvl / math.max(1, totalMaxLvl), 0, 1), 1)
 		tierEvoLabel.Text = GarageLayout.tierEvolutionText(totalLvl, totalMaxLvl, morph.chassisTier)
+
+		-- FP5 items 109/102: archetype label + unlocked synergy badges.
+		local archText = string.upper(TrackSystem.buildArchetypeLabel(levels, specId))
+		local synergyDefs = TrackSystem.getUnlockedSynergyDefs(levels)
+		if #synergyDefs > 0 then
+			local names: { string } = {}
+			for _, sdef in synergyDefs do
+				table.insert(names, string.upper(sdef.name))
+			end
+			archText = archText .. " \u{2605} " .. table.concat(names, " + ")
+		end
+		archetypeLabel.Text = archText
+
+		-- FP5 item 110: radar bars follow the live stats.
+		local radar = GarageLayout.radarProfile(stats)
+		local radarValues = { radar.endurance, radar.armor, radar.firepower, radar.agility }
+		for ri, fill in radarFills do
+			fill.Size = UDim2.fromScale(math.clamp(radarValues[ri] or 0, 0, 1), 1)
+		end
+
+		-- FP5 item 123: chassis tier climb pops the 1s Evolution modal over
+		-- the spinning turntable reveal.
+		if knownChassisTier and morph.chassisTier > prevChassisTier then
+			evolutionLabel.Text = GarageLayout.evolutionModalText(morph.chassisTier)
+			evolutionModal.Visible = true
+			triggerBoltOnFlash()
+			task.delay(GarageLayout.EVOLUTION_MODAL_SECONDS, function()
+				evolutionModal.Visible = false
+			end)
+		end
+		prevChassisTier = morph.chassisTier
+		knownChassisTier = true
 
 		-- Rows 164/165/166: reset pills to live values, then re-apply the
 		-- selected card's +delta preview when one is selected.
@@ -1305,7 +1584,7 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			respecBtn.Text = "RESPEC"
 		end
 
-		previewModel, previewRoot =
+		previewModel, previewRoot, blueprintParts =
 			build3DRocketInWorld(vpWorld, morph, tostring(profile.EquippedSkin or ""), condemnLevel)
 		-- Row 161: solve the camera from the actual chassis height.
 		local camSpec = GarageLayout.garageCamera(morph.chassisTier)
@@ -1359,7 +1638,28 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				6
 			)
 			btn.Activated:Connect(function()
-				callbacks.onSelectLoadout(slot)
+				-- FP5 item 116: tapping another BUILD opens the Compare
+				-- quick-view first; APPLY BUILD inside switches.
+				if slot == activeSlot then
+					callbacks.onSelectLoadout(slot)
+					return
+				end
+				pendingCompareSlot = slot
+				local otherLo = savedLoadouts[slot]
+				local otherLevels: { [string]: number } = TrackSystem.defaultLevels()
+				local otherSpec = ""
+				if type(otherLo) == "table" then
+					if type(otherLo.levels) == "table" then
+						otherLevels = otherLo.levels
+					end
+					if type(otherLo.specializationId) == "string" then
+						otherSpec = otherLo.specializationId
+					end
+				end
+				local rows = GarageLayout.compareLoadoutRows(levels, specId, otherLevels, otherSpec)
+				compareTitle.Text = string.format("BUILD %d vs BUILD %d", activeSlot, slot)
+				compareBody.Text = table.concat(rows, "\n")
+				compareModal.Visible = true
 			end)
 		end
 
@@ -1391,6 +1691,15 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				else sums.guidance
 			local maxS = trackMaxSums[trackId] or 40
 			btn.Text = GarageLayout.trackTabText(meta.label, sVal, maxS)
+			-- FP5 item 118: name the next Tier Behavior on the tab itself
+			-- when within 2 levels of unlocking it.
+			local teaser = GarageLayout.nextBehaviorTeaser(trackId, sVal)
+			if teaser ~= nil then
+				btn.Text = btn.Text .. "\n\u{26A1} " .. string.upper(teaser.name)
+				btn.TextSize = 11
+			else
+				btn.TextSize = 15
+			end
 			btn.TextColor3 = if sVal >= maxS then C.GOLD else C.TEXT_WHITE
 			btn.BackgroundColor3 = if trackId == selectedTrack then meta.color else C.CARD_DARK
 		end
@@ -1432,6 +1741,25 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				end
 			end
 		end
+
+		-- FP5 item 287: fire the Tier Unlock chord only when a milestone is
+		-- crossed upward since the previous refresh (never on tab switches).
+		local prevSum = prevTierSums[selectedTrack]
+		if prevSum ~= nil and trackSum > prevSum then
+			for _, def in balance.TIER_BEHAVIORS do
+				if
+					def.trackId == selectedTrack
+					and trackSum >= def.requiredTrackLevelSum
+					and def.requiredTrackLevelSum > prevSum
+				then
+					if callbacks.onTierUnlock ~= nil then
+						callbacks.onTierUnlock()
+					end
+					break
+				end
+			end
+		end
+		prevTierSums[selectedTrack] = trackSum
 
 		if nextBehavior ~= nil then
 			local req = math.max(1, nextBehavior.requiredTrackLevelSum)
@@ -1484,6 +1812,28 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		table.clear(rowMaxedByLine)
 
 		local order = 0
+		-- FP5 item 112: subtle shimmer on the cheapest high-value upgrade
+		-- for brand-new pilots (first 5 runs only, GarageLayout decides).
+		local recommendedLineId = GarageLayout.recommendedLineId(
+			levels,
+			rubble,
+			math.floor((profile.LifetimeRuns :: number?) or 0),
+			condemnLevel
+		)
+		-- FP5 item 305: all first-upgrade guidance releases the instant
+		-- the pilot owns any upgrade level (Engine Lv1 guidance done).
+		local totalLevelsNow = 0
+		for _, lvNow in levels do
+			totalLevelsNow += math.floor(lvNow)
+		end
+		if
+			Ftue.firstUpgradeGuideStage({
+				completedFirstRun = profile.HasCompletedFirstRun == true,
+				totalLevels = totalLevelsNow,
+			}) == "done"
+		then
+			recommendedLineId = nil
+		end
 		for _, line in GarageLayout.sortedDisplayLines(selectedTrack, levels) do
 			order += 1
 			local curLvl = levels[line.id] or 0
@@ -1530,6 +1880,29 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				shimmer.BorderSizePixel = 0
 				shimmer.ZIndex = 12
 				shimmer.Parent = row
+			end
+
+			if recommendedLineId == line.id then
+				local recShimmer = Instance.new("Frame")
+				recShimmer.Name = "RecommendedShimmer"
+				recShimmer.Size = UDim2.new(1, 0, 0, 4)
+				recShimmer.BackgroundColor3 = C.GREEN
+				recShimmer.BackgroundTransparency = 0.3
+				recShimmer.BorderSizePixel = 0
+				recShimmer.ZIndex = 12
+				recShimmer.Parent = row
+				local recLbl = Instance.new("TextLabel")
+				recLbl.Name = "RecommendedLabel"
+				recLbl.Size = UDim2.fromOffset(150, 16)
+				recLbl.Position = UDim2.new(1, -158, 0, 6)
+				recLbl.BackgroundTransparency = 1
+				recLbl.Font = UiTheme.FONT_BOLD
+				recLbl.Text = "\u{2605} RECOMMENDED"
+				recLbl.TextColor3 = C.GREEN
+				recLbl.TextSize = 10
+				recLbl.TextXAlignment = Enum.TextXAlignment.Right
+				recLbl.ZIndex = 13
+				recLbl.Parent = row
 			end
 
 			-- Row 166: tap/hover anywhere on the card selects it and fills
@@ -1686,9 +2059,12 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			closeToken += 1
 			root.Visible = visible
 			if visible then
+				-- FP5 item 311: gamepad focus lands on the Engine tab.
+				GuiService.SelectedObject = tabButtons["engine"]
 				refreshUI()
 			else
 				tierInfoModal.Visible = false
+				compareModal.Visible = false
 			end
 		end,
 		refresh = function(state: { [string]: any })
@@ -1698,6 +2074,10 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			end
 		end,
 		closeFromBack = function()
+			if compareModal.Visible then
+				compareModal.Visible = false
+				return
+			end
 			if tierInfoModal.Visible then
 				tierInfoModal.Visible = false
 				return

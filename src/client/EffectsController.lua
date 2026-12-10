@@ -12,6 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
@@ -20,8 +21,24 @@ local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
 
 local EffectsController = {}
+
+-- FP5 item 261: every tween destroys itself on Completed (deferred one
+-- tick so the Completed signal finishes dispatching first).
+local function createTween(target: Instance, info: TweenInfo, goal: { [string]: any }): Tween
+	local tween = TweenService:Create(target, info, goal)
+	tween.Completed:Connect(function()
+		task.defer(function()
+			tween:Destroy()
+		end)
+	end)
+	return tween
+end
 
 local activeCourseIndex = 1
 local currentLightingKey = ""
@@ -30,6 +47,8 @@ local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
 -- FP4 row 197: equipped Shatter FX cosmetic tints every comic burst.
 local equippedShatterFxId = ""
+-- FP5 item 177: equipped Wreck Style recolors crash/core explosions.
+local equippedWreckStyleId = ""
 local activePopupCount = 0
 local popupSlotIndex = 0
 local MAX_CONCURRENT_POPUPS = 4
@@ -50,6 +69,28 @@ local MILESTONE_DISTANCES = { 1000, 2500, 5000, 10000 }
 -- Live rocket world position + magnet radius for visual pickup pull & CoreBullseye near-hide (v2.3 Rows 201, 214)
 local rocketWorldPosRef: Vector3? = nil
 local rocketMagnetRadiusRef = 12
+-- FP5 item 16: magnet-pull tether part (lazy, reused every pull).
+local magnetTetherPart: Part? = nil
+local magnetTetherUntilClock = 0
+
+local function ensureMagnetTether(): Part
+	if magnetTetherPart ~= nil then
+		return magnetTetherPart
+	end
+	local tether = Instance.new("Part")
+	tether.Name = "MagnetTether"
+	tether.Size = Vector3.new(0.14, 0.14, 1)
+	tether.Color = Color3.fromRGB(120, 240, 255)
+	tether.Material = Enum.Material.Neon
+	tether.Anchored = true
+	tether.CanCollide = false
+	tether.CanQuery = false
+	tether.CanTouch = false
+	tether.Transparency = 1
+	tether.Parent = Workspace
+	magnetTetherPart = tether
+	return tether
+end
 -- Row 124: floating world BillboardGuis hide while Run Complete / Settings is up.
 local worldTagsHidden = false
 
@@ -91,8 +132,23 @@ function EffectsController.isWorldTagsHidden(): boolean
 	return worldTagsHidden
 end
 
+local colorblindSafeMode = false
+
+-- FP5 item 308: COLORBLIND-SAFE palette (Settings accessibility page).
+-- Recolors live pickup bodies + beacons by PickupKind; shapes/icons differ.
+function EffectsController.setColorblindSafeMode(enabled: boolean)
+	colorblindSafeMode = enabled == true
+end
+
+function EffectsController.getColorblindSafeMode(): boolean
+	return colorblindSafeMode
+end
+
 function EffectsController.setLowGraphicsMode(low: boolean)
 	lowGraphicsMode = low
+	local scales = MobilePerf.lowGraphicsLighting(low)
+	Lighting.EnvironmentDiffuseScale = scales.environmentDiffuseScale
+	Lighting.EnvironmentSpecularScale = scales.environmentSpecularScale
 end
 
 function EffectsController.clearGhost()
@@ -318,21 +374,21 @@ function EffectsController.spawnPopup(
 	lbl.Parent = bb
 
 	-- Upward arc: rise to the arc peak, then settle (never dead-center).
-	TweenService:Create(
+	createTween(
 		host,
 		TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{ CFrame = CFrame.new(midPos) }
 	):Play()
 	task.delay(0.41, function()
 		if host.Parent ~= nil then
-			TweenService:Create(
+			createTween(
 				host,
 				TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ CFrame = CFrame.new(endPos) }
 			):Play()
 		end
 	end)
-	TweenService:Create(
+	createTween(
 		lbl,
 		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 		{ TextTransparency = 1, TextStrokeTransparency = 1 }
@@ -369,7 +425,7 @@ function EffectsController.spawnRefillBurst(
 			Debris:AddItem(orb, 0.34)
 			-- Row 293: 0.2s curved pull (arc midpoint) into the rocket tail.
 			local midPos = fromWorldPos:Lerp(toWorldPos, 0.5) + Vector3.new(0, 4, 0)
-			TweenService:Create(
+			createTween(
 				orb,
 				TweenInfo.new(
 					PickupJuice.MAGNET_PULL_SECONDS * 0.5,
@@ -380,7 +436,7 @@ function EffectsController.spawnRefillBurst(
 			):Play()
 			task.delay(PickupJuice.MAGNET_PULL_SECONDS * 0.5, function()
 				if orb.Parent ~= nil then
-					TweenService:Create(
+					createTween(
 						orb,
 						TweenInfo.new(
 							PickupJuice.MAGNET_PULL_SECONDS * 0.5,
@@ -508,7 +564,7 @@ local function spawnComicStarburst(
 	local burstScale = Instance.new("UIScale")
 	burstScale.Scale = 0.55
 	burstScale.Parent = burstBg
-	TweenService:Create(
+	createTween(
 		burstScale,
 		TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 		{ Scale = 1.05 }
@@ -532,12 +588,12 @@ local function spawnComicStarburst(
 
 	task.delay(PickupJuice.STARBURST_SECONDS - 0.16, function()
 		if burstBg.Parent ~= nil then
-			TweenService:Create(
+			createTween(
 				burstBg,
 				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ BackgroundTransparency = 1 }
 			):Play()
-			TweenService:Create(
+			createTween(
 				lbl,
 				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ TextTransparency = 1, TextStrokeTransparency = 1 }
@@ -641,7 +697,7 @@ function EffectsController.spawnImpactVfx(
 		ring.CFrame = CFrame.new(pos)
 		ring.Parent = Workspace
 		Debris:AddItem(ring, 0.42)
-		TweenService:Create(
+		createTween(
 			ring,
 			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
@@ -695,7 +751,10 @@ function EffectsController.spawnImpactVfx(
 
 	-- Row 290: Landmark Core detonations get the same punchy radial
 	-- fireball ring as propane (the material emitter above still fires).
-	if isCore and not isExplosive then
+	if isCore and not isExplosive and equippedWreckStyleId ~= "" then
+		-- FP5 item 177: an equipped Wreck Style plays on Core smashes too.
+		EffectsController.spawnWreckStyle(localPos)
+	elseif isCore and not isExplosive then
 		local coreRing = Instance.new("Part")
 		coreRing.Name = "ShockwaveRing"
 		coreRing.Anchored = true
@@ -711,7 +770,7 @@ function EffectsController.spawnImpactVfx(
 		coreRing.CFrame = CFrame.new(pos)
 		coreRing.Parent = Workspace
 		Debris:AddItem(coreRing, PickupJuice.DETONATION_RING_SECONDS + 0.05)
-		TweenService:Create(
+		createTween(
 			coreRing,
 			TweenInfo.new(
 				PickupJuice.DETONATION_RING_SECONDS,
@@ -749,7 +808,8 @@ function EffectsController.spawnImpactVfx(
 	elseif isRicochet then
 		spawnComicStarburst(
 			pos,
-			"CRUNCH!",
+			-- FP5 item 196: steel rings POW!, stone/wood crunch.
+			if materialId == "steel" then "POW!" else "CRUNCH!",
 			Color3.fromRGB(246, 178, 34),
 			Color3.fromRGB(255, 255, 255)
 		)
@@ -843,8 +903,14 @@ end
 -- FP4 rows 252/254: smoothly shift sun/time, ambient, fog and atmosphere
 -- per theme stretch (and to sunset in the deepest band) from Landscape.
 function EffectsController.setThemeLighting(themeId: string, distance: number?)
-	local cfg = Landscape.lightingForDistance(themeId, distance or 0)
-	local key = themeId .. "|" .. tostring(cfg.clockTime)
+	local themeCfg = Landscape.lightingForDistance(themeId, distance or 0)
+	-- FP5 item 85: while flying, the distance-band visual escalation
+	-- (bright morning to twilight neon city) drives the light; the
+	-- per-theme table stays the fallback keyed from hub/reset calls.
+	local dist = distance or 0
+	local visualBand = Landscape.visualBandForDistance(dist)
+	local cfg = if dist > 0 then visualBand else themeCfg
+	local key = themeId .. "|" .. visualBand.id .. "|" .. tostring(cfg.clockTime)
 	if key == currentLightingKey then
 		return
 	end
@@ -868,31 +934,238 @@ function EffectsController.setThemeLighting(themeId: string, distance: number?)
 	if horizonFar ~= nil then
 		horizonFar.Color = horizonColor
 	end
-	TweenService
-		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			ClockTime = cfg.clockTime,
-			Ambient = rgb3(cfg.ambientRgb),
-			OutdoorAmbient = rgb3(cfg.outdoorRgb),
-			FogStart = cfg.fogStart,
-			FogEnd = cfg.fogEnd,
-		})
-		:Play()
+	createTween(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		ClockTime = cfg.clockTime,
+		Ambient = rgb3(cfg.ambientRgb),
+		OutdoorAmbient = rgb3(cfg.outdoorRgb),
+		FogStart = cfg.fogStart,
+		FogEnd = cfg.fogEnd,
+	}):Play()
 	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
 	if atm ~= nil and atm:IsA("Atmosphere") then
-		TweenService
-			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-				Color = rgb3(cfg.atmosphereRgb),
-				Decay = rgb3(cfg.atmosphereDecayRgb),
-				Glare = cfg.glare,
-				Haze = cfg.haze,
-			})
-			:Play()
+		createTween(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			Color = rgb3(cfg.atmosphereRgb),
+			Decay = rgb3(cfg.atmosphereDecayRgb),
+			Glare = cfg.glare,
+			Haze = cfg.haze,
+		}):Play()
 	end
 end
 
 -- FP4 row 197: set by ClientBootstrap from the run-start payload.
 function EffectsController.setEquippedShatterFX(fxId: string)
 	equippedShatterFxId = fxId
+end
+
+-- FP5 item 177: set by ClientBootstrap from the run-start payload.
+function EffectsController.setEquippedWreckStyle(styleId: string)
+	equippedWreckStyleId = styleId
+end
+
+-- FP5 item 177: Custom Explosion / Wreck Style burst at a course-local
+-- position (rocket crash or Core smash). Pixel Shatter crackles cyan
+-- squares, Golden Fireworks pops three gold bursts, Plasma Implosion
+-- sucks its ring inward, Comic Confetti rains color, Toxic Smoke puffs
+-- slow green clouds. The default (no cosmetic) is the classic fireball.
+function EffectsController.spawnWreckStyle(localPos: { number })
+	local vis = CosmeticShop.wreckVisual(equippedWreckStyleId)
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local ringCol = Color3.fromRGB(vis.ringRgb[1], vis.ringRgb[2], vis.ringRgb[3])
+	local function burstAt(burstPos: Vector3, count: number)
+		local host = makeFxHost(burstPos, 1.1)
+		local pe = Instance.new("ParticleEmitter")
+		local keys: { ColorSequenceKeypoint } = {}
+		local n = #vis.colorsRgb
+		for i, rgb in vis.colorsRgb do
+			table.insert(
+				keys,
+				ColorSequenceKeypoint.new(
+					if n > 1 then (i - 1) / (n - 1) else 0,
+					Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+				)
+			)
+		end
+		pe.Color = ColorSequence.new(keys)
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.1),
+			NumberSequenceKeypoint.new(1, 0.25),
+		})
+		pe.Lifetime = NumberRange.new(0.4, 0.9)
+		pe.Speed = NumberRange.new(vis.speedMin, vis.speedMax)
+		pe.SpreadAngle = Vector2.new(180, 180)
+		pe.LightEmission = 0.7
+		pe.Enabled = false
+		pe.Parent = host
+		pe:Emit(PickupJuice.particleCount(count, lowGraphicsMode))
+	end
+	burstAt(pos, vis.particleCount)
+	if vis.ringMode == "fireworks" then
+		for burstIdx = 1, 2 do
+			local offset = Vector3.new((burstIdx - 1) * 6 - 3, 3 + burstIdx * 2, 0)
+			task.delay(burstIdx * 0.16, function()
+				burstAt(pos + offset, math.floor(vis.particleCount * 0.5))
+			end)
+		end
+	end
+	local ring = Instance.new("Part")
+	ring.Name = "WreckStyleRing"
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Shape = Enum.PartType.Ball
+	ring.Material = Enum.Material.Neon
+	ring.Color = ringCol
+	ring.Transparency = 0.5
+	ring.CFrame = CFrame.new(pos)
+	ring.Parent = Workspace
+	Debris:AddItem(ring, 0.5)
+	if vis.ringMode == "implode" then
+		ring.Size = Vector3.new(26, 26, 26)
+		createTween(
+			ring,
+			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Size = Vector3.new(2, 2, 2), Transparency = 1 }
+		):Play()
+	else
+		ring.Size = Vector3.new(3, 3, 3)
+		createTween(
+			ring,
+			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
+		):Play()
+	end
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		vis.word,
+		ringCol,
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 197: Cosmetic Gift Wrap — a supply crate parachutes into the
+-- hub in front of the recipient; tap (ClickDetector) to pop it open.
+function EffectsController.spawnGiftWrapCrate(worldPos: Vector3, itemName: string)
+	local spec = CosmeticShop.giftWrapSpec()
+	local crate = Instance.new("Part")
+	crate.Name = "GiftWrapCrate"
+	crate.Anchored = true
+	crate.CanCollide = false
+	crate.CanQuery = true
+	crate.CastShadow = false
+	crate.Size = Vector3.new(spec.crateSizeStuds, spec.crateSizeStuds, spec.crateSizeStuds)
+	crate.Color = Color3.fromRGB(150, 96, 52)
+	crate.Material = Enum.Material.WoodPlanks
+	crate.CFrame = CFrame.new(worldPos)
+	crate.Parent = Workspace
+	Debris:AddItem(crate, 14)
+	local ribbon = Instance.new("Part")
+	ribbon.Name = "GiftWrapRibbon"
+	ribbon.Anchored = true
+	ribbon.CanCollide = false
+	ribbon.CanQuery = false
+	ribbon.Size = Vector3.new(spec.crateSizeStuds + 0.3, spec.crateSizeStuds + 0.3, 0.7)
+	ribbon.Color = Color3.fromRGB(252, 212, 44)
+	ribbon.Material = Enum.Material.Neon
+	ribbon.CFrame = crate.CFrame
+	ribbon.Parent = Workspace
+	Debris:AddItem(ribbon, 14)
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "GiftWrapLabel"
+	bb.Size = UDim2.fromOffset(220, 40)
+	bb.StudsOffset = Vector3.new(0, 3.4, 0)
+	bb.MaxDistance = 120
+	bb.Parent = crate
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromRGB(18, 24, 40)
+	lbl.BackgroundTransparency = 0.25
+	lbl.Font = Enum.Font.FredokaOne
+	lbl.Text = CosmeticShop.giftWrapLabel(itemName)
+	lbl.TextColor3 = Color3.fromRGB(252, 212, 44)
+	lbl.TextScaled = true
+	lbl.Parent = bb
+	local lblCorner = Instance.new("UICorner")
+	lblCorner.CornerRadius = UDim.new(0, 8)
+	lblCorner.Parent = lbl
+	local detector = Instance.new("ClickDetector")
+	detector.MaxActivationDistance = 60
+	detector.Parent = crate
+	local opened = false
+	detector.MouseClick:Connect(function()
+		if opened then
+			return
+		end
+		opened = true
+		local burstPos = crate.Position
+		crate:Destroy()
+		ribbon:Destroy()
+		local host = makeFxHost(burstPos, 1.0)
+		local pe = Instance.new("ParticleEmitter")
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(252, 212, 44)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 105, 180)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.9),
+			NumberSequenceKeypoint.new(1, 0.2),
+		})
+		pe.Lifetime = NumberRange.new(0.4, 0.8)
+		pe.Speed = NumberRange.new(14, 30)
+		pe.SpreadAngle = Vector2.new(180, 180)
+		pe.LightEmission = 0.8
+		pe.Enabled = false
+		pe.Parent = host
+		pe:Emit(40)
+		spawnComicStarburst(
+			burstPos + Vector3.new(0, 3, 0),
+			spec.burstWord,
+			Color3.fromRGB(252, 212, 44),
+			Color3.fromRGB(255, 255, 255)
+		)
+	end)
+	-- Falling supply-crate descent (crate + ribbon ride together).
+	local groundPos = Vector3.new(worldPos.X, math.max(3, worldPos.Y - 16), worldPos.Z)
+	createTween(
+		crate,
+		TweenInfo.new(spec.crateFallSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		{ CFrame = CFrame.new(groundPos) }
+	):Play()
+	task.spawn(function()
+		while crate.Parent ~= nil do
+			task.wait()
+			if ribbon.Parent ~= nil then
+				ribbon.CFrame = crate.CFrame
+			else
+				break
+			end
+		end
+	end)
+end
+
+-- FP5 item 158: warm sunset hub lighting restored on return to hub.
+function EffectsController.setHubLighting()
+	local cfg = HubLayout.HUB_SUNSET_LIGHTING
+	local key = "hub|" .. tostring(cfg.clockTime)
+	if key == currentLightingKey then
+		return
+	end
+	currentLightingKey = key
+	createTween(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		ClockTime = cfg.clockTime,
+		Ambient = Color3.fromRGB(cfg.ambientRgb[1], cfg.ambientRgb[2], cfg.ambientRgb[3]),
+		OutdoorAmbient = Color3.fromRGB(cfg.outdoorRgb[1], cfg.outdoorRgb[2], cfg.outdoorRgb[3]),
+		FogEnd = cfg.fogEnd,
+	}):Play()
+	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
+	if atm ~= nil and atm:IsA("Atmosphere") then
+		createTween(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			Glare = cfg.atmosphereGlare,
+			Haze = cfg.atmosphereHaze,
+		}):Play()
+	end
 end
 
 function EffectsController.onRunStarted(courseIndex: number)
@@ -985,7 +1258,16 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 
 		-- Bob & spin 3D pickups + magnet lerp pull (Row 214) + hide CoreBullseye within 25 studs (Row 201)
 		-- + horizon fade-in (Row 183) + blinking rooftop beacons (Row 199) + fade exploding debris within 12 studs
+		if magnetTetherPart ~= nil and os.clock() >= magnetTetherUntilClock then
+			magnetTetherPart.Transparency = 1
+		end
 		local focusPos = rocketWorldPosRef or camPos
+		local bulkParts: { BasePart } = table.create(16)
+		local bulkCFs: { CFrame } = table.create(16)
+		local function queueBulk(part: BasePart, cf: CFrame)
+			table.insert(bulkParts, part)
+			table.insert(bulkCFs, cf)
+		end
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
 				local ext = seg:FindFirstChild("ExteriorScenery")
@@ -1015,14 +1297,16 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									local sinY = math.sin(yaw)
 									local offX = baseX * cosY + baseZ * sinY
 									local offZ = -baseX * sinY + baseZ * cosY
-									ePart.CFrame = CFrame.new(
-										pivotX + offX,
-										ePart.Position.Y,
-										pivotZ + offZ
-									) * CFrame.Angles(0, yaw, 0)
+									queueBulk(
+										ePart,
+										CFrame.new(pivotX + offX, ePart.Position.Y, pivotZ + offZ)
+											* CFrame.Angles(0, yaw, 0)
+									)
 								else
-									ePart.CFrame = CFrame.new(ePart.Position)
-										* CFrame.Angles(0, yaw, 0)
+									queueBulk(
+										ePart,
+										CFrame.new(ePart.Position) * CFrame.Angles(0, yaw, 0)
+									)
 								end
 							end
 							-- Row 253: pooled scenery fog-fades in like structures.
@@ -1038,6 +1322,27 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 					if child:IsA("Model") and child:GetAttribute("PickupVisual") == true then
 						local body = child.PrimaryPart
 						local baseY = child:GetAttribute("BaseY")
+						if body ~= nil then
+							local pkAttr = child:GetAttribute("PickupKind")
+							if type(pkAttr) == "string" then
+								local pal = Ftue.pickupPalette(pkAttr :: string, colorblindSafeMode)
+								local palColor = Color3.fromRGB(
+									math.floor(pal.mainRgb[1]),
+									math.floor(pal.mainRgb[2]),
+									math.floor(pal.mainRgb[3])
+								)
+								if body.Color ~= palColor then
+									body.Color = palColor
+								end
+								local beaconPart = child:FindFirstChild("LightPillarBeacon")
+								if beaconPart ~= nil and beaconPart:IsA("BasePart") then
+									local bp = beaconPart :: BasePart
+									if bp.Color ~= palColor then
+										bp.Color = palColor
+									end
+								end
+							end
+						end
 						if body ~= nil and type(baseY) == "number" then
 							local pos = body.Position
 							local bobY = baseY + PickupJuice.pickupBobOffset(t, pos.Z * 0.1) -- row 277 bob
@@ -1050,10 +1355,28 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									and distToRocket > 0.5
 								then
 									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
+									if
+										ReticleHud.magnetTetherVisible(
+											distToRocket,
+											rocketMagnetRadiusRef
+										)
+									then
+										local tether = ensureMagnetTether()
+										local midPos = (targetPos + rocketWorldPosRef) * 0.5
+										tether.Size =
+											Vector3.new(0.14, 0.14, math.max(0.5, distToRocket))
+										tether.CFrame = CFrame.lookAt(midPos, rocketWorldPosRef)
+										tether.Transparency = 0.45
+										magnetTetherUntilClock = t
+											+ ReticleHud.MAGNET_TETHER_SECONDS
+									end
 								end
 							end
-							body.CFrame = CFrame.new(targetPos)
-								* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							queueBulk(
+								body,
+								CFrame.new(targetPos)
+									* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							)
 							-- Rows 124/279: badges hide under modals, fade/shrink on
 							-- approach (gone within 18 studs, capped at 250).
 							local pickupBB = child:FindFirstChildOfClass("BillboardGui", true)
@@ -1082,6 +1405,80 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									baseOff + PickupJuice.chevronBobOffset(t),
 									off.Z
 								)
+							end
+						end
+					elseif child:IsA("Model") and child:GetAttribute("MovingPropKind") ~= nil then
+						-- FP5 item 91: deterministic moving props (zero physics).
+						local moverKind = child:GetAttribute("MovingPropKind")
+						local pivotX = child:GetAttribute("MovingPropPivotX")
+						local pivotY = child:GetAttribute("MovingPropPivotY")
+						local pivotZ = child:GetAttribute("MovingPropPivotZ")
+						local moverRadius = child:GetAttribute("MovingPropRadius")
+						local moverPhase = child:GetAttribute("MovingPropPhase")
+						local moverSpeed = child:GetAttribute("MovingPropSpeed")
+						if
+							type(moverKind) == "string"
+							and type(pivotX) == "number"
+							and type(pivotY) == "number"
+							and type(pivotZ) == "number"
+							and type(moverRadius) == "number"
+							and type(moverPhase) == "number"
+							and type(moverSpeed) == "number"
+						then
+							for _, desc in child:GetChildren() do
+								if desc:IsA("BasePart") then
+									if moverKind == "wrecking_ball" then
+										local swingR = desc:GetAttribute("SwingRadius")
+										if type(swingR) == "number" then
+											local off = Landscape.movingPropOffset(
+												"wrecking_ball",
+												t,
+												moverPhase,
+												swingR,
+												moverSpeed
+											)
+											local swingAngle = Landscape.movingPropSwingAngle(
+												t,
+												moverPhase,
+												moverSpeed
+											)
+											queueBulk(
+												desc,
+												CFrame.new(
+													pivotX + off[1],
+													pivotY + off[2],
+													pivotZ + off[3]
+												) * CFrame.Angles(0, 0, swingAngle)
+											)
+										end
+									else
+										local baseX = desc:GetAttribute("MovingPropBaseX")
+										local baseY = desc:GetAttribute("MovingPropBaseY")
+										local baseZ = desc:GetAttribute("MovingPropBaseZ")
+										if
+											type(baseX) == "number"
+											and type(baseY) == "number"
+											and type(baseZ) == "number"
+										then
+											local off = Landscape.movingPropOffset(
+												"drone",
+												t,
+												moverPhase,
+												moverRadius,
+												moverSpeed
+											)
+											queueBulk(
+												desc,
+												CFrame.new(
+													baseX + off[1],
+													baseY + off[2],
+													baseZ + off[3]
+												)
+													* (desc.CFrame - desc.CFrame.Position)
+											)
+										end
+									end
+								end
 							end
 						end
 					elseif child:IsA("BasePart") then
@@ -1116,6 +1513,16 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							end
 						end
 					end
+				end
+			end
+		end
+		if #bulkParts > 0 then
+			local moved = pcall(function()
+				Workspace:BulkMoveTo(bulkParts, bulkCFs)
+			end)
+			if not moved then
+				for idx, part in bulkParts do
+					part.CFrame = bulkCFs[idx]
 				end
 			end
 		end
@@ -1159,9 +1566,9 @@ function EffectsController.checkDistanceGates(distance: number)
 						1.3
 					)
 				end
-				for _, p in gate:GetDescendants() do
+				for _, p in gate:GetChildren() do
 					if p:IsA("BasePart") then
-						TweenService:Create(
+						createTween(
 							p,
 							TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 							{ Transparency = 1 }
@@ -1179,6 +1586,202 @@ end
 
 -- FP4 row 64: a rival smashed this part first -- client shatter burst plus a
 -- floating CLAIMED BY tag; the server already opened the hitbox in your run.
+-- FP5 item 67: violent spark shower when a low-Warhead rocket rings
+-- off a steel girder instead of phasing through.
+function EffectsController.spawnSteelSpark(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local host = makeFxHost(Vector3.new(w[1], w[2], w[3]), 0.5)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 180)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 140, 36)),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 0.08),
+	})
+	pe.Lifetime = NumberRange.new(0.18, 0.42)
+	pe.Speed = NumberRange.new(30, 58)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 1
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(42, lowGraphicsMode))
+end
+
+-- FP5 item 61: pressurized water-tower burst -- a cool translucent blue
+-- splash cloud washing down over the stilts.
+function EffectsController.spawnWaterBurst(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local host = makeFxHost(pos, 0.9)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new(Color3.fromRGB(125, 211, 252))
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.3),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.4),
+		NumberSequenceKeypoint.new(1, 3.2),
+	})
+	pe.Lifetime = NumberRange.new(0.5, 0.95)
+	pe.Speed = NumberRange.new(12, 30)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 0.4
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(48, lowGraphicsMode))
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		"SPLASH!",
+		Color3.fromRGB(125, 211, 252),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 62: bank-vault gold-bar burst spilling out of the steel shell.
+function EffectsController.spawnVaultGoldBurst(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local host = makeFxHost(pos, 0.8)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new(Color3.fromRGB(252, 212, 44))
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.8),
+		NumberSequenceKeypoint.new(1, 0.25),
+	})
+	pe.Lifetime = NumberRange.new(0.4, 0.85)
+	pe.Speed = NumberRange.new(14, 34)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 0.9
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(44, lowGraphicsMode))
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		"GOLD BURST!",
+		Color3.fromRGB(252, 212, 44),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 66: ignited wood burns with rising flames for ~2 seconds.
+function EffectsController.spawnIgnitionFlames(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local host = makeFxHost(Vector3.new(w[1], w[2], w[3]), 2.0)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 190, 60)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(239, 68, 20)),
+	})
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.6),
+		NumberSequenceKeypoint.new(1, 0.4),
+	})
+	pe.Lifetime = NumberRange.new(0.45, 0.9)
+	pe.Speed = NumberRange.new(6, 13)
+	pe.EmissionDirection = Enum.NormalId.Top
+	pe.SpreadAngle = Vector2.new(35, 35)
+	pe.Rate = 26
+	pe.Enabled = true
+	pe.Parent = host
+end
+
+-- FP5 item 66: one BURN tick -- a flame puff plus the +15 RBL popup.
+function EffectsController.spawnBurnTick(localPos: { number }, rubble: number)
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	EffectsController.spawnIgnitionFlames(localPos)
+	EffectsController.spawnPopup(
+		pos,
+		"BURN +" .. tostring(math.max(0, math.floor(rubble))) .. " RBL",
+		Color3.fromRGB(255, 150, 40),
+		1.0
+	)
+end
+
+-- FP5 item 59: expanding propane shockwave ring (the server-side debris
+-- push in FieldBuilder carries the physics; this is the readable cue).
+function EffectsController.spawnExplosionPush(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local ring = Instance.new("Part")
+	ring.Name = "PropanePushRing"
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Shape = Enum.PartType.Ball
+	ring.Material = Enum.Material.Neon
+	ring.Color = Color3.fromRGB(255, 140, 36)
+	ring.Transparency = 0.55
+	ring.Size = Vector3.new(3, 3, 3)
+	ring.CFrame = CFrame.new(pos)
+	ring.Parent = Workspace
+	Debris:AddItem(ring, 0.5)
+	createTween(
+		ring,
+		TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Size = Vector3.new(46, 46, 46), Transparency = 1 }
+	):Play()
+end
+
+-- FP5 item 64: crane slab drop starburst (zero-hull collapse cue).
+function EffectsController.spawnCraneDrop(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	spawnComicStarburst(
+		pos + Vector3.new(0, 4, 0),
+		"SLAB DROP!",
+		Color3.fromRGB(250, 204, 21),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 130: sprint finish-arch fireworks (expanding neon bursts).
+function EffectsController.spawnFinishFireworks(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local center = Vector3.new(w[1], w[2] + 14, w[3])
+	local burstColors = {
+		Color3.fromRGB(252, 211, 77),
+		Color3.fromRGB(244, 114, 182),
+		Color3.fromRGB(96, 200, 255),
+		Color3.fromRGB(74, 222, 128),
+		Color3.fromRGB(255, 146, 60),
+	}
+	for burstIdx = 1, balance.RACES.FINISH_FIREWORK_BURSTS do
+		local delaySec = (burstIdx - 1) * 0.18
+		task.delay(delaySec, function()
+			local burst = Instance.new("Part")
+			burst.Name = "FinishFirework"
+			burst.Shape = Enum.PartType.Ball
+			burst.Size = Vector3.new(2, 2, 2)
+			burst.Color = burstColors[burstIdx]
+			burst.Material = Enum.Material.Neon
+			burst.Anchored = true
+			burst.CanCollide = false
+			burst.CanQuery = false
+			burst.CanTouch = false
+			burst.Transparency = 0.2
+			burst.CFrame =
+				CFrame.new(center + Vector3.new((burstIdx - 3) * 7, (burstIdx % 2) * 5, 0))
+			burst.Parent = Workspace
+			Debris:AddItem(burst, 0.85)
+			createTween(
+				burst,
+				TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Size = Vector3.new(13, 13, 13), Transparency = 1 }
+			):Play()
+		end)
+	end
+end
+
 function EffectsController.spawnRivalClaim(ev: { [string]: any })
 	if type(ev.pos) ~= "table" then
 		return
@@ -1196,6 +1799,43 @@ function EffectsController.spawnRivalClaim(ev: { [string]: any })
 		Color3.fromRGB(250, 204, 21),
 		1.15
 	)
+	-- Item 134: Destroyed Building Ghost Outline in the claimer's team
+	-- color, flashing briefly on the wreckage so trailers read the claim.
+	local ghostColor = Color3.fromRGB(250, 204, 21)
+	if ev.teamId == "red" then
+		ghostColor = Color3.fromRGB(232, 46, 62)
+	elseif ev.teamId == "blue" then
+		ghostColor = Color3.fromRGB(38, 122, 244)
+	elseif type(ev.trailColor) == "table" then
+		local tc = ev.trailColor
+		ghostColor = Color3.fromRGB(
+			math.floor(tc[1] or 250),
+			math.floor(tc[2] or 204),
+			math.floor(tc[3] or 21)
+		)
+	end
+	local ghost = Instance.new("Part")
+	ghost.Name = "DestroyedGhostOutline"
+	ghost.Size = Vector3.new(10, 10, 1.2)
+	ghost.Color = ghostColor
+	ghost.Material = Enum.Material.Neon
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanQuery = false
+	ghost.CanTouch = false
+	ghost.Transparency = 0.62
+	ghost.CFrame = CFrame.new(w[1], w[2], w[3])
+	ghost.Parent = Workspace
+	Debris:AddItem(ghost, balance.RACES.GHOST_OUTLINE_SECONDS)
+	createTween(
+		ghost,
+		TweenInfo.new(
+			balance.RACES.GHOST_OUTLINE_SECONDS,
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.Out
+		),
+		{ Transparency = 1 }
+	):Play()
 end
 
 return EffectsController

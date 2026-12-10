@@ -186,7 +186,7 @@ return {
 			local visuals = readSrc("src/client/RocketVisuals.lua")
 			contains(
 				visuals,
-				"RocketVisuals.buildModularChassis(folder, morph, skin, condemn)",
+				'RocketVisuals.buildModularChassis(folder, morph, skin, condemn, equippedDecal or "")',
 				"row 163: in-flight rocket builds via the same builder"
 			)
 			-- Row 170 fittings exist as named parts in the shared builder.
@@ -720,8 +720,8 @@ return {
 			local boot = readSrc("src/client/ClientBootstrap.client.lua")
 			contains(
 				boot,
-				"setBoltOnHook(AudioController.playPurchaseChime)",
-				"row 169: confirmed purchases ring the power-up chime"
+				"setBoltOnHook(AudioController.playBoltOn)",
+				"row 169 + FP5 287: confirmed purchases ring the pneumatic bolt-on (incl. power-up chime)"
 			)
 		end,
 	},

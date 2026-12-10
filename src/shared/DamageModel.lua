@@ -16,6 +16,7 @@
 ]]
 
 local balance = require("./balance")
+local DestructionPhysics = require("./DestructionPhysics")
 local TrackSystem = require("./TrackSystem")
 
 type RocketStats = TrackSystem.RocketStats
@@ -47,6 +48,12 @@ export type FieldPartSpec = {
 	debrisLifetime: number,
 	unanchorBatch: number,
 	coreValueMult: number?,
+	-- FP5 Section 3 optional authored tags (items 52/53/58/61-65/69).
+	variant: string?,
+	isKeystone: boolean?,
+	floorIndex: number?,
+	structureId: string?,
+	isPreCracked: boolean?,
 }
 
 export type PartRuntimeState = {
@@ -62,6 +69,13 @@ export type SegmentRuntimeState = {
 	parts: { [string]: PartRuntimeState },
 	partOrder: { string },
 	brokenCount: number,
+	-- FP5 items 68/74: lazily built per-structure tallies (optional so
+	-- hand-built runtimes in tests remain valid).
+	lastHullChargeAtByStructure: { [string]: number }?,
+	structureMassTotals: { [string]: number }?,
+	structureMassBroken: { [string]: number }?,
+	structurePartCounts: { [string]: number }?,
+	structuresClearedAwarded: { [string]: boolean }?,
 }
 
 export type ReactionKind = "shatter" | "break" | "crack" | "deflect"
@@ -95,8 +109,39 @@ export type ImpactOutcome = {
 	usedAblative: boolean,
 	-- FP4 row 236: tier-behavior firings surfaced for client VFX/haptics.
 	usedShockwave: boolean,
+	shockwaveRecharged: boolean?, -- FP5 item 107: set by RunCore
+	usedJuggernautSynergy: boolean?, -- FP5 item 102: set by RunCore
 	usedIgnition: boolean,
 	usedCoreLock: boolean,
+	isCorePart: boolean?,
+	isWeakPoint: boolean?,
+	-- FP5 items 27/32/34/42: populated by RunCore/DamageModel on the
+	-- main impact path (optional so early-return outcomes stay valid).
+	usedAirBrakePrecision: boolean?,
+	bankMultiplier: number?,
+	bankText: string?,
+	ricochetAngleClass: string?,
+	usedCorePierce: boolean?,
+	-- FP5 Section 3 outcome flags (items 51-75).
+	dominoVictimIds: { string }?,
+	usedDomino: boolean?,
+	cascadeBrokenIds: { string }?,
+	usedKeystoneCollapse: boolean?,
+	shrapnelCrackedIds: { string }?,
+	usedShrapnel: boolean?,
+	waterBurst: boolean?,
+	vaultBurst: boolean?,
+	vaultBlocked: boolean?,
+	usedImpactCooldown: boolean?,
+	structureId: string?,
+	structureClearedCount: number?,
+	structureClearedBonusRubble: number?,
+	craneLoadDropped: boolean?,
+	safeGlancePropane: boolean?,
+	-- FP5 item 279: authoritative impact impulse (set by RunCore).
+	impulse: number?,
+	steelSpark: boolean?,
+	propaneChainCount: number?,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -120,10 +165,17 @@ function DamageModel.createSegmentRuntime(
 	local parts: { [string]: PartRuntimeState } = {}
 	local partOrder: { string } = {}
 	for _, spec in specs do
+		-- FP5 item 69: pre-cracked ruins start at the 66% crack state.
+		local startHealth = spec.maxHealth
+		local startCrack = 0
+		if spec.isPreCracked == true then
+			startHealth = math.max(1, math.floor(spec.maxHealth * 0.66))
+			startCrack = 1
+		end
 		parts[spec.id] = {
 			spec = spec,
-			health = spec.maxHealth,
-			crackState = 0,
+			health = startHealth,
+			crackState = startCrack,
 			broken = false,
 		}
 		table.insert(partOrder, spec.id)
@@ -206,6 +258,8 @@ function DamageModel.computeHullCost(
 	end
 	if materialId == "stone" or materialId == "steel" then
 		rawCost *= (1 - stats.heavyPlatingReduction)
+		-- FP5 item 101: Battering Core cuts Stone/Steel hull cost by 30%.
+		rawCost *= (stats.heavyHullCostMult or 1.0)
 	end
 	-- FP4 row 36: floors and caps scale with max integrity. Early hits can
 	-- never cliff-dive the hull in one blow (per-hit cap 34% of max hull),
@@ -308,6 +362,13 @@ function DamageModel.evaluateReaction(
 	}
 end
 
+local function structureKeyOfSpec(spec: FieldPartSpec): string
+	if spec.structureId ~= nil and spec.structureId ~= "" then
+		return spec.structureId
+	end
+	return DestructionPhysics.structureKeyOf(spec.id)
+end
+
 -- Knocking out any load-bearing pillar topples supported slabs/upper stories (#14).
 local function isSupportBroken(runtime: SegmentRuntimeState, partState: PartRuntimeState): boolean
 	local deps = partState.spec.supportedBy
@@ -342,7 +403,13 @@ function DamageModel.applyImpact(
 	chainMultiplier: number,
 	ablativeAvailable: boolean,
 	isRicochetHit: boolean?,
-	distanceMeters: number?
+	distanceMeters: number?,
+	-- FP5 items 32/42: optional trailing classifications (existing
+	-- positional callers are unaffected).
+	impactAngleClass: string?,
+	pierceSpeed: number?,
+	-- FP5 item 68: server clock for the per-structure cooldown.
+	nowSeconds: number?
 ): ImpactOutcome
 	local newlyBrokenIds: { string } = {}
 	local crackedChanges: { { partId: string, crackState: number } } = {}
@@ -370,6 +437,9 @@ function DamageModel.applyImpact(
 			usedShockwave = false,
 			usedIgnition = false,
 			usedCoreLock = false,
+			isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core")
+				or false,
+			isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
 		}
 	end
 
@@ -379,6 +449,55 @@ function DamageModel.applyImpact(
 			and rawImpulse > 0
 		then math.min(rawImpulse, maxAllowedImpulse)
 		else 0
+
+	-- FP5 item 62: Bank Vault armored shell. Low-speed, light-Warhead
+	-- hits spark off the shell and deal zero damage to the gold inside.
+	if target.spec.variant == "bank_vault" then
+		local vaultSpeed = pierceSpeed or 0
+		if
+			not DestructionPhysics.vaultCanCrack(
+				vaultSpeed,
+				stats.massClass,
+				stats.specializationId
+			)
+		then
+			local vaultHull, vaultAblative = DamageModel.computeHullCost(
+				"steel",
+				safeImpulse * 0.55,
+				stats,
+				false,
+				ablativeAvailable,
+				distanceMeters
+			)
+			return {
+				appliedDamage = 0,
+				effectiveScoreDamage = 0,
+				hullCost = vaultHull,
+				reaction = "deflect",
+				materialId = target.spec.materialId,
+				remainingHealth = target.health,
+				newlyBrokenIds = newlyBrokenIds,
+				crackedChanges = crackedChanges,
+				destroyedTanker = false,
+				destroyedDepot = false,
+				detonatedExplosive = false,
+				destroyedCore = false,
+				tankersBrokenCount = 0,
+				depotsBrokenCount = 0,
+				explosivesBrokenCount = 0,
+				coresBrokenCount = 0,
+				usedAblative = vaultAblative,
+				usedShockwave = false,
+				usedIgnition = false,
+				usedCoreLock = false,
+				isCorePart = true,
+				isWeakPoint = target.spec.isWeakPoint,
+				vaultBlocked = true,
+				steelSpark = true,
+				structureId = structureKeyOfSpec(target.spec),
+			}
+		end
+	end
 
 	local isExplosive = target.spec.kind == "explosive"
 	local eval = DamageModel.evaluateReaction(
@@ -391,6 +510,47 @@ function DamageModel.applyImpact(
 		ablativeAvailable,
 		distanceMeters
 	)
+
+	-- FP5 item 32: shallow stone/steel grazes keep hull loss minimal;
+	-- head-on hits keep the full honestly-priced hull cost.
+	if
+		impactAngleClass == "shallow"
+		and (target.spec.materialId == "stone" or target.spec.materialId == "steel")
+	then
+		eval.hullCost *= balance.FLIGHT_MECHANICS.RICOCHET_SHALLOW_HULL_MULT
+	end
+
+	-- FP5 item 63: rooftop billboard frames barely bite the hull.
+	eval.hullCost *= DestructionPhysics.billboardHullMult(target.spec.variant)
+	-- FP5 item 68: strict 0.3s per-structure hull-charge cooldown.
+	local primaryStructure = structureKeyOfSpec(target.spec)
+	local usedImpactCooldown = false
+	if nowSeconds ~= nil and eval.hullCost > 0 then
+		local hullMap = runtime.lastHullChargeAtByStructure
+		if hullMap == nil then
+			hullMap = {}
+			runtime.lastHullChargeAtByStructure = hullMap
+		end
+		local hullCharges = hullMap :: { [string]: number }
+		if DestructionPhysics.impactCooldownActive(hullCharges[primaryStructure], nowSeconds) then
+			eval.hullCost = 0
+			usedImpactCooldown = true
+		else
+			hullCharges[primaryStructure] = nowSeconds
+		end
+	end
+	-- FP5 item 60: a safe glancing propane hit never costs hull.
+	local safeGlancePropane = false
+	if isExplosive and impactAngleClass == "shallow" then
+		eval.hullCost = 0
+		safeGlancePropane = true
+	end
+	-- FP5 item 67: low-Warhead steel deflects spark instead of phasing.
+	local steelMat = balance.MATERIALS.steel
+	local steelSparkDeflect = target.spec.materialId == "steel"
+		and steelMat ~= nil
+		and stats.massClass < steelMat.minMassClass
+		and safeImpulse > steelMat.impulseThreshold
 
 	if eval.damage <= 0 then
 		return {
@@ -414,6 +574,16 @@ function DamageModel.applyImpact(
 			usedShockwave = false,
 			usedIgnition = false,
 			usedCoreLock = false,
+			isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core")
+				or false,
+			isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
+			usedImpactCooldown = usedImpactCooldown,
+			safeGlancePropane = safeGlancePropane,
+			steelSpark = steelSparkDeflect,
+			structureId = primaryStructure,
+			cascadeBrokenIds = {},
+			dominoVictimIds = {},
+			shrapnelCrackedIds = {},
 		}
 	end
 
@@ -471,8 +641,52 @@ function DamageModel.applyImpact(
 	local depotsBrokenCount = 0
 	local explosivesBrokenCount = 0
 	local coresBrokenCount = 0
+	local usedCorePierce = false
 
-	local function breakPart(pState: PartRuntimeState, pId: string, bonusMult: number)
+	-- FP5 item 74: per-building mass tallies, built once per runtime.
+	if runtime.structureMassTotals == nil then
+		local totals: { [string]: number } = {}
+		local counts: { [string]: number } = {}
+		for _, anyId in runtime.partOrder do
+			local anyPart = runtime.parts[anyId]
+			-- FP5 item 74: pure props (tankers/depots/propane) are not
+			-- buildings; only structural parts carry cleared mass.
+			if
+				anyPart ~= nil
+				and anyPart.spec.kind ~= "tanker"
+				and anyPart.spec.kind ~= "depot"
+				and anyPart.spec.kind ~= "explosive"
+			then
+				local k = structureKeyOfSpec(anyPart.spec)
+				totals[k] = (totals[k] or 0) + anyPart.spec.baseDamageValue
+				counts[k] = (counts[k] or 0) + 1
+			end
+		end
+		runtime.structureMassTotals = totals
+		runtime.structurePartCounts = counts
+		runtime.structureMassBroken = {}
+		runtime.structuresClearedAwarded = {}
+	end
+	local massTotals = runtime.structureMassTotals :: { [string]: number }
+	local massBroken = runtime.structureMassBroken :: { [string]: number }
+	local clearedAwarded = runtime.structuresClearedAwarded :: { [string]: boolean }
+	local structurePartCounts = runtime.structurePartCounts :: { [string]: number }
+	local dominoVictimIds: { string } = {}
+	local cascadeBrokenIds: { string } = {}
+	local touchedStructures: { [string]: boolean } = {}
+	local primaryStructureBrokenCount = 0
+	local primaryCascadeBrokenCount = 0
+	local waterBurst = false
+	local craneLoadDropped = false
+	local shrapnelCrackedIds: { string } = {}
+	local vaultBurst = false
+
+	local function breakPart(
+		pState: PartRuntimeState,
+		pId: string,
+		bonusMult: number,
+		countsTowardCleared: boolean?
+	)
 		if pState.broken then
 			return
 		end
@@ -482,8 +696,23 @@ function DamageModel.applyImpact(
 		runtime.brokenCount += 1
 		table.insert(newlyBrokenIds, pId)
 		table.insert(crackedChanges, { partId = pId, crackState = 3 })
+		local pStructure = structureKeyOfSpec(pState.spec)
+		touchedStructures[pStructure] = true
+		if countsTowardCleared ~= false then
+			massBroken[pStructure] = (massBroken[pStructure] or 0) + pState.spec.baseDamageValue
+		end
+		local effectiveBonus = bonusMult
+		if pStructure == primaryStructure then
+			primaryStructureBrokenCount += 1
+			if countsTowardCleared == false then
+				primaryCascadeBrokenCount += 1
+			end
+		end
+		if pId ~= partId then
+			table.insert(cascadeBrokenIds, pId)
+		end
 		local pMat = balance.MATERIALS[pState.spec.materialId] or balance.MATERIALS.wood
-		scoreDamage += pState.spec.baseDamageValue * pMat.rubblePerDamage * bonusMult
+		scoreDamage += pState.spec.baseDamageValue * pMat.rubblePerDamage * effectiveBonus
 		if pState.spec.kind == "tanker" then
 			destroyedTanker = true
 			tankersBrokenCount += 1
@@ -492,7 +721,9 @@ function DamageModel.applyImpact(
 			depotsBrokenCount += 1
 		elseif pState.spec.kind == "explosive" then
 			detonatedExplosive = true
-			explosivesBrokenCount += 1
+			if pId == partId or pState.spec.variant ~= "propane_line" then
+				explosivesBrokenCount += 1
+			end
 		elseif pState.spec.isCore or pState.spec.kind == "core" then
 			destroyedCore = true
 			coresBrokenCount += 1
@@ -502,14 +733,99 @@ function DamageModel.applyImpact(
 	if remainingHealth <= 0 then
 		breakPart(target, partId, precisionMult)
 
-		-- Explosive prop blast wipes nearby structures at low hull cost (BRIEF §6.4b)
-		if isExplosive then
-			local blastRadius = balance.PAYOUT.EXPLOSIVE_BLAST_RADIUS + stats.splashRadius * 0.5
+		-- FP5 item 61: Pressurized Water Tower bursts a blue splash and
+		-- washes out the stilts underneath (same-unit supports fail).
+		if target.spec.variant == "water_tower" then
+			waterBurst = true
 			for _, otherId in runtime.partOrder do
 				local other = runtime.parts[otherId]
-				if other ~= nil and not other.broken then
-					if dist3(other.spec.position, target.spec.position) <= blastRadius then
-						breakPart(other, otherId, 1.15)
+				if
+					other ~= nil
+					and not other.broken
+					and other.spec.kind == "support"
+					and structureKeyOfSpec(other.spec) == primaryStructure
+					and other.spec.position[2] < target.spec.position[2]
+				then
+					breakPart(other, otherId, 0.5, false)
+				end
+			end
+		end
+		-- FP5 item 62: cracked Bank Vault spills its gold-bar core burst.
+		if target.spec.variant == "bank_vault" then
+			vaultBurst = true
+			scoreDamage += balance.DESTRUCT.VAULT_GOLD_BONUS_DAMAGE
+		end
+
+		-- FP5 item 42: Core Pierce. A Landmark Core destroyed above
+		-- 130 m/s sends the shockwave straight ahead (more negative Z)
+		-- and collapses the next structure in line within the corridor.
+		if
+			(target.spec.isCore or target.spec.kind == "core")
+			and runtime.themeId == "landmark"
+			and pierceSpeed ~= nil
+			and pierceSpeed > balance.FLIGHT_MECHANICS.CORE_PIERCE_MIN_SPEED
+		then
+			local bestId: string? = nil
+			local bestGap = math.huge
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if other ~= nil and not other.broken and otherId ~= partId then
+					local okKind = other.spec.kind ~= "tanker"
+						and other.spec.kind ~= "depot"
+						and other.spec.kind ~= "explosive"
+					local gap = target.spec.position[3] - other.spec.position[3]
+					local dx = other.spec.position[1] - target.spec.position[1]
+					local dy = other.spec.position[2] - target.spec.position[2]
+					local lateral = math.sqrt(dx * dx + dy * dy)
+					if okKind and gap > 0 and 40 >= gap and 14 >= lateral and bestGap > gap then
+						bestGap = gap
+						bestId = otherId
+					end
+				end
+			end
+			if bestId ~= nil then
+				local bp = runtime.parts[bestId :: string]
+				if bp ~= nil then
+					breakPart(bp, bestId :: string, 1.0)
+					usedCorePierce = true
+				end
+			end
+		end
+
+		-- Explosive prop blast wipes nearby structures at low hull cost (BRIEF §6.4b)
+		-- FP5 item 58: PROPANE LINES chain barrel-to-barrel (25 stud spacing
+		-- needs the 30-stud chain reach), each detonation queueing the next.
+		if isExplosive then
+			local blastRadius = balance.PAYOUT.EXPLOSIVE_BLAST_RADIUS + stats.splashRadius * 0.5
+			local blastQueue: { { number } } = { target.spec.position }
+			local chainQueued: { [string]: boolean } = { [partId] = true }
+			local qIdx = 1
+			while qIdx <= #blastQueue do
+				local centre = blastQueue[qIdx]
+				qIdx += 1
+				for _, otherId in runtime.partOrder do
+					local other = runtime.parts[otherId]
+					if other ~= nil and not other.broken then
+						local d = dist3(other.spec.position, centre)
+						if
+							other.spec.kind == "explosive"
+							and (
+								d <= blastRadius
+								or (
+									target.spec.structureId ~= nil
+									and other.spec.structureId == target.spec.structureId
+									and d <= balance.DESTRUCT.PROPANE_CHAIN_RANGE_STUDS
+								)
+							)
+						then
+							breakPart(other, otherId, 1.15)
+							if not chainQueued[otherId] then
+								chainQueued[otherId] = true
+								table.insert(blastQueue, other.spec.position)
+							end
+						elseif d <= blastRadius then
+							breakPart(other, otherId, 1.15)
+						end
 					end
 				end
 			end
@@ -541,13 +857,167 @@ function DamageModel.applyImpact(
 			for _, otherId in runtime.partOrder do
 				local other = runtime.parts[otherId]
 				if other ~= nil and not other.broken and isSupportBroken(runtime, other) then
-					breakPart(other, otherId, 1.2)
+					breakPart(other, otherId, 1.2, false)
 					changed = true
+				end
+			end
+		end
+
+		-- FP5 item 64: snapping the crane cable drops the suspended slab
+		-- straight through the building below (zero extra hull).
+		craneLoadDropped = false
+		if target.spec.variant == "crane_cable" then
+			local slabState: PartRuntimeState? = nil
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if
+					other ~= nil
+					and other.spec.variant == "crane_load"
+					and structureKeyOfSpec(other.spec) == primaryStructure
+				then
+					slabState = other
+					if not other.broken then
+						breakPart(other, otherId, 1.2, false)
+					end
+				end
+			end
+			if slabState ~= nil then
+				craneLoadDropped = true
+				local slabSpec = (slabState :: PartRuntimeState).spec
+				for _, otherId in runtime.partOrder do
+					local other = runtime.parts[otherId]
+					if
+						other ~= nil
+						and not other.broken
+						and (
+							other.spec.kind == "wall"
+							or other.spec.kind == "support"
+							or other.spec.kind == "roof"
+						)
+					then
+						local dx = math.abs(other.spec.position[1] - slabSpec.position[1])
+						local dz = math.abs(other.spec.position[3] - slabSpec.position[3])
+						local dy = slabSpec.position[2] - other.spec.position[2]
+						if
+							dx <= slabSpec.size[1] * 0.5 + 6
+							and dz <= slabSpec.size[3] * 0.5 + 6
+							and dy > 0
+							and dy <= 44
+						then
+							breakPart(other, otherId, 1.2, false)
+						end
+					end
+				end
+			end
+		end
+		-- FP5 item 51: collapsing tower (3+ parts lost) slams nearest
+		-- adjacent building part for DOMINO! x1.25 at zero hull.
+		if
+			primaryStructureBrokenCount >= balance.DESTRUCT.DOMINO_MIN_PRIMARY_BREAKS
+			and primaryCascadeBrokenCount >= 3
+			and #dominoVictimIds == 0
+		then
+			local bestDominoId: string? = nil
+			local bestDominoDist = balance.DESTRUCT.DOMINO_MAX_RANGE_STUDS
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if
+					other ~= nil
+					and not other.broken
+					and otherId ~= partId
+					and structureKeyOfSpec(other.spec) ~= primaryStructure
+					and (
+						other.spec.kind == "wall"
+						or other.spec.kind == "support"
+						or other.spec.kind == "roof"
+					)
+				then
+					local d = dist3(other.spec.position, target.spec.position)
+					if d <= bestDominoDist then
+						bestDominoDist = d
+						bestDominoId = otherId
+					end
+				end
+			end
+			if bestDominoId ~= nil then
+				local bp = runtime.parts[bestDominoId :: string]
+				if bp ~= nil then
+					-- FP5 item 51: the falling tower slams its neighbour:
+					-- victim pays DOMINO x1.25 and charges zero hull (hull
+					-- is only ever charged on the primary impact above).
+					breakPart(bp, bestDominoId :: string, balance.DESTRUCT.DOMINO_MULT)
+					table.insert(dominoVictimIds, bestDominoId :: string)
+				end
+			end
+		end
+		-- FP5 item 54: SHRAPNEL SPLASH pre-cracks the building up to
+		-- 40 studs ahead (-Z) of a heavy stone/steel break.
+		if
+			(target.spec.materialId == "stone" or target.spec.materialId == "steel")
+			and stats.massClass >= balance.DESTRUCT.SHRAPNEL_MIN_MASS_CLASS
+		then
+			local bestId: string? = nil
+			local bestAhead = math.huge
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if
+					other ~= nil
+					and not other.broken
+					and otherId ~= partId
+					and structureKeyOfSpec(other.spec) ~= primaryStructure
+				then
+					local ahead = target.spec.position[3] - other.spec.position[3]
+					local dx = other.spec.position[1] - target.spec.position[1]
+					local dy = other.spec.position[2] - target.spec.position[2]
+					local lateral = math.sqrt(dx * dx + dy * dy)
+					if
+						DestructionPhysics.shrapnelEligible(
+							stats.massClass,
+							ahead,
+							lateral,
+							stats.shrapnelRangeMult
+						) and ahead < bestAhead
+					then
+						bestAhead = ahead
+						bestId = otherId
+					end
+				end
+			end
+			if bestId ~= nil then
+				local bp = runtime.parts[bestId :: string]
+				local ratioLine = bp ~= nil
+					and bp.health > bp.spec.maxHealth * balance.DESTRUCT.SHRAPNEL_HEALTH_RATIO
+				if bp ~= nil and ratioLine then
+					bp.health = math.max(
+						1,
+						math.floor(bp.spec.maxHealth * balance.DESTRUCT.SHRAPNEL_HEALTH_RATIO)
+					)
+					bp.crackState = 1
+					table.insert(crackedChanges, { partId = bestId :: string, crackState = 1 })
+					table.insert(shrapnelCrackedIds, bestId :: string)
 				end
 			end
 		end
 	end
 
+	-- FP5 item 74: Structure Cleared! tallies after all breaks resolve.
+	local structureClearedCount = 0
+	local structureClearedBonusRubble = 0
+	for unitKey in touchedStructures do
+		if
+			not clearedAwarded[unitKey]
+			and (structurePartCounts[unitKey] or 0) >= 3
+			and DestructionPhysics.structureCleared(
+				massBroken[unitKey] or 0,
+				massTotals[unitKey] or 0
+			)
+		then
+			clearedAwarded[unitKey] = true
+			structureClearedCount += 1
+			structureClearedBonusRubble += balance.DESTRUCT.STRUCTURE_CLEARED_BONUS_RUBBLE
+		end
+	end
+	local usedKeystoneCollapse = target.spec.isKeystone == true and #cascadeBrokenIds >= 3
 	-- FP4 row 49: server-side chain cap — 5x, or 8x on the Pinball Core.
 	local chainCap = if stats.specializationId == "pinball"
 		then balance.DESTRUCTION_CHAIN.RICOCHET_CORE_MAX_MULT
@@ -574,6 +1044,26 @@ function DamageModel.applyImpact(
 		usedShockwave = false,
 		usedIgnition = usedIgnition,
 		usedCoreLock = false,
+		isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core") or false,
+		isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
+		ricochetAngleClass = impactAngleClass or "mid",
+		dominoVictimIds = dominoVictimIds,
+		usedDomino = #dominoVictimIds > 0,
+		cascadeBrokenIds = cascadeBrokenIds,
+		usedKeystoneCollapse = usedKeystoneCollapse,
+		shrapnelCrackedIds = shrapnelCrackedIds,
+		usedShrapnel = #shrapnelCrackedIds > 0,
+		waterBurst = waterBurst,
+		vaultBurst = vaultBurst,
+		usedImpactCooldown = usedImpactCooldown,
+		safeGlancePropane = safeGlancePropane,
+		steelSpark = steelSparkDeflect,
+		structureId = primaryStructure,
+		structureClearedCount = structureClearedCount,
+		structureClearedBonusRubble = structureClearedBonusRubble,
+		craneLoadDropped = craneLoadDropped,
+		propaneChainCount = explosivesBrokenCount,
+		usedCorePierce = usedCorePierce,
 	}
 end
 

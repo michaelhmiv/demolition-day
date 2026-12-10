@@ -9,6 +9,10 @@ local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
+local CosmeticShop = require("./CosmeticShop")
+local CurrencyFormat = require("./CurrencyFormat")
+local Retention = require("./Retention")
+local LiveEvents = require("./LiveEvents")
 
 type RunSummary = RunCore.RunSummary
 type MilestoneDef = balance.MilestoneDef
@@ -22,6 +26,9 @@ export type ContractState = {
 	progress: number,
 	rewardRubble: number,
 	title: string,
+	-- FP5 item 227: difficulty tier ("easy" | "medium" | "stretch");
+	-- nil on hand-seeded/custom contracts, which are never tier-swapped.
+	difficulty: string?,
 }
 
 export type ContractCompletion = {
@@ -36,6 +43,16 @@ export type DistanceGate = {
 	label: string,
 	distance: number,
 	ownerUserId: number?,
+	-- FP5 item 179: the gate owner's equipped Distance Gate style id
+	-- (Personal Best gates wear their owner's theme in every canyon).
+	gateStyleId: string?,
+}
+
+export type HubLeaderEntry = {
+	userId: number,
+	name: string,
+	bestDistance: number,
+	gateStyleId: string?,
 }
 
 export type MilestoneUnlock = {
@@ -83,11 +100,76 @@ function MetaSystem.contractStreakBonusForDisplay(profile: { [string]: any }): n
 	)
 end
 
+local function grantCosmeticBySlot(profile: { [string]: any }, slot: string, cosmeticId: string)
+	local ownedKey = CosmeticShop.ownedKeyForSlot(slot)
+	if ownedKey == nil then
+		return
+	end
+	if type(profile[ownedKey]) ~= "table" then
+		profile[ownedKey] = {}
+	end
+	(profile[ownedKey] :: { [string]: boolean })[cosmeticId] = true
+end
+
 local function contractRewardForTemplate(templateReward: number, profile: { [string]: any }): number
 	return math.floor(templateReward * MetaSystem.computeProgressionTierScale(profile) + 0.5)
 end
 
--- Ensures a profile always has exactly balance.CONTRACTS.ACTIVE_COUNT (3) active Contracts.
+-- FP5 items 226/227: tier-aware contract issuing. The pool is the balance
+-- templates plus the feature-flagged Update #1 prestage templates while
+-- that flag is on (item 242). A contract's tier comes from its stored
+-- difficulty, else its template's difficulty; hand-seeded contracts with
+-- no template match report nil and are never swapped out.
+local function contractPool(): { any }
+	local pool: { any } = {}
+	for _, tmpl in balance.CONTRACTS.TEMPLATES do
+		if type(tmpl) == "table" then
+			table.insert(pool, tmpl)
+		end
+	end
+	for _, tmpl in LiveEvents.update1ContractTemplates() do
+		table.insert(pool, tmpl)
+	end
+	return pool
+end
+
+local function templateById(pool: { any }, contractId: string): any
+	for _, tmpl in pool do
+		if tmpl.id == contractId then
+			return tmpl
+		end
+	end
+	return nil
+end
+
+local function contractTierOf(c: ContractState, pool: { any }): string?
+	if type(c.difficulty) == "string" and c.difficulty ~= "" then
+		return c.difficulty
+	end
+	local tmpl = templateById(pool, c.id)
+	if tmpl ~= nil and type(tmpl.difficulty) == "string" then
+		return tmpl.difficulty
+	end
+	return nil
+end
+
+local function makeContractFromTemplate(tmpl: any, profile: { [string]: any }): ContractState
+	return {
+		id = tmpl.id,
+		metric = tmpl.metric,
+		target = tmpl.target,
+		progress = 0,
+		rewardRubble = contractRewardForTemplate(tmpl.rewardRubble, profile),
+		title = tmpl.title,
+		difficulty = tmpl.difficulty,
+	}
+end
+
+-- Ensures a profile always has exactly balance.CONTRACTS.ACTIVE_COUNT (3)
+-- active Contracts spanning the easy/medium/stretch tiers (item 227):
+-- Slot 1 Easy (~1 run), Slot 2 Medium (~2-3 runs), Slot 3 Stretch/Social
+-- (~3-5 runs or 1 Race). Existing progress is preserved; only
+-- zero-progress template contracts are swapped to fill a missing tier.
 function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset: number?)
 	if type(profile.ActiveContracts) ~= "table" then
 		profile.ActiveContracts = {}
@@ -110,47 +192,141 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 		end
 	end
 
-	local usedIds: { [string]: boolean } = {}
-	for _, c in active do
-		if type(c) == "table" and type(c.id) == "string" then
-			usedIds[c.id] = true
-		end
-	end
-
-	local pool = balance.CONTRACTS.TEMPLATES
+	local pool = contractPool()
 	local rng = CanyonGenerator.createRng(
 		(profile.ContractsCompleted or 0) * 997
 			+ (profile.LifetimeRuns or 0) * 31
 			+ (seedOffset or 17)
 	)
 
-	while #active < balance.CONTRACTS.ACTIVE_COUNT do
+	local function usedSets(): ({ [string]: boolean }, { [string]: boolean })
+		local ids: { [string]: boolean } = {}
+		local metrics: { [string]: boolean } = {}
+		for _, c in active do
+			if type(c) == "table" and type(c.id) == "string" then
+				ids[c.id] = true
+			end
+			if type(c) == "table" and type(c.metric) == "string" then
+				metrics[c.metric] = true
+			end
+		end
+		return ids, metrics
+	end
+
+	local function pickForTier(tier: string): any
+		local usedIds, usedMetrics = usedSets()
 		local candidates: { any } = {}
 		for _, tmpl in pool do
-			if not usedIds[tmpl.id] then
+			if
+				tmpl.difficulty == tier
+				and not usedIds[tmpl.id]
+				and not usedMetrics[tmpl.metric]
+			then
 				table.insert(candidates, tmpl)
 			end
 		end
 		if #candidates == 0 then
-			candidates = pool
+			-- Metric uniqueness relaxed before tier uniqueness.
+			for _, tmpl in pool do
+				if tmpl.difficulty == tier and not usedIds[tmpl.id] then
+					table.insert(candidates, tmpl)
+				end
+			end
 		end
-		local idx = CanyonGenerator.nextInt(rng, 1, #candidates)
-		local picked = candidates[idx]
-		usedIds[picked.id] = true
-		table.insert(active, {
-			id = picked.id,
-			metric = picked.metric,
-			target = picked.target,
-			progress = 0,
-			rewardRubble = contractRewardForTemplate(picked.rewardRubble, profile),
-			title = picked.title,
-		})
+		if #candidates == 0 then
+			return nil
+		end
+		return candidates[CanyonGenerator.nextInt(rng, 1, #candidates)]
+	end
+
+	local function tiersPresent(): { [string]: boolean }
+		local present: { [string]: boolean } = {}
+		for _, c in active do
+			local tier = contractTierOf(c, pool)
+			if tier ~= nil then
+				present[tier] = true
+			end
+		end
+		return present
+	end
+
+	-- Fill missing tiers by swapping a zero-progress template contract
+	-- (preferring a duplicate tier, else the last swappable slot).
+	for _, tier in balance.CONTRACTS.TIER_ORDER do
+		local present = tiersPresent()
+		if not present[tier] then
+			local picked = pickForTier(tier)
+			if picked ~= nil then
+				local swapped = false
+				local seenCount: { [string]: number } = {}
+				for _, c in active do
+					local t = contractTierOf(c, pool)
+					if t ~= nil then
+						seenCount[t] = (seenCount[t] or 0) + 1
+					end
+				end
+				for idx = #active, 1, -1 do
+					local c = active[idx]
+					local cTier = contractTierOf(c, pool)
+					local isDupTier = cTier ~= nil and (seenCount[cTier] or 0) > 1
+					local stamped = type(c.difficulty) == "string" and c.difficulty ~= ""
+					if c.progress == 0 and cTier ~= nil and isDupTier and stamped then
+						active[idx] = makeContractFromTemplate(picked, profile)
+						swapped = true
+						break
+					end
+				end
+				if not swapped then
+					for idx = #active, 1, -1 do
+						local c = active[idx]
+						local stamped2 = type(c.difficulty) == "string" and c.difficulty ~= ""
+						if c.progress == 0 and contractTierOf(c, pool) ~= nil and stamped2 then
+							active[idx] = makeContractFromTemplate(picked, profile)
+							swapped = true
+							break
+						end
+					end
+				end
+				if not swapped and #active < balance.CONTRACTS.ACTIVE_COUNT then
+					table.insert(active, makeContractFromTemplate(picked, profile))
+				end
+			end
+		end
+	end
+
+	while #active < balance.CONTRACTS.ACTIVE_COUNT do
+		local filled = false
+		for _, tier in balance.CONTRACTS.TIER_ORDER do
+			if not tiersPresent()[tier] then
+				local picked = pickForTier(tier)
+				if picked ~= nil then
+					table.insert(active, makeContractFromTemplate(picked, profile))
+					filled = true
+					break
+				end
+			end
+		end
+		if not filled then
+			local usedIds, _usedMetrics = usedSets()
+			local candidates: { any } = {}
+			for _, tmpl in pool do
+				if not usedIds[tmpl.id] then
+					table.insert(candidates, tmpl)
+				end
+			end
+			if #candidates == 0 then
+				candidates = pool
+			end
+			local picked = candidates[CanyonGenerator.nextInt(rng, 1, #candidates)]
+			table.insert(active, makeContractFromTemplate(picked, profile))
+		end
 	end
 
 	-- FP4 row 87: guarantee the daily race contract is among the active set
 	-- whenever a zero-progress template contract can be swapped for it, so
 	-- solo players are always funnelled into trying one race. Hand-seeded
-	-- contracts (non-template ids) are never swapped out.
+	-- contracts (non-template ids) are never swapped out. The race contract
+	-- is the stretch tier, so the tier span survives the swap.
 	local hasRace = false
 	for _, c in active do
 		if c.metric == "races_finished" then
@@ -161,36 +337,48 @@ function MetaSystem.ensureActiveContracts(profile: { [string]: any }, seedOffset
 	local allowRaceSwap = ((profile.ContractsCompleted :: number?) or 0) > 0
 		or ((profile.LifetimeRuns :: number?) or 0) > 0
 	if not hasRace and allowRaceSwap then
-		local raceTmpl = nil
-		for _, tmpl in pool do
-			if tmpl.metric == "races_finished" then
-				raceTmpl = tmpl
-				break
-			end
-		end
+		local raceTmpl = templateById(pool, "finish_race_1")
 		if raceTmpl ~= nil then
+			-- FP5 item 227: the race contract is stretch tier, so swap out a
+			-- zero-progress STAMPED stretch slot first (real issued contracts
+			-- are stamped; legacy saves are stamped at repair). Then a
+			-- duplicated-tier slot. The from-end fallback preserves the FP4
+			-- hand-seeded behavior for unstamped contract sets.
+			local tierCounts: { [string]: number } = {}
+			for _, c in active do
+				local t = contractTierOf(c, pool)
+				if t ~= nil then
+					tierCounts[t] = (tierCounts[t] or 0) + 1
+				end
+			end
+			local function isStamped(c: ContractState): boolean
+				return type(c.difficulty) == "string" and c.difficulty ~= ""
+			end
+			local raceSwapped = false
 			for idx = #active, 1, -1 do
 				local c = active[idx]
-				if c.progress == 0 then
-					local isTemplate = false
-					for _, tmpl in pool do
-						if tmpl.id == c.id then
-							isTemplate = true
-							break
-						end
+				if c.progress == 0 and isStamped(c) and contractTierOf(c, pool) == "stretch" then
+					active[idx] = makeContractFromTemplate(raceTmpl, profile)
+					raceSwapped = true
+					break
+				end
+			end
+			if not raceSwapped then
+				for idx = #active, 1, -1 do
+					local c = active[idx]
+					local t = contractTierOf(c, pool)
+					if c.progress == 0 and t ~= nil and (tierCounts[t] or 0) > 1 then
+						active[idx] = makeContractFromTemplate(raceTmpl, profile)
+						raceSwapped = true
+						break
 					end
-					if isTemplate then
-						active[idx] = {
-							id = raceTmpl.id,
-							metric = raceTmpl.metric,
-							target = raceTmpl.target,
-							progress = 0,
-							rewardRubble = contractRewardForTemplate(
-								raceTmpl.rewardRubble,
-								profile
-							),
-							title = raceTmpl.title,
-						}
+				end
+			end
+			if not raceSwapped then
+				for idx = #active, 1, -1 do
+					local c = active[idx]
+					if c.progress == 0 and contractTierOf(c, pool) ~= nil then
+						active[idx] = makeContractFromTemplate(raceTmpl, profile)
 						break
 					end
 				end
@@ -235,6 +423,28 @@ function MetaSystem.applyRunToContracts(
 			if summary.distance >= c.target then
 				c.progress = c.target
 			end
+		elseif metric == "stone_broken" then
+			c.progress += summary.stoneBroken
+		elseif metric == "steel_broken" then
+			c.progress += summary.steelBroken
+		elseif metric == "parts_broken" then
+			c.progress += summary.partsBroken
+		elseif metric == "depots_destroyed" then
+			c.progress += summary.depotsDestroyed
+		elseif metric == "pickups_collected" then
+			c.progress += summary.pickupsCollected
+		elseif metric == "water_towers_destroyed" then
+			c.progress += summary.waterTowersDestroyed or 0
+		elseif metric == "domino_collapses" then
+			c.progress += summary.dominoes or 0
+		elseif metric == "ricochets_performed" then
+			c.progress += summary.ricochetsPerformed or 0
+		elseif metric == "sky_rings_flown" then
+			c.progress += summary.skyRingsFlown or 0
+		elseif metric == "fuel_cells_grabbed" then
+			c.progress += summary.fuelCellsGrabbed or 0
+		elseif metric == "shield_cells_grabbed" then
+			c.progress += summary.shieldCellsGrabbed or 0
 		end
 
 		if c.progress >= c.target then
@@ -295,10 +505,19 @@ function MetaSystem.rerollContract(
 	for _, c in active do
 		usedIds[c.id] = true
 	end
+	local pool = contractPool()
+	local slotTier = contractTierOf(active[slotIndex], pool)
 	local candidates: { any } = {}
-	for _, tmpl in balance.CONTRACTS.TEMPLATES do
-		if not usedIds[tmpl.id] then
+	for _, tmpl in pool do
+		if not usedIds[tmpl.id] and (slotTier == nil or tmpl.difficulty == slotTier) then
 			table.insert(candidates, tmpl)
+		end
+	end
+	if #candidates == 0 then
+		for _, tmpl in pool do
+			if not usedIds[tmpl.id] then
+				table.insert(candidates, tmpl)
+			end
 		end
 	end
 	if #candidates == 0 then
@@ -315,6 +534,7 @@ function MetaSystem.rerollContract(
 		progress = 0,
 		rewardRubble = contractRewardForTemplate(picked.rewardRubble, profile),
 		title = picked.title,
+		difficulty = picked.difficulty,
 	}
 	active[slotIndex] = newContract
 	profile.ContractRerollsUsed = used + 1
@@ -329,11 +549,32 @@ function MetaSystem.claimDailyLogin(
 	day: number,
 	rubble: number,
 	cosmeticId: string?,
+	graceUsed: boolean?,
+	streakReset: boolean?,
 }?)
 	if profile.LastDailyLoginDate == utcDate then
 		return false, "already_claimed_today", nil
 	end
-	local nextDay = ((math.floor((profile.DailyLoginStreak :: number?) or 0)) % 7) + 1
+	-- FP5 item 229: 24-hour grace buffer. Missing ONE calendar day keeps
+	-- the streak running (the claim window is effectively 48h from the
+	-- last claim date); missing more resets the streak to Day 1.
+	local streak = math.floor((profile.DailyLoginStreak :: number?) or 0)
+	local graceUsed = false
+	local streakReset = false
+	local lastDate = profile.LastDailyLoginDate
+	if type(lastDate) == "string" and lastDate ~= "" and streak > 0 then
+		local gap = LiveEvents.daysBetween(lastDate :: string, utcDate)
+		if gap ~= nil and gap > 1 then
+			local graceDays = balance.RETENTION_FP5.LOGIN_GRACE_MISSED_DAYS
+			if gap <= graceDays + 1 then
+				graceUsed = true
+			else
+				streak = 0
+				streakReset = true
+			end
+		end
+	end
+	local nextDay = (streak % 7) + 1
 	local rewardDef = balance.DAILY_LOGIN_REWARDS[nextDay]
 	if rewardDef == nil then
 		return false, "invalid_day", nil
@@ -359,6 +600,8 @@ function MetaSystem.claimDailyLogin(
 			day = nextDay,
 			rubble = rubbleGrant,
 			cosmeticId = rewardDef.cosmeticId,
+			graceUsed = graceUsed,
+			streakReset = streakReset,
 		}
 end
 
@@ -481,6 +724,9 @@ function MetaSystem.tryCondemn(profile: { [string]: any }): (boolean, string, nu
 		profile.OwnedCondemnAuras[auraId] = true
 		profile.CondemnAuraId = auraId
 	end
+	-- FP5 item 187: the Condemn Legend Mastery Skin grants at Lv3+ right now.
+	CosmeticShop.evaluateMasterySkins(profile)
+	CosmeticShop.evaluateCollectionMilestones(profile)
 	-- Reset Rubble and four tracks
 	profile.Rubble = 0
 	profile.TrackLevels = TrackSystem.defaultLevels()
@@ -504,14 +750,18 @@ function MetaSystem.settleCotD(
 	profile: { [string]: any },
 	utcDate: string,
 	summary: RunSummary
-): (boolean, number, number, number)
+): (boolean, number, number, number, number, number, boolean)
 	if not summary.isCotD or summary.nonQualifying then
-		return false, 0, 0, 0
+		return false, 0, 0, 0, 0, 0, false
 	end
 	if profile.CotDDate ~= utcDate then
 		profile.CotDDate = utcDate
 		profile.CotDBestScore = 0
 		profile.CotDBestDistance = 0
+		profile.CotDMedalsClaimed = {}
+	end
+	if type(profile.CotDMedalsClaimed) ~= "table" then
+		profile.CotDMedalsClaimed = {}
 	end
 
 	local runScore = math.floor(summary.damageDealt + summary.distance * 2 + 0.5)
@@ -542,7 +792,68 @@ function MetaSystem.settleCotD(
 		profile.LifetimeRubbleEarned =
 			math.floor((profile.LifetimeRubbleEarned or 0) + thresholdReward)
 	end
-	return true, participationReward + thresholdReward, participationReward, thresholdReward
+
+	-- FP5 item 231: target medals pay once per UTC day as today's best
+	-- crosses each rung (Bronze 1,000m/+150, Silver 2,000m/+400,
+	-- Gold 3,500m/+900 + daily flair). Crossing several rungs in one
+	-- run pays each newly reached medal exactly once.
+	local medalReward = 0
+	local claimedMedals = profile.CotDMedalsClaimed :: { [string]: boolean }
+	for _, medal in balance.COTD_MEDALS do
+		local medalId = medal.id
+		local medalDist = medal.distance
+		local medalRub = medal.rubble
+		if (profile.CotDBestDistance or 0) >= medalDist and claimedMedals[medalId] ~= true then
+			claimedMedals[medalId] = true
+			medalReward += medalRub
+			profile.Rubble = math.floor((profile.Rubble or 0) + medalRub)
+			profile.LifetimeRubbleEarned =
+				math.floor((profile.LifetimeRubbleEarned or 0) + medalRub)
+			if medalId == "gold" then
+				profile.CotDGoldEver = true
+				profile.CotDFlairOwned = true
+			end
+		end
+	end
+
+	-- FP5 item 246: Participation Streak — flying the Daily Course on
+	-- consecutive UTC days builds the streak; day 3 awards the small
+	-- streak badge (+Rubble burst) exactly once per streak.
+	local streakDays = math.floor((profile.CotDStreakDays :: number?) or 0)
+	local lastStreakDate = profile.CotDStreakLastDate
+	if lastStreakDate ~= utcDate then
+		local gap = if type(lastStreakDate) == "string" and lastStreakDate ~= ""
+			then LiveEvents.daysBetween(lastStreakDate :: string, utcDate)
+			else nil
+		if gap == 1 then
+			streakDays += 1
+		else
+			streakDays = 1
+			profile.CotDStreakBadgeAwarded = false
+		end
+		profile.CotDStreakLastDate = utcDate
+		profile.CotDStreakDays = streakDays
+	end
+	local streakBadgeAwarded = false
+	if
+		streakDays >= balance.RETENTION_FP5.COTD_STREAK_BADGE_DAYS
+		and profile.CotDStreakBadgeAwarded ~= true
+	then
+		profile.CotDStreakBadgeAwarded = true
+		streakBadgeAwarded = true
+		local burst = balance.RETENTION_FP5.COTD_STREAK_BADGE_RUBBLE
+		medalReward += burst
+		profile.Rubble = math.floor((profile.Rubble or 0) + burst)
+		profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + burst)
+	end
+
+	return true,
+		participationReward + thresholdReward + medalReward,
+		participationReward,
+		thresholdReward,
+		medalReward,
+		streakDays,
+		streakBadgeAwarded
 end
 
 -- FP4 row 53: FIRST WIN OF THE DAY. The first Race win or Daily Course run
@@ -588,17 +899,26 @@ function MetaSystem.applyRunSummary(
 	allUpgradesMaxed: boolean,
 	newMilestones: { MilestoneUnlock },
 	contractStreakBonus: number,
+	-- FP5 item 201: true exactly once, when this settle is Run 3.
+	starterPackPopup: boolean,
+	-- FP5 Section 10 settlement extras (items 228/231/236/246).
+	cotdMedalReward: number,
+	cotdStreakDays: number,
+	weeklyMegaCompleted: boolean,
+	weeklyMegaReward: number,
+	weeklyMegaCosmeticId: string?,
+	newBadges: { Retention.BadgeDef },
 }
-	-- Compute recent average BEFORE pushing this run's payout
+	-- FP5 item 203: recent average is the last 5 runs, computed BEFORE
+	-- this payout is pushed (CurrencyFormat owns the rolling rule).
 	local recent = profile.RecentRunPayouts
-	local recentAvg = 0
-	if type(recent) == "table" and #recent > 0 then
-		local sum = 0
-		for _, v in recent do
-			sum += v
+	local recentSnapshot: { number } = {}
+	if type(recent) == "table" then
+		for _, v in recent :: { number } do
+			table.insert(recentSnapshot, v)
 		end
-		recentAvg = sum / #recent
 	end
+	local recentAvg = CurrencyFormat.recentRunAverage5(recentSnapshot)
 
 	-- Credit Rubble & lifetime stats
 	profile.Rubble = math.floor((profile.Rubble or 0) + summary.finalRubble)
@@ -606,10 +926,15 @@ function MetaSystem.applyRunSummary(
 		math.floor((profile.LifetimeRubbleEarned or 0) + summary.finalRubble)
 	profile.LifetimeDamageDealt =
 		math.floor((profile.LifetimeDamageDealt or 0) + summary.damageDealt)
+	profile.LifetimeDistanceMeters =
+		math.floor((profile.LifetimeDistanceMeters or 0) + (summary.distance or 0))
 	profile.LifetimePartsBroken =
 		math.floor((profile.LifetimePartsBroken or 0) + summary.partsBroken)
 	profile.LifetimeCoresDestroyed =
 		math.floor((profile.LifetimeCoresDestroyed or 0) + (summary.coresDestroyed or 0))
+	-- FP5 item 187: lifetime glass total feeds the Glass Breaker mastery.
+	profile.LifetimeGlassBroken =
+		math.floor(((profile.LifetimeGlassBroken :: number?) or 0) + (summary.glassBroken or 0))
 	-- FP4 row 209: lifetime best Destruction Chain (Badges tab source).
 	local bestChain = math.floor((profile.LifetimeBestChainMultiplier :: number?) or 0)
 	profile.LifetimeBestChainMultiplier =
@@ -646,12 +971,48 @@ function MetaSystem.applyRunSummary(
 		end
 	end
 
+	-- FP5 item 240: Personal Records (normal qualifying runs only):
+	-- per-theme best distances from the run's theme attribution, the
+	-- longest continuous 5x Chain stint, and the fastest 1,000m split.
+	if not summary.nonQualifying and not summary.isCotD then
+		if type(summary.distanceByTheme) == "table" then
+			if type(profile.ThemeBestDistances) ~= "table" then
+				profile.ThemeBestDistances = {}
+			end
+			local themeBests = profile.ThemeBestDistances :: { [string]: number }
+			for themeId, dist in summary.distanceByTheme :: { [string]: number } do
+				if type(themeId) == "string" and type(dist) == "number" and dist == dist then
+					local prev = themeBests[themeId] or 0
+					if dist > prev then
+						themeBests[themeId] = math.floor(dist)
+					end
+				end
+			end
+		end
+		local fiveX = summary.longestFiveXChainSeconds or 0
+		if fiveX > (profile.LongestFiveXChainSeconds or 0) then
+			profile.LongestFiveXChainSeconds = fiveX
+		end
+		local split = summary.fastest1000mSplitSeconds or 0
+		if split > 0 then
+			local prevSplit = (profile.Fastest1000mSplitSeconds :: number?) or 0
+			if prevSplit == 0 or split < prevSplit then
+				profile.Fastest1000mSplitSeconds = split
+			end
+		end
+	end
+
 	local cotdReward = 0
 	local cotdParticipation = 0
+	local cotdMedalReward = 0
+	local cotdStreakDays = 0
 	if summary.isCotD then
-		local _, _, partReward, thresholdReward = MetaSystem.settleCotD(profile, utcDate, summary)
+		local _, _, partReward, thresholdReward, medalReward, streakDays =
+			MetaSystem.settleCotD(profile, utcDate, summary)
 		cotdReward = thresholdReward
 		cotdParticipation = partReward
+		cotdMedalReward = medalReward or 0
+		cotdStreakDays = streakDays or 0
 	end
 
 	-- FP4 row 53: first Daily Course run of the day doubles its payout
@@ -663,23 +1024,26 @@ function MetaSystem.applyRunSummary(
 	end
 
 	local completions, streakBonus = MetaSystem.applyRunToContracts(profile, summary)
+	-- FP5 item 228: Weekly Mega-Contract progress rides every settle.
+	local megaDone, megaReward, megaCosmeticId =
+		MetaSystem.applyWeeklyMegaContract(profile, summary, utcDate)
 	local newMilestones = MetaSystem.evaluateMilestones(profile)
+	-- FP5 items 180/187: free Mastery Skins + collection milestone rewards
+	-- evaluate at every settle so grants land the moment metrics are met.
+	CosmeticShop.evaluateMasterySkins(profile)
+	CosmeticShop.evaluateCollectionMilestones(profile)
+	-- FP5 item 236: native badge evaluation at every settle.
+	local newBadges = MetaSystem.evaluateRetentionBadges(profile)
 
-	-- Conditional "2x This Run" impulse offer (v2.3 Row 229; Fix Pass 4 row 9:
-	-- any genuine new PB after Run 1 qualifies, OR >= 1.5x recent average)
-	local offer2x = false
-	if summary.finalRubble >= 100 then
-		if
-			(isNewPB and (profile.LifetimeRuns or 0) >= 2)
-			or (
-				recentAvg > 0
-				and summary.finalRubble
-					>= recentAvg * balance.IMPULSE_2X_THIS_RUN.RECENT_AVG_THRESHOLD_MULT
-			)
-		then
-			offer2x = true
-		end
-	end
+	-- Conditional "2x This Run" impulse offer (FP5 item 203: ONLY a new
+	-- PB after Run 1, or >1.5x the 5-run rolling average; >=100 RBL floor retained).
+	local offer2x = CurrencyFormat.shouldOffer2xThisRun(
+		isNewPB,
+		profile.LifetimeRuns or 0,
+		summary.finalRubble,
+		recentSnapshot
+	)
+	local _ = recentAvg
 
 	local purchasable = MetaSystem.hasPurchasableUpgrade(profile)
 
@@ -696,6 +1060,16 @@ function MetaSystem.applyRunSummary(
 		allUpgradesMaxed = not purchasable,
 		newMilestones = newMilestones,
 		contractStreakBonus = streakBonus,
+		starterPackPopup = CurrencyFormat.shouldTriggerStarterPackPopup(
+			profile.LifetimeRuns or 0,
+			profile.StarterPackClaimed == true
+		),
+		cotdMedalReward = cotdMedalReward,
+		cotdStreakDays = cotdStreakDays,
+		weeklyMegaCompleted = megaDone,
+		weeklyMegaReward = megaReward,
+		weeklyMegaCosmeticId = megaCosmeticId,
+		newBadges = newBadges,
 	}
 end
 
@@ -705,7 +1079,7 @@ end
 -- 3. On Course of the Day: #10 and #1 daily distance markers
 function MetaSystem.buildDistanceGates(
 	profile: { [string]: any },
-	hubLeaders: { { userId: number, name: string, bestDistance: number } },
+	hubLeaders: { HubLeaderEntry },
 	isCotD: boolean,
 	cotdTop10Distance: number?,
 	cotdTop1Distance: number?
@@ -715,12 +1089,20 @@ function MetaSystem.buildDistanceGates(
 	if not isCotD then
 		local pb = (profile.BestDistance :: number?) or 0
 		if pb >= 100 then
+			-- FP5 item 179: your PB gate flies YOUR equipped gate style.
+			local pbStyle = if type(profile.EquippedGateStyle) == "string"
+				then profile.EquippedGateStyle :: string
+				else ""
 			table.insert(gates, {
 				id = "gate_pb",
 				kind = "personal_best",
 				label = string.format("YOUR BEST — %dm", math.floor(pb)),
 				distance = pb,
 				ownerUserId = nil,
+				gateStyleId = if pbStyle ~= ""
+						and CosmeticShop.isOwned(profile, "gate_style", pbStyle)
+					then pbStyle
+					else nil,
 			})
 		end
 		for idx, leader in hubLeaders do
@@ -735,6 +1117,8 @@ function MetaSystem.buildDistanceGates(
 					),
 					distance = leader.bestDistance,
 					ownerUserId = leader.userId,
+					-- FP5 item 179: hub-leader gates wear THEIR owner's style.
+					gateStyleId = leader.gateStyleId,
 				})
 			end
 		end
@@ -787,16 +1171,69 @@ end
 -- Redeem code processor (idempotent per code).
 function MetaSystem.tryRedeemCode(
 	profile: { [string]: any },
-	rawCode: string
+	rawCode: string,
+	-- FP5 item 248 (optional, backward compatible): UTC date for expiry
+	-- checks and the GameCore-owned global redemption counter table.
+	utcDate: string?,
+	globalCounts: { [string]: number }?
 ): (boolean, string, number)
 	if type(rawCode) ~= "string" then
 		return false, "invalid_code", 0
 	end
 	local stripped = string.gsub(rawCode, "%s+", "")
 	local code = string.upper(stripped)
+	-- FP5 item 216: Creator Code slot. With no partner configured the
+	-- honest answer is Coming Soon; a configured partner grants once.
+	local creator = balance.CREATOR_CODE
+	if code == creator.CODE then
+		if type(creator.activeCreator) ~= "string" or creator.activeCreator == "" then
+			return false, "creator_partner_coming_soon", 0
+		end
+		if type(profile.RedeemedCodes) ~= "table" then
+			profile.RedeemedCodes = {}
+		end
+		local creatorKey = "CREATOR:" .. creator.activeCreator
+		if profile.RedeemedCodes[creatorKey] == true then
+			return false, "already_redeemed", 0
+		end
+		profile.RedeemedCodes[creatorKey] = true
+		profile.SupportedCreator = creator.activeCreator
+		local creatorRubble = creator.RUBBLE or 0
+		profile.Rubble = math.floor((profile.Rubble or 0) + creatorRubble)
+		profile.LifetimeRubbleEarned =
+			math.floor((profile.LifetimeRubbleEarned or 0) + creatorRubble)
+		return true, "ok", creatorRubble
+	end
+	-- Item 238: the Like-Goal code unlocks only once the like goal is
+	-- reached (server-stamped flag); it never gates gameplay itself.
+	if code == balance.RETENTION_FP5.LIKE_GOAL.REWARD_CODE then
+		if profile.LikeGoalReached ~= true then
+			return false, "like_goal_not_reached", 0
+		end
+	end
 	local def = balance.REDEEM_CODES[code]
 	if def == nil then
 		return false, "unknown_code", 0
+	end
+	-- Item 248: expiry (string ISO dates compare lexicographically).
+	local expiresAt = def.expiresAt
+	if
+		type(expiresAt) == "string"
+		and expiresAt ~= ""
+		and type(utcDate) == "string"
+		and utcDate > expiresAt
+	then
+		return false, "code_expired", 0
+	end
+	-- Item 248: global redemption cap (0/nil = unlimited).
+	local maxRedemptions = def.maxRedemptions
+	if
+		type(maxRedemptions) == "number"
+		and maxRedemptions > 0
+		and type(globalCounts) == "table"
+		and (globalCounts[code] or 0) >= maxRedemptions
+	then
+		return false, "max_redemptions_reached", 0
 	end
 	if type(profile.RedeemedCodes) ~= "table" then
 		profile.RedeemedCodes = {}
@@ -805,14 +1242,15 @@ function MetaSystem.tryRedeemCode(
 		return false, "already_redeemed", 0
 	end
 	profile.RedeemedCodes[code] = true
+	if type(globalCounts) == "table" then
+		globalCounts[code] = (globalCounts[code] or 0) + 1
+	end
 	local rubble = def.rubble or 0
 	profile.Rubble = math.floor((profile.Rubble or 0) + rubble)
 	profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + rubble)
-	if def.cosmeticSlot == "trail" and type(def.cosmeticId) == "string" then
-		if type(profile.OwnedTrails) ~= "table" then
-			profile.OwnedTrails = {}
-		end
-		profile.OwnedTrails[def.cosmeticId] = true
+	-- Item 248: cosmetic codes grant in ANY slot (skin/trail/fx/decal/...).
+	if type(def.cosmeticSlot) == "string" and type(def.cosmeticId) == "string" then
+		grantCosmeticBySlot(profile, def.cosmeticSlot :: string, def.cosmeticId :: string)
 	end
 	return true, "ok", rubble
 end
@@ -1023,6 +1461,152 @@ function MetaSystem.computeRaceStreakBonus(
 	)
 	local bonus = math.floor(math.max(0, baseRubble) * mult + 0.5)
 	return bonus, streak
+end
+
+--------------------------------------------------------------------------------
+-- FP5 Section 10 profile grants (items 228/233/235/236/237/247)
+--------------------------------------------------------------------------------
+
+-- Item 236: evaluate the 10 native badge defs (+ streak badge) against the
+-- profile; records newly earned ids and returns those defs so GameServer
+-- can call BadgeService:AwardBadge (only ever when badgeId > 0).
+function MetaSystem.evaluateRetentionBadges(profile: { [string]: any }): { Retention.BadgeDef }
+	if type(profile.AwardedBadges) ~= "table" then
+		profile.AwardedBadges = {}
+	end
+	local awarded = profile.AwardedBadges :: { [string]: boolean }
+	local newly: { Retention.BadgeDef } = {}
+	for _, def in Retention.badgeDefinitions() do
+		if not awarded[def.id] and Retention.badgeEarned(profile, def.id) then
+			awarded[def.id] = true
+			table.insert(newly, def)
+		end
+	end
+	return newly
+end
+
+-- Item 228: Weekly Mega-Contract. Parts broken accumulate per UTC week;
+-- crossing the target pays the huge burst (tier-scaled once, capped by
+-- the same scale as contracts) plus the first unowned exclusive crate
+-- cosmetic. Exactly once per week.
+function MetaSystem.applyWeeklyMegaContract(
+	profile: { [string]: any },
+	summary: RunSummary,
+	utcDate: string
+): (boolean, number, string?)
+	local def = balance.RETENTION_FP5.WEEKLY_MEGA
+	local weekKey = LiveEvents.weekKeyForDate(utcDate)
+	if profile.WeeklyMegaWeek ~= weekKey then
+		profile.WeeklyMegaWeek = weekKey
+		profile.WeeklyMegaProgress = 0
+		profile.WeeklyMegaClaimed = false
+	end
+	if profile.WeeklyMegaClaimed == true then
+		return false, 0, nil
+	end
+	local progress = math.floor((profile.WeeklyMegaProgress :: number?) or 0)
+		+ math.floor(summary.partsBroken or 0)
+	profile.WeeklyMegaProgress = progress
+	if progress < def.TARGET then
+		return false, 0, nil
+	end
+	profile.WeeklyMegaClaimed = true
+	local payout =
+		math.floor(def.REWARD_RUBBLE * MetaSystem.computeProgressionTierScale(profile) + 0.5)
+	profile.Rubble = math.floor((profile.Rubble or 0) + payout)
+	profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
+	local grantedId: string? = nil
+	for _, grant in def.CRATE_POOL do
+		local ownedKey = CosmeticShop.ownedKeyForSlot(grant.slot)
+		local owned = if ownedKey ~= nil then profile[ownedKey] else nil
+		if type(owned) ~= "table" or owned[grant.id] ~= true then
+			grantCosmeticBySlot(profile, grant.slot, grant.id)
+			grantedId = grant.id
+			break
+		end
+	end
+	return true, payout, grantedId
+end
+
+-- Item 233: Comeback Welcome Bonus. Returning after 3+ days sets the
+-- free 10-minute 2x boost (Temp2xBoostExpiresAt, the shared boost clock).
+function MetaSystem.claimComebackBonus(
+	profile: { [string]: any },
+	nowEpoch: number
+): (boolean, number)
+	local lastSeen = math.floor((profile.LastSeenEpoch :: number?) or 0)
+	if lastSeen <= 0 then
+		return false, 0
+	end
+	local absence = nowEpoch - lastSeen
+	if absence < balance.RETENTION_FP5.COMEBACK.MIN_ABSENCE_SECONDS then
+		return false, 0
+	end
+	if math.floor((profile.LifetimeRuns :: number?) or 0) < 1 then
+		return false, 0
+	end
+	local expiresAt = nowEpoch + balance.RETENTION_FP5.COMEBACK.BOOST_SECONDS
+	local current = math.floor((profile.Temp2xBoostExpiresAt :: number?) or 0)
+	if expiresAt > current then
+		profile.Temp2xBoostExpiresAt = expiresAt
+	end
+	return true, expiresAt
+end
+
+-- Join/leave stamp: anchors the comeback gap and the friend-beat baseline.
+function MetaSystem.stampLastSeen(profile: { [string]: any }, nowEpoch: number)
+	profile.LastSeenEpoch = math.floor(nowEpoch)
+	profile.LastSeenBestDistance = math.floor((profile.BestDistance :: number?) or 0)
+end
+
+-- Item 235: What's New gift — pays once per version bump, then the card
+-- never shows again for that version.
+function MetaSystem.claimWhatsNewGift(profile: { [string]: any }): (boolean, string, number)
+	local def = balance.RETENTION_FP5.WHATS_NEW
+	if profile.WhatsNewSeenVersion == def.VERSION then
+		return false, "already_claimed", 0
+	end
+	profile.WhatsNewSeenVersion = def.VERSION
+	profile.Rubble = math.floor((profile.Rubble or 0) + def.GIFT_RUBBLE)
+	profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + def.GIFT_RUBBLE)
+	return true, "ok", def.GIFT_RUBBLE
+end
+
+-- Item 237: Group Member Perk — the free "Railside Studio" nose-art decal
+-- for verified group members (membership is checked server-side in
+-- GameServer and passed in; clients can never self-grant).
+function MetaSystem.claimGroupPerk(profile: { [string]: any }, isMember: boolean): (boolean, string)
+	if isMember ~= true then
+		return false, "not_a_group_member"
+	end
+	if profile.GroupPerkClaimed == true then
+		return false, "already_claimed"
+	end
+	profile.GroupPerkClaimed = true
+	grantCosmeticBySlot(profile, "decal", balance.RETENTION_FP5.GROUP_PERK.DECAL_ID)
+	return true, "ok"
+end
+
+-- Item 247: record a pending friend-beat toast (delivered once by
+-- GameServer on join, then cleared so it never repeats).
+function MetaSystem.markFriendBeat(
+	profile: { [string]: any },
+	friendUserId: number,
+	friendName: string,
+	friendBestDistance: number
+): boolean
+	local toast = Retention.friendBeatToast(profile, friendName, friendBestDistance)
+	if toast == nil then
+		return false
+	end
+	profile.PendingFriendBeatToast = toast
+	profile.FriendBeatNotifiedBest = math.floor(friendBestDistance)
+	profile.FriendBeatNotifiedUserId = math.floor(friendUserId)
+	return true
+end
+
+function MetaSystem.clearPendingFriendBeat(profile: { [string]: any })
+	profile.PendingFriendBeatToast = ""
 end
 
 return MetaSystem

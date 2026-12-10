@@ -333,12 +333,12 @@ return {
 			)
 			assertEq(
 				HubLayout.condemnButtonLabel(false, 0.43),
-				"🔒 CONDEMN 43%",
+				"🔒 PRESTIGE 43%",
 				"locked condemn shows % fill"
 			)
 			assertEq(
 				HubLayout.condemnButtonLabel(true, 1),
-				"★ CONDEMN READY!",
+				"★ PRESTIGE READY! +25% RBL",
 				"ready condemn pops gold"
 			)
 			local hub = readSrc("src/client/ui/HubSurface.lua")
@@ -362,7 +362,7 @@ return {
 				"takeoff accelerates upward"
 			)
 			assertNear(
-				HubLayout.takeoffHeightAt(1.2),
+				HubLayout.takeoffHeightAt(2.0), -- FP5 item 151: streak peaks at the 2s mark
 				55,
 				0.0001,
 				"takeoff profile peaks at duration end"

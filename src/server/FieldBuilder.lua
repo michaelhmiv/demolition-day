@@ -21,6 +21,9 @@ local LaneLayout = require(game:GetService("ReplicatedStorage").Shared.LaneLayou
 local MetaSystem = require(game:GetService("ReplicatedStorage").Shared.MetaSystem)
 local TrackSystem = require(game:GetService("ReplicatedStorage").Shared.TrackSystem)
 local PickupJuice = require(game:GetService("ReplicatedStorage").Shared.PickupJuice)
+local DestructionPhysics = require(game:GetService("ReplicatedStorage").Shared.DestructionPhysics)
+local CosmeticShop = require(game:GetService("ReplicatedStorage").Shared.CosmeticShop)
+local MobilePerf = require(game:GetService("ReplicatedStorage").Shared.MobilePerf)
 
 type SegmentPlan = CanyonGenerator.SegmentPlan
 type FieldPartSpec = DamageModel.FieldPartSpec
@@ -37,6 +40,10 @@ local exteriorPool: { [string]: { Part } } = {}
 export type UnanchorEntry = {
 	part: BasePart,
 	knockback: Vector3,
+	-- FP5 item 56: support-snap hang (os.clock deadline before waking).
+	delayUntil: number?,
+	-- FP5 item 75: deterministic collapse spin captured at break time.
+	spin: Vector3?,
 }
 
 export type BuiltCourse = {
@@ -49,6 +56,8 @@ export type BuiltCourse = {
 	-- FP4 row 305: GRAPHICS LOW debris cap for this course (set via intent).
 	lowDebrisMode: boolean?,
 	unanchorQueue: { UnanchorEntry },
+	-- FP5 items 59/72: live debris tracked for shockwave pushes + drag.
+	activeDebris: { BasePart }?,
 	destroyed: boolean,
 }
 
@@ -233,6 +242,7 @@ function FieldBuilder.createCourseContainer(
 		return nil
 	end
 	FieldBuilder.ensureCollisionGroups()
+	FieldBuilder.prewarmSegmentPool()
 	FieldBuilder.clearCourse(courseIndex)
 
 	local folder = Instance.new("Folder")
@@ -249,8 +259,62 @@ function FieldBuilder.createCourseContainer(
 		pickupsByKey = {},
 		awakeCount = 0,
 		unanchorQueue = {},
+		activeDebris = {},
 		destroyed = false,
 	}
+end
+
+-- FP5 items 251-253: SegmentPool. Pooled scenery parts are pre-warmed
+-- at join/course creation and parked at (0, -10000, 0) inside one stable
+-- pool folder instead of toggling Parent = nil / Parent = workspace, so
+-- the replication/render tree never rebuilds for recycled scenery.
+local poolFolderCache: Folder? = nil
+
+local function segmentPoolFolder(): Folder
+	if poolFolderCache ~= nil and poolFolderCache.Parent == Workspace then
+		return poolFolderCache :: Folder
+	end
+	local existing = Workspace:FindFirstChild("SegmentPool")
+	if existing ~= nil and existing:IsA("Folder") then
+		poolFolderCache = existing
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "SegmentPool"
+	folder.Parent = Workspace
+	poolFolderCache = folder
+	return folder
+end
+
+local function parkedCFrame(): CFrame
+	local park = MobilePerf.parkPosition()
+	return CFrame.new(park[1], park[2], park[3])
+end
+
+function FieldBuilder.prewarmSegmentPool()
+	local folder = segmentPoolFolder()
+	local parkCF = parkedCFrame()
+	for poolKey, wantCount in MobilePerf.SEGMENT_POOL_PREWARM do
+		local bucket = exteriorPool[poolKey]
+		if bucket == nil then
+			bucket = {}
+			exteriorPool[poolKey] = bucket
+		end
+		while #bucket < wantCount do
+			local part = Instance.new("Part")
+			part.Name = "PoolPart_" .. poolKey
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.CastShadow = false
+			part.Transparency = 1
+			part.CFrame = parkCF
+			part:SetAttribute("PoolKey", poolKey)
+			part.Parent = folder
+			table.insert(bucket, part)
+		end
+	end
 end
 
 local function makeDecorPart(
@@ -321,6 +385,16 @@ local function acquireExteriorPart(
 	part.CanQuery = false
 	part.CastShadow = false
 	part.Transparency = 0
+	-- FP5 items 258/259: MeshParts get Box collision fidelity (Hull only
+	-- exists for complex rocket meshes in RocketVisuals); distant pooled
+	-- scenery also drops to Performance render fidelity. Primitive Parts
+	-- (all current scenery) are already CanCollide=false non-physics.
+	if part:IsA("MeshPart") then
+		part.CollisionFidelity = Enum.CollisionFidelity.Box
+		part.RenderFidelity = if MobilePerf.isDistantPoolKey(poolKey)
+			then Enum.RenderFidelity.Performance
+			else Enum.RenderFidelity.Automatic
+	end
 	part.Shape = shape or Enum.PartType.Block
 	part.Size = size
 	part.CFrame = cf
@@ -335,6 +409,13 @@ end
 local function recycleExteriorFolder(segFolder: Folder)
 	-- Row 274: road slabs, dashes, sidewalks and exterior scenery are all
 	-- pooled by PoolKey and recycled here instead of being destroyed.
+	-- FP5 items 252/253: survivors are reparented once into the stable
+	-- SegmentPool folder and parked at (0, -10000, 0) with one batched
+	-- Workspace:BulkMoveTo instead of Parent = nil toggles.
+	local poolFolder = segmentPoolFolder()
+	local parkCF = parkedCFrame()
+	local toPark: { Part } = table.create(16)
+	local parkCFs: { CFrame } = table.create(16)
 	for _, child in segFolder:GetDescendants() do
 		if child:IsA("Part") and child:GetAttribute("PoolKey") ~= nil then
 			local key = tostring(child:GetAttribute("PoolKey") or "generic")
@@ -344,8 +425,20 @@ local function recycleExteriorFolder(segFolder: Folder)
 				exteriorPool[key] = bucket
 			end
 			if #bucket < 48 then
-				child.Parent = nil
+				child.Parent = poolFolder
 				table.insert(bucket, child)
+				table.insert(toPark, child)
+				table.insert(parkCFs, parkCF)
+			end
+		end
+	end
+	if #toPark > 0 then
+		local moved = pcall(function()
+			Workspace:BulkMoveTo(toPark, parkCFs)
+		end)
+		if not moved then
+			for _, part in toPark do
+				part.CFrame = parkCF
 			end
 		end
 	end
@@ -446,7 +539,12 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	local segLen = balance.SEGMENT_LENGTH_STUDS
 	local zMid = -(plan.distanceStart + segLen * 0.5)
 	local floorWorld = LaneLayout.toWorld(courseIndex, { 0, 0.05, zMid })
-	local fx, fy, fz = floorWorld[1], floorWorld[2], floorWorld[3]
+	local fx, fz = floorWorld[1], floorWorld[3]
+	-- FP5 items 87/88: theme corridor road width + gentle road elevation
+	-- undulation (0..1.2 studs; grounded structures never float).
+	local elevOff = plan.elevationOffset
+	local fy = floorWorld[2] + elevOff
+	local roadHalf = Landscape.roadHalfWidthForTheme(plan.themeId)
 
 	-- Row 272/261: theme-specific road surface, edge stripes, lane dashes
 	-- and crosswalk, plus worn grain patches and a crisp painted distance
@@ -455,7 +553,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 	local road = acquireExteriorPart(
 		"road",
 		"RoadSlab",
-		Vector3.new(56, 0.3, segLen),
+		Vector3.new(roadHalf * 2, 0.3, segLen),
 		CFrame.new(fx, fy, fz),
 		rgbColor(roadDef.roadRgb),
 		materialEnumFromName(roadDef.materialName),
@@ -509,7 +607,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"edge",
 			if side < 0 then "EdgeStripeL" else "EdgeStripeR",
 			Vector3.new(1.1, 0.34, segLen),
-			CFrame.new(fx + side * 27.2, fy + 0.1, fz),
+			CFrame.new(fx + side * (roadHalf - 0.8), fy + 0.1, fz),
 			rgbColor(roadDef.edgeRgb),
 			Enum.Material.SmoothPlastic,
 			segFolder
@@ -519,7 +617,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"curb",
 			if side < 0 then "CurbL" else "CurbR",
 			Vector3.new(1.6, 0.85, segLen),
-			CFrame.new(fx + side * 28.6, fy + 0.3, fz),
+			CFrame.new(fx + side * (roadHalf + 1.4), fy + 0.3, fz),
 			Color3.fromRGB(198, 202, 208),
 			Enum.Material.Concrete,
 			segFolder
@@ -528,7 +626,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"sidewalk",
 			if side < 0 then "SidewalkL" else "SidewalkR",
 			Vector3.new(16, 0.5, segLen),
-			CFrame.new(fx + side * 36, fy + 0.1, fz),
+			CFrame.new(fx + side * (roadHalf + 8), fy + 0.1, fz),
 			if plan.themeId == "construction"
 				then Color3.fromRGB(150, 138, 118)
 				else Color3.fromRGB(122, 126, 134),
@@ -540,7 +638,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"streetlamp",
 			if side < 0 then "StreetLampL" else "StreetLampR",
 			Vector3.new(0.7, 13, 0.7),
-			CFrame.new(fx + side * 31, 6.5, fz - 12),
+			CFrame.new(fx + side * (roadHalf + 3), 6.5 + elevOff, fz - 12),
 			Color3.fromRGB(68, 76, 88),
 			Enum.Material.Metal,
 			segFolder
@@ -549,7 +647,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"lamp_glow",
 			if side < 0 then "LampGlowL" else "LampGlowR",
 			Vector3.new(2.2, 0.8, 1.4),
-			CFrame.new(fx + side * 29.8, 13.2, fz - 12),
+			CFrame.new(fx + side * (roadHalf + 1.8), 13.2 + elevOff, fz - 12),
 			Color3.fromRGB(255, 228, 150),
 			Enum.Material.Neon,
 			segFolder
@@ -601,7 +699,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"parked_car",
 		"ParkedCarBody",
 		Vector3.new(4.2, 1.8, 8.2),
-		CFrame.new(fx + carSide * 24.5, 1.2, fz + 8),
+		CFrame.new(fx + carSide * (roadHalf - 3.5), 1.2 + elevOff, fz + 8),
 		carColor,
 		Enum.Material.SmoothPlastic,
 		segFolder
@@ -610,7 +708,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"parked_car_cabin",
 		"ParkedCarCabin",
 		Vector3.new(3.6, 1.3, 4.2),
-		CFrame.new(fx + carSide * 24.5, 2.7, fz + 8.4),
+		CFrame.new(fx + carSide * (roadHalf - 3.5), 2.7 + elevOff, fz + 8.4),
 		Color3.fromRGB(168, 214, 242),
 		Enum.Material.Glass,
 		segFolder
@@ -622,7 +720,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"fire_hydrant",
 		"FireHydrant",
 		Vector3.new(1.5, 3.0, 1.5),
-		CFrame.new(fx + dressSide * 30.5, 1.5, fz - 20),
+		CFrame.new(fx + dressSide * (roadHalf + 2.5), 1.5 + elevOff, fz - 20),
 		Color3.fromRGB(220, 44, 44),
 		Enum.Material.Metal,
 		segFolder
@@ -632,7 +730,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 		"fire_hydrant",
 		"FireHydrantTop",
 		Vector3.new(2.0, 0.9, 2.0),
-		CFrame.new(fx + dressSide * 30.5, 3.4, fz - 20),
+		CFrame.new(fx + dressSide * (roadHalf + 2.5), 3.4 + elevOff, fz - 20),
 		Color3.fromRGB(250, 204, 21),
 		Enum.Material.Metal,
 		segFolder
@@ -643,7 +741,7 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"traffic_cone",
 			"TrafficCone",
 			Vector3.new(1.7, 2.2, 1.7),
-			CFrame.new(fx - dressSide * 26, 1.1, fz + coneOff),
+			CFrame.new(fx - dressSide * (roadHalf - 2), 1.1 + elevOff, fz + coneOff),
 			Color3.fromRGB(232, 98, 24),
 			Enum.Material.SmoothPlastic,
 			segFolder
@@ -653,12 +751,372 @@ local function buildCanyonDressing(segFolder: Folder, courseIndex: number, plan:
 			"traffic_cone",
 			"TrafficConeBand",
 			Vector3.new(1.85, 0.7, 1.85),
-			CFrame.new(fx - dressSide * 26, 1.5, fz + coneOff),
+			CFrame.new(fx - dressSide * (roadHalf - 2), 1.5 + elevOff, fz + coneOff),
 			Color3.fromRGB(245, 247, 250),
 			Enum.Material.SmoothPlastic,
 			segFolder
 		)
 		coneBand.Shape = Enum.PartType.Cylinder
+	end
+
+	-- FP5 items 93/94/95/100: painted landmark chevrons, Rubble
+	-- Mileposts, per-theme roadside props and the distant landmark
+	-- silhouette. All non-colliding dressing under the segment folder.
+	if Landscape.chevronForSegment(plan.segmentIndex) then
+		for chevIdx, chevZOff in { 16, 0, -16 } do
+			for _, armSide in { -1, 1 } do
+				makeDecorPart(
+					"LandmarkChevron_" .. tostring(chevIdx) .. "_" .. tostring(armSide),
+					Vector3.new(7, 0.36, 1.6),
+					CFrame.new(fx + armSide * 2.6, fy + 0.3, fz + chevZOff + 1.4)
+						* CFrame.Angles(0, armSide * -0.7, 0),
+					Color3.fromRGB(250, 204, 21),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		local chevSlab = makeDecorPart(
+			"LandmarkChevronText",
+			Vector3.new(38, 0.36, 6),
+			CFrame.new(fx, fy + 0.3, fz + 8),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		local chevGui = Instance.new("SurfaceGui")
+		chevGui.Name = "LandmarkChevronGui"
+		chevGui.Face = Enum.NormalId.Top
+		chevGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		chevGui.PixelsPerStud = 12
+		chevGui.Parent = chevSlab
+		local chevLbl = Instance.new("TextLabel")
+		chevLbl.Size = UDim2.fromScale(1, 1)
+		chevLbl.BackgroundTransparency = 1
+		chevLbl.Font = Enum.Font.FredokaOne
+		chevLbl.Text = ">>> LANDMARK AHEAD >>>"
+		chevLbl.TextColor3 = Color3.fromRGB(16, 20, 28)
+		chevLbl.TextScaled = true
+		chevLbl.Parent = chevGui
+	end
+
+	local milepostMark = Landscape.milepostForSegment(plan.distanceStart, plan.distanceEnd)
+	if milepostMark ~= nil then
+		local postX = fx + roadHalf + 2
+		makeDecorPart(
+			"MilepostPost",
+			Vector3.new(0.7, 4, 0.7),
+			CFrame.new(postX, fy + 2, fz - 10),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		local board = makeDecorPart(
+			"MilepostSign",
+			Vector3.new(4, 2.4, 0.35),
+			CFrame.new(postX, fy + 4.6, fz - 10),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local mGui = Instance.new("SurfaceGui")
+			mGui.Name = "MilepostGui"
+			mGui.Face = face
+			mGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			mGui.PixelsPerStud = 14
+			mGui.Parent = board
+			local mLbl = Instance.new("TextLabel")
+			mLbl.Size = UDim2.fromScale(1, 1)
+			mLbl.BackgroundTransparency = 1
+			mLbl.Font = Enum.Font.FredokaOne
+			mLbl.Text = string.format("%dm", milepostMark)
+			mLbl.TextColor3 = Color3.fromRGB(16, 20, 28)
+			mLbl.TextScaled = true
+			mLbl.Parent = mGui
+		end
+	end
+
+	-- Item 95: each theme stretch gets distinct roadside props.
+	if plan.themeId == "suburbia" then
+		local mbX = fx - dressSide * (roadHalf + 3.2)
+		makeDecorPart(
+			"MailboxPost",
+			Vector3.new(0.7, 3, 0.7),
+			CFrame.new(mbX, fy + 1.5, fz - 14),
+			Color3.fromRGB(110, 82, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		makeDecorPart(
+			"MailboxBox",
+			Vector3.new(2.2, 1.8, 3),
+			CFrame.new(mbX, fy + 3.9, fz - 14),
+			Color3.fromRGB(54, 96, 180),
+			Enum.Material.Metal,
+			segFolder
+		)
+	elseif plan.themeId == "main_street" then
+		local benchX = fx + dressSide * (roadHalf + 3)
+		makeDecorPart(
+			"BenchSeat",
+			Vector3.new(6, 0.5, 1.8),
+			CFrame.new(benchX, fy + 1.6, fz + 10),
+			Color3.fromRGB(146, 96, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		makeDecorPart(
+			"BenchBack",
+			Vector3.new(6, 1.6, 0.4),
+			CFrame.new(benchX, fy + 2.8, fz + 10.9),
+			Color3.fromRGB(146, 96, 58),
+			Enum.Material.Wood,
+			segFolder
+		)
+		for _, legOff in { -2.4, 2.4 } do
+			makeDecorPart(
+				"BenchLeg",
+				Vector3.new(0.5, 1.6, 1.4),
+				CFrame.new(benchX + legOff, fy + 0.8, fz + 10),
+				Color3.fromRGB(52, 58, 70),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+	elseif plan.themeId == "construction" then
+		local barX = fx - dressSide * (roadHalf - 1)
+		makeDecorPart(
+			"BarricadePlank",
+			Vector3.new(8, 1.2, 0.5),
+			CFrame.new(barX, fy + 3, fz - 18) * CFrame.Angles(0, 0.3, 0),
+			Color3.fromRGB(232, 98, 24),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		for _, legOff in { -3, 3 } do
+			makeDecorPart(
+				"BarricadeLeg",
+				Vector3.new(0.5, 3, 0.5),
+				CFrame.new(barX + legOff, fy + 1.5, fz - 18),
+				Color3.fromRGB(52, 58, 70),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+		local dumpX = fx + dressSide * (roadHalf + 3.5)
+		makeDecorPart(
+			"DumpsterBody",
+			Vector3.new(7, 4, 4),
+			CFrame.new(dumpX, fy + 2, fz + 14),
+			Color3.fromRGB(44, 96, 64),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"DumpsterLid",
+			Vector3.new(7.2, 0.5, 4.2),
+			CFrame.new(dumpX, fy + 4.2, fz + 14),
+			Color3.fromRGB(36, 78, 52),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for girderIdx, girderOff in { -0.9, 0.9 } do
+			makeDecorPart(
+				"GirderStack_" .. tostring(girderIdx),
+				Vector3.new(1.2, 1.2, 18),
+				CFrame.new(fx - dressSide * (roadHalf + 4) + girderOff, fy + 0.8, fz + 22),
+				Color3.fromRGB(74, 80, 92),
+				Enum.Material.Metal,
+				segFolder
+			)
+		end
+	elseif plan.themeId == "downtown" then
+		local busX = fx + dressSide * (roadHalf + 2.5)
+		makeDecorPart(
+			"BusStopPole",
+			Vector3.new(0.5, 9, 0.5),
+			CFrame.new(busX, fy + 4.5, fz - 12),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		local busSign = makeDecorPart(
+			"BusStopSign",
+			Vector3.new(3, 2, 0.3),
+			CFrame.new(busX, fy + 8, fz - 12),
+			Color3.fromRGB(36, 120, 220),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		makeDecorPart(
+			"BusStopRoof",
+			Vector3.new(7, 0.4, 3),
+			CFrame.new(busX - dressSide * 2, fy + 7, fz - 12),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local busGui = Instance.new("SurfaceGui")
+			busGui.Name = "BusStopGui"
+			busGui.Face = face
+			busGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			busGui.PixelsPerStud = 14
+			busGui.Parent = busSign
+			local busLbl = Instance.new("TextLabel")
+			busLbl.Size = UDim2.fromScale(1, 1)
+			busLbl.BackgroundTransparency = 1
+			busLbl.Font = Enum.Font.FredokaOne
+			busLbl.Text = "BUS"
+			busLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+			busLbl.TextScaled = true
+			busLbl.Parent = busGui
+		end
+		local bbPoleX = fx - dressSide * (roadHalf + 5)
+		makeDecorPart(
+			"RoadsideBillboardPole",
+			Vector3.new(0.8, 12, 0.8),
+			CFrame.new(bbPoleX, fy + 6, fz + 20),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"RoadsideBillboardPanel",
+			Vector3.new(10, 5, 0.4),
+			CFrame.new(bbPoleX, fy + 13, fz + 20),
+			Color3.fromRGB(250, 204, 21),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		local subX = fx + dressSide * (roadHalf + 4)
+		makeDecorPart(
+			"SubwayEntrance",
+			Vector3.new(6, 2.5, 8),
+			CFrame.new(subX, fy + 1.25, fz + 24),
+			Color3.fromRGB(122, 126, 134),
+			Enum.Material.Concrete,
+			segFolder
+		)
+		local subSign = makeDecorPart(
+			"SubwaySign",
+			Vector3.new(4, 1.8, 0.3),
+			CFrame.new(subX, fy + 6, fz + 24),
+			Color3.fromRGB(30, 120, 70),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+		makeDecorPart(
+			"SubwaySignPost",
+			Vector3.new(0.5, 5, 0.5),
+			CFrame.new(subX, fy + 2.5, fz + 24),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+			local subGui = Instance.new("SurfaceGui")
+			subGui.Name = "SubwayGui"
+			subGui.Face = face
+			subGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			subGui.PixelsPerStud = 14
+			subGui.Parent = subSign
+			local subLbl = Instance.new("TextLabel")
+			subLbl.Size = UDim2.fromScale(1, 1)
+			subLbl.BackgroundTransparency = 1
+			subLbl.Font = Enum.Font.FredokaOne
+			subLbl.Text = "SUBWAY"
+			subLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+			subLbl.TextScaled = true
+			subLbl.Parent = subGui
+		end
+	else
+		local bannerX = fx - dressSide * (roadHalf + 3)
+		makeDecorPart(
+			"BannerPole",
+			Vector3.new(0.6, 14, 0.6),
+			CFrame.new(bannerX, fy + 7, fz - 8),
+			Color3.fromRGB(52, 58, 70),
+			Enum.Material.Metal,
+			segFolder
+		)
+		makeDecorPart(
+			"BannerCloth",
+			Vector3.new(2.5, 6, 0.3),
+			CFrame.new(bannerX, fy + 10.5, fz - 8),
+			Color3.fromRGB(220, 72, 72),
+			Enum.Material.SmoothPlastic,
+			segFolder
+		)
+	end
+
+	-- Item 100: a distant landmark silhouette looms ahead in the fog
+	-- roughly 400 studs before its stretch is entered.
+	local silhouetteKind = Landscape.distantSilhouetteKindForSegment(plan.segmentIndex)
+	if silhouetteKind ~= nil then
+		local silZ = fz - segLen * 0.5 - 24
+		local silColor = Color3.fromRGB(52, 60, 76)
+		if silhouetteKind == "suspension_bridge" then
+			for _, towerSide in { -1, 1 } do
+				makeDecorPart(
+					"DistantLandmarkSilhouetteTower",
+					Vector3.new(5, 95, 5),
+					CFrame.new(fx + towerSide * 26, 47.5, silZ),
+					silColor,
+					Enum.Material.SmoothPlastic,
+					segFolder,
+					0.5
+				)
+			end
+			makeDecorPart(
+				"DistantLandmarkSilhouetteDeck",
+				Vector3.new(78, 4, 7),
+				CFrame.new(fx, 56, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		elseif silhouetteKind == "clocktower" or silhouetteKind == "tower" then
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTower",
+				Vector3.new(18, 105, 18),
+				CFrame.new(fx, 52.5, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+			makeDecorPart(
+				"DistantLandmarkSilhouetteSpire",
+				Vector3.new(4, 34, 4),
+				CFrame.new(fx, 122, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		else
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTower",
+				Vector3.new(20, 64, 20),
+				CFrame.new(fx, 32, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+			makeDecorPart(
+				"DistantLandmarkSilhouetteTank",
+				Vector3.new(26, 16, 26),
+				CFrame.new(fx, 72, silZ),
+				silColor,
+				Enum.Material.SmoothPlastic,
+				segFolder,
+				0.5
+			)
+		end
 	end
 
 	-- Rows 246/248/249/250/251: pooled open-air exterior scenery built
@@ -1259,6 +1717,10 @@ local function addStructureTrim(
 	end
 end
 
+-- Forward declaration: the overlay builder is defined below applyCrackAndBreak's
+-- neighbours; pre-cracked ruins (item 69) call it at build time.
+local applyCrackSurfaceOverlay: (BasePart, number) -> ()
+
 function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	if built.destroyed or built.segmentFolders[plan.segmentIndex] ~= nil then
 		return
@@ -1268,6 +1730,13 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	segFolder.Name = "Segment_" .. tostring(plan.segmentIndex)
 	segFolder:SetAttribute("ThemeId", plan.themeId)
 	segFolder:SetAttribute("ArchetypeId", plan.archetypeId)
+	segFolder:SetAttribute("Seed", plan.seed)
+	-- FP5 Section 4 authored tags (items 76-100).
+	segFolder:SetAttribute("SignatureId", plan.signatureId or "")
+	segFolder:SetAttribute("DailyTwistId", plan.dailyTwistId or "")
+	segFolder:SetAttribute("ElevationOffset", plan.elevationOffset)
+	segFolder:SetAttribute("IsBreatherValley", plan.isBreatherValley)
+	segFolder:SetAttribute("IsForkSegment", plan.isForkSegment)
 	segFolder.Parent = built.folder
 	built.segmentFolders[plan.segmentIndex] = segFolder
 
@@ -1477,18 +1946,29 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				coreVariant = Landscape.landmarkVariantFor(plan.segmentIndex)
 			end
 			local coreKind = plan.segmentIndex % 4
-			if coreVariant == "water_tower" or coreVariant == "refinery_tank_farm" then
+			if
+				spec.variant == "water_tower"
+				or coreVariant == "water_tower"
+				or coreVariant == "refinery_tank_farm"
+			then
 				coreKind = 0
 			elseif coreVariant == "suspension_bridge" then
 				coreKind = 2
-			elseif coreVariant ~= "" then
+			elseif spec.variant == "bank_vault" or coreVariant ~= "" then
 				coreKind = 1
 			end
 			if coreKind == 0 then
 				-- Water Tower on stilts
 				part.Shape = Enum.PartType.Cylinder
-				part.Color = Color3.fromRGB(224, 58, 58)
-				part.Material = Enum.Material.SmoothPlastic
+				if spec.variant == "water_tower" then
+					-- FP5 item 61: pressurized tank reads as translucent blue.
+					part.Color = Color3.fromRGB(125, 211, 252)
+					part.Material = Enum.Material.Glass
+					part.Transparency = 0.35
+				else
+					part.Color = Color3.fromRGB(224, 58, 58)
+					part.Material = Enum.Material.SmoothPlastic
+				end
 				part.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
 					* CFrame.Angles(0, 0, math.rad(90))
 				for _, sx in { -1, 1 } do
@@ -1567,7 +2047,24 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 						segFolder
 					)
 				end
-				if coreVariant == "clocktower" then
+				if spec.variant == "bank_vault" then
+					-- FP5 item 62: gleaming gold-bar stacks behind the shell.
+					for barIdx = 1, 3 do
+						makeDecorPart(
+							spec.id .. "_GoldBar" .. tostring(barIdx),
+							Vector3.new(2.6, 1.1, 0.8),
+							CFrame.new(
+								worldPos[1] + (barIdx - 2) * 2.2,
+								worldPos[2] - spec.size[2] * 0.28,
+								worldPos[3] + spec.size[3] * 0.5 + 0.45
+							),
+							Color3.fromRGB(252, 212, 44),
+							Enum.Material.Metal,
+							segFolder
+						)
+					end
+				end
+				if coreVariant == "clocktower" or plan.signatureId == "clocktower_square" then
 					local clockFace = makeDecorPart(
 						spec.id .. "_ClockFace",
 						Vector3.new(0.35, 4.6, 4.6),
@@ -1718,11 +2215,85 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 
 		part:SetAttribute("MaterialId", spec.materialId)
 		part:SetAttribute("PartKind", spec.kind)
-		part:SetAttribute("Health", spec.maxHealth)
+		part:SetAttribute(
+			"Health",
+			if spec.isPreCracked == true
+				then math.max(1, math.floor(spec.maxHealth * 0.66))
+				else spec.maxHealth
+		)
 		part:SetAttribute("MaxHealth", spec.maxHealth)
-		part:SetAttribute("CrackState", 0)
+		part:SetAttribute("CrackState", if spec.isPreCracked == true then 1 else 0)
 		part:SetAttribute("SegmentIndex", plan.segmentIndex)
 		part.Parent = segFolder
+
+		-- FP5 Section 3 authored variant visuals (items 52/61-65/69).
+		part:SetAttribute("Variant", spec.variant or "")
+		if spec.isKeystone == true then
+			-- Item 52: keystone columns are unmistakable yellow truss.
+			part:SetAttribute("IsKeystone", true)
+			part.Color = Color3.fromRGB(250, 204, 21)
+			part.Material = Enum.Material.Neon
+			for _, trussAng in { 35, -35 } do
+				makeDecorPart(
+					spec.id .. "_KeystoneTruss" .. tostring(trussAng),
+					Vector3.new(0.7, spec.size[2] * 0.92, 0.7),
+					part.CFrame
+						* CFrame.new(0, 0, spec.size[3] * 0.5 + 0.45)
+						* CFrame.Angles(0, 0, math.rad(trussAng)),
+					Color3.fromRGB(250, 204, 21),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.isPreCracked == true then
+			-- Item 69: weathered ruins show the 66% crack state from spawn.
+			applyCrackSurfaceOverlay(part, 1)
+		end
+		if spec.variant == "billboard_frame" then
+			-- Item 63: neon-edged rooftop frame reads as a fragile target.
+			for _, edgeSide in { -1, 1 } do
+				makeDecorPart(
+					spec.id .. "_FrameEdge" .. tostring(edgeSide),
+					Vector3.new(0.6, spec.size[2], 0.6),
+					part.CFrame * CFrame.new(edgeSide * spec.size[1] * 0.5, 0, spec.size[3] * 0.5),
+					Color3.fromRGB(56, 189, 248),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.variant == "skybridge" then
+			-- Item 65: glass skybridge panels get bright neon rails.
+			for _, railY in { -1, 1 } do
+				makeDecorPart(
+					spec.id .. "_SkyRail" .. tostring(railY),
+					Vector3.new(spec.size[1], 0.5, 0.5),
+					part.CFrame
+						* CFrame.new(0, railY * spec.size[2] * 0.5, spec.size[3] * 0.5 + 0.2),
+					Color3.fromRGB(56, 189, 248),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.variant == "crane_load" then
+			-- Item 64: hazard-striped concrete slab on the crane cable.
+			makeDecorPart(
+				spec.id .. "_LoadStripe",
+				Vector3.new(spec.size[1] * 0.96, 0.8, spec.size[3] + 0.3),
+				part.CFrame * CFrame.new(0, spec.size[2] * 0.5, 0),
+				Color3.fromRGB(250, 204, 21),
+				Enum.Material.Neon,
+				segFolder
+			)
+		end
+		if spec.variant == "crane_cable" then
+			-- Item 64: the single snap target glows amber over the slab.
+			part.Color = Color3.fromRGB(255, 140, 36)
+			part.Material = Enum.Material.Neon
+		end
+
 		addStructureTrim(segFolder, built.courseIndex, plan, spec)
 
 		local key = string.format("%d:%s", plan.segmentIndex, spec.id)
@@ -1916,9 +2487,10 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			1
 		)
 
-		-- 3 vertical swirling Beam helices spiraling upward (Row 43)
-		for h = 1, 3 do
-			local ang = (h - 1) * (math.pi * 2 / 3)
+		-- FP5 item 260: exactly 2 opposing Beam helix segments (was 3
+		-- stacked ribbons + a translucent inner column = alpha overdraw).
+		for h = 1, 2 do
+			local ang = (h - 1) * math.pi
 			local r = u.radius * 0.72
 			local a0 = Instance.new("Attachment")
 			a0.Name = "HelixBot_" .. tostring(h)
@@ -1955,18 +2527,6 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			beam.FaceCamera = true
 			beam.Parent = anchorHost
 		end
-
-		-- Row 283: inner translucent lift column so the vent reads at a glance.
-		local innerColumn = makeDecorPart(
-			"UpdraftInnerColumn",
-			Vector3.new(u.radius * 1.15, colHeight, u.radius * 1.15),
-			CFrame.new(ux, colHeight * 0.5 + 1.5, uz),
-			Color3.fromRGB(125, 245, 255),
-			Enum.Material.Neon,
-			upModel,
-			0.88
-		)
-		innerColumn.Shape = Enum.PartType.Cylinder
 
 		-- Rising chevron arrows (▲ ▲ ▲) BillboardGui (Row 43)
 		local chevBB = Instance.new("BillboardGui")
@@ -2005,6 +2565,92 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 		windPE.Speed = NumberRange.new(30, 44)
 		windPE.EmissionDirection = Enum.NormalId.Top
 		windPE.Parent = anchorHost
+	end
+
+	-- FP5 item 91: Moving Props -- wrecking balls swing from crane
+	-- masts and drones drift their centres. Anchored, non-colliding
+	-- decor (zero physics); the client animates each tagged part with
+	-- the deterministic Landscape.movingPropOffset math.
+	for _, mover in plan.movingProps do
+		local pivotWorld = LaneLayout.toWorld(built.courseIndex, mover.pivot)
+		local mpx, mpy, mpz = pivotWorld[1], pivotWorld[2], pivotWorld[3]
+		local moverModel = Instance.new("Model")
+		moverModel.Name = "MovingProp_" .. mover.id
+		moverModel:SetAttribute("MovingPropKind", mover.kind)
+		moverModel:SetAttribute("MovingPropPivotX", mpx)
+		moverModel:SetAttribute("MovingPropPivotY", mpy)
+		moverModel:SetAttribute("MovingPropPivotZ", mpz)
+		moverModel:SetAttribute("MovingPropRadius", mover.radius)
+		moverModel:SetAttribute("MovingPropPhase", mover.phase)
+		moverModel:SetAttribute("MovingPropSpeed", mover.speed)
+		moverModel.Parent = segFolder
+		if mover.kind == "wrecking_ball" then
+			makeDecorPart(
+				mover.id .. "_Mast",
+				Vector3.new(1.4, mpy, 1.4),
+				CFrame.new(mpx, mpy * 0.5, mpz),
+				Color3.fromRGB(74, 80, 92),
+				Enum.Material.Metal,
+				segFolder
+			)
+			local cable = makeDecorPart(
+				mover.id .. "_Cable",
+				Vector3.new(0.5, mover.radius, 0.5),
+				CFrame.new(mpx, mpy - mover.radius * 0.5, mpz),
+				Color3.fromRGB(40, 44, 54),
+				Enum.Material.Metal,
+				moverModel
+			)
+			cable:SetAttribute("SwingRadius", mover.radius * 0.5)
+			local ball = makeDecorPart(
+				mover.id .. "_Ball",
+				Vector3.new(4.2, 4.2, 4.2),
+				CFrame.new(mpx, mpy - mover.radius, mpz),
+				Color3.fromRGB(58, 64, 76),
+				Enum.Material.Metal,
+				moverModel
+			)
+			ball.Shape = Enum.PartType.Ball
+			ball:SetAttribute("SwingRadius", mover.radius)
+		else
+			local body = makeDecorPart(
+				mover.id .. "_Body",
+				Vector3.new(3, 1.2, 4.6),
+				CFrame.new(mpx, mpy, mpz),
+				Color3.fromRGB(238, 244, 252),
+				Enum.Material.Metal,
+				moverModel
+			)
+			body:SetAttribute("MovingPropBaseX", mpx)
+			body:SetAttribute("MovingPropBaseY", mpy)
+			body:SetAttribute("MovingPropBaseZ", mpz)
+			for _, rotorOff in { -1.9, 1.9 } do
+				local rotor = makeDecorPart(
+					mover.id .. "_Rotor",
+					Vector3.new(2.6, 0.3, 2.6),
+					CFrame.new(mpx + rotorOff, mpy + 0.9, mpz),
+					Color3.fromRGB(120, 128, 140),
+					Enum.Material.Metal,
+					moverModel
+				)
+				rotor.Shape = Enum.PartType.Cylinder
+				rotor:SetAttribute("MovingPropBaseX", mpx + rotorOff)
+				rotor:SetAttribute("MovingPropBaseY", mpy + 0.9)
+				rotor:SetAttribute("MovingPropBaseZ", mpz)
+			end
+			local eye = makeDecorPart(
+				mover.id .. "_Eye",
+				Vector3.new(1, 1, 1),
+				CFrame.new(mpx, mpy, mpz - 2.4),
+				Color3.fromRGB(252, 212, 44),
+				Enum.Material.Neon,
+				moverModel
+			)
+			eye.Shape = Enum.PartType.Ball
+			eye:SetAttribute("MovingPropBaseX", mpx)
+			eye:SetAttribute("MovingPropBaseY", mpy)
+			eye:SetAttribute("MovingPropBaseZ", mpz - 2.4)
+		end
 	end
 
 	-- 4. Row 302: high-altitude Sky Bonus Ring from the segment plan
@@ -2080,12 +2726,67 @@ function FieldBuilder.buildWreckRefillOrb(
 		0.12
 	)
 	orb.Shape = Enum.PartType.Ball
-	local light = Instance.new("PointLight")
-	light.Name = "RefillGlow"
-	light.Color = orb.Color
-	light.Range = 14
-	light.Brightness = 1.6
-	light.Parent = orb
+	-- FP5 item 266: at most 2 RefillGlow lights per course window so
+	-- thruster + aura keep the flight total at or under 4.
+	local orbLightCount = 0
+	for _, sibling in orbFolder:GetChildren() do
+		if sibling:IsA("BasePart") and sibling:FindFirstChild("RefillGlow") ~= nil then
+			orbLightCount += 1
+		end
+	end
+	local refillLight: PointLight? = nil
+	if orbLightCount < 2 then
+		local light = Instance.new("PointLight")
+		refillLight = light
+		light.Name = "RefillGlow"
+		light.Color = orb.Color
+		light.Range = 14
+		light.Brightness = 1.6
+		light.Parent = orb
+	end
+	-- Item 135: unmistakable pulsing beacon + REFILL ORB! micro-icon so
+	-- trailing racers never miss the 8s per-player refill window.
+	local beaconColor = if isShield then orb.Color else Color3.fromRGB(150, 255, 70)
+	local beam = makeDecorPart(
+		name .. "_Beacon",
+		Vector3.new(1.4, 44, 1.4),
+		CFrame.new(worldPos[1], worldPos[2] + 22, worldPos[3]),
+		beaconColor,
+		Enum.Material.Neon,
+		orbFolder,
+		0.55
+	)
+	beam.Parent = orb
+	local orbTag = Instance.new("BillboardGui")
+	orbTag.Name = "RefillOrbTag"
+	orbTag.Size = UDim2.fromOffset(150, 30)
+	orbTag.StudsOffset = Vector3.new(0, 3.4, 0)
+	orbTag.MaxDistance = 300
+	orbTag.Parent = orb
+	local orbTagLbl = Instance.new("TextLabel")
+	orbTagLbl.Size = UDim2.fromScale(1, 1)
+	orbTagLbl.BackgroundTransparency = 1
+	orbTagLbl.Font = Enum.Font.FredokaOne
+	orbTagLbl.Text = "REFILL ORB!"
+	orbTagLbl.TextColor3 = beaconColor
+	orbTagLbl.TextScaled = true
+	orbTagLbl.Parent = orbTag
+	local orbTagStroke = Instance.new("UIStroke")
+	orbTagStroke.Color = Color3.fromRGB(10, 18, 8)
+	orbTagStroke.Thickness = 2
+	orbTagStroke.Parent = orbTagLbl
+	if refillLight ~= nil then
+		TweenService:Create(
+			refillLight,
+			TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Brightness = 3.2 }
+		):Play()
+	end
+	TweenService:Create(
+		beam,
+		TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Transparency = 0.8 }
+	):Play()
 	Debris:AddItem(orb, balance.RACES.WRECK_ORB_LIFETIME_SECONDS)
 end
 
@@ -2149,15 +2850,15 @@ function FieldBuilder.buildRaceFinishArch(
 	for _, side in { -1, 1 } do
 		makeDecorPart(
 			if side == -1 then "FinishPylonL" else "FinishPylonR",
-			Vector3.new(2.2, 52, 2.2),
-			CFrame.new(gx + side * halfW, 26, gz),
+			Vector3.new(3, 64, 3),
+			CFrame.new(gx + side * halfW, 32, gz),
 			Color3.fromRGB(250, 204, 21),
 			Enum.Material.Neon,
 			folder,
 			0.25
 		)
 	end
-	local cols = 12
+	local cols = 16
 	local colW = (halfW * 2) / cols
 	for col = 1, cols do
 		local dark = (col % 2) == 0
@@ -2165,6 +2866,18 @@ function FieldBuilder.buildRaceFinishArch(
 			"FinishChecker_" .. tostring(col),
 			Vector3.new(colW, 3.4, 0.8),
 			CFrame.new(gx - halfW + colW * (col - 0.5), 48, gz),
+			if dark then Color3.fromRGB(16, 18, 24) else Color3.fromRGB(245, 245, 245),
+			Enum.Material.SmoothPlastic,
+			folder
+		)
+	end
+	-- Item 130: second inverted checker row makes the arch read massive.
+	for col = 1, cols do
+		local dark = (col % 2) == 1
+		makeDecorPart(
+			"FinishCheckerTop_" .. tostring(col),
+			Vector3.new(colW, 3.4, 0.8),
+			CFrame.new(gx - halfW + colW * (col - 0.5), 52, gz),
 			if dark then Color3.fromRGB(16, 18, 24) else Color3.fromRGB(245, 245, 245),
 			Enum.Material.SmoothPlastic,
 			folder
@@ -2216,10 +2929,28 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		local worldPos = LaneLayout.toWorld(built.courseIndex, { 0, 22, -gate.distance })
 		local gx, _, gz = worldPos[1], worldPos[2], worldPos[3]
 
-		local gateColor = if gate.kind == "personal_best"
-			then Color3.fromRGB(250, 204, 21)
+		-- FP5 item 179: PB / hub-leader gates wear their owner's equipped
+		-- Distance Gate style theme (CotD markers keep their canonical colors).
+		local gateStyleVis = if gate.gateStyleId ~= nil
+			then CosmeticShop.gateStyleVisual(gate.gateStyleId :: string)
+			else nil
+		local gateColor = if gateStyleVis ~= nil
+			then Color3.fromRGB(
+				gateStyleVis.ribbonRgb[1],
+				gateStyleVis.ribbonRgb[2],
+				gateStyleVis.ribbonRgb[3]
+			)
+			elseif gate.kind == "personal_best" then Color3.fromRGB(250, 204, 21)
 			elseif gate.kind == "cotd_top1" then Color3.fromRGB(244, 63, 94)
 			else Color3.fromRGB(56, 189, 248)
+		-- FP5 item 179: pylons wear the style pylon tint when themed.
+		local pylonColor = if gateStyleVis ~= nil
+			then Color3.fromRGB(
+				gateStyleVis.pylonRgb[1],
+				gateStyleVis.pylonRgb[2],
+				gateStyleVis.pylonRgb[3]
+			)
+			else gateColor
 
 		local gateModel = Instance.new("Model")
 		gateModel.Name = gate.id
@@ -2227,6 +2958,9 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		gateModel:SetAttribute("GateDistance", gate.distance)
 		gateModel:SetAttribute("IsDistanceGate", true)
 		gateModel:SetAttribute("GateKind", gate.kind) -- row 276
+		if gate.gateStyleId ~= nil then
+			gateModel:SetAttribute("GateStyleId", gate.gateStyleId :: string) -- FP5 item 179
+		end
 		gateModel.Parent = gateFolder
 
 		-- Sleek thin translucent side pylons + overhead holographic ribbon (never blocks view #65)
@@ -2237,7 +2971,7 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 				if side < 0 then "PylonL" else "PylonR",
 				Vector3.new(PickupJuice.GATE_PYLON_WIDTH, 52, PickupJuice.GATE_PYLON_WIDTH),
 				CFrame.new(gx + side * halfW, 26, gz),
-				gateColor,
+				pylonColor,
 				Enum.Material.Neon,
 				gateModel,
 				PickupJuice.GATE_PYLON_TRANSPARENCY
@@ -2315,7 +3049,7 @@ function FieldBuilder.despawnPassedSegments(built: BuiltCourse, minKeepSegment: 
 end
 
 -- Stylized material-specific fracture overlays at 66% (crackState=1) and 33% (crackState=2) (v2.3 Row 151)
-local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
+applyCrackSurfaceOverlay = function(part: BasePart, crackState: number)
 	local matId = tostring(part:GetAttribute("MaterialId") or "stone")
 	-- Row 286: spiderweb glass / splintered wood / stone-steel fissures.
 	part:SetAttribute("CrackStyle", PickupJuice.crackStyle(matId, crackState))
@@ -2436,7 +3170,9 @@ function FieldBuilder.applyCrackAndBreak(
 	segmentIndex: number,
 	partId: string,
 	crackState: number,
-	hitDir: Vector3?
+	hitDir: Vector3?,
+	-- FP5 item 56: cascade parts hang 0.12s (support-snap) before dropping.
+	isCascade: boolean?
 )
 	if built.destroyed then
 		return
@@ -2456,25 +3192,162 @@ function FieldBuilder.applyCrackAndBreak(
 		local dir = if hitDir ~= nil and hitDir.Magnitude > 0.01
 			then hitDir.Unit
 			else Vector3.new(0, 0.35, -1).Unit
+		local host: Instance? = part.Parent
+		-- FP5 item 75: collapse spread is a pure function of the shared
+		-- segment seed, so race trailers see the leader's exact gap.
+		local seedNum = 0
+		local folderSeed = built.folder:GetAttribute("Seed")
+		if type(folderSeed) == "number" then
+			seedNum = folderSeed
+		end
+		if host ~= nil then
+			local hostSeed = host:GetAttribute("Seed")
+			if type(hostSeed) == "number" then
+				seedNum = hostSeed
+			end
+		end
+		local delayUntil = if isCascade == true
+			then os.clock() + balance.DESTRUCT.SUPPORT_SNAP_DELAY_SECONDS
+			else nil
+		local function queueDebris(debrisPart: BasePart, knockback: Vector3, spin: Vector3)
+			-- Item 70: broken parts join Debris immediately -- they can
+			-- never block the rocket's forward hitbox again.
+			debrisPart.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			debrisPart:SetAttribute("IsDebris", true)
+			table.insert(built.unanchorQueue, {
+				part = debrisPart,
+				knockback = knockback,
+				delayUntil = delayUntil,
+				spin = spin,
+			})
+		end
+		local function spinOf(spread: DestructionPhysics.CollapseSpread): Vector3
+			return Vector3.new(spread.spinX, spread.spinY, spread.spinZ)
+		end
 
 		if matId == "glass" then
-			-- Blast glass shards outward while staying under awake budget (#12, #19)
+			-- FP5 item 55: 6-8 clean triangular WedgePart shards burst out
+			-- (queued through unanchor so the awake budget still applies).
+			local shardCount = DestructionPhysics.glassShardCount(part.Size.X, part.Size.Y)
+			local layout = DestructionPhysics.glassShardLayout(shardCount)
 			part.CanCollide = false
 			part.CanQuery = false
 			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
 			Debris:AddItem(part, 0.15)
+			for shardIdx, shard in layout do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_shard" .. tostring(shardIdx)
+				)
+				local wedge = Instance.new("WedgePart")
+				wedge.Name = part.Name .. "_Shard" .. tostring(shardIdx)
+				wedge.Size = Vector3.new(
+					math.max(1.6, part.Size.X * 0.22),
+					math.max(1.2, part.Size.Y * 0.22),
+					0.5
+				)
+				wedge.CFrame = part.CFrame
+					* CFrame.new(shard.dx * part.Size.X, shard.dy * part.Size.Y, 0)
+					* CFrame.Angles(0, 0, math.rad(shard.angleDeg))
+				wedge.Color = part.Color
+				wedge.Material = part.Material
+				wedge.Transparency = 0.25
+				wedge.Anchored = true
+				wedge.CanCollide = true
+				wedge:SetAttribute("MaterialId", "glass")
+				wedge.Parent = host
+				queueDebris(
+					wedge,
+					dir * 34 + Vector3.new(spread.x * 22, 10 + spread.y * 14, spread.z * 22),
+					spinOf(spread)
+				)
+			end
+			built.partsByKey[key] = nil
+		elseif matId == "wood" then
+			-- FP5 item 57: wood splinters into long grain planks spinning
+			-- outward along deterministic directional layout angles.
+			part.CanCollide = false
+			part.CanQuery = false
+			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			Debris:AddItem(part, 0.15)
+			for plankIdx, plank in DestructionPhysics.splinterLayout(partId) do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_plank" .. tostring(plankIdx)
+				)
+				local splinter = Instance.new("Part")
+				splinter.Name = part.Name .. "_Splinter" .. tostring(plankIdx)
+				splinter.Size =
+					Vector3.new(0.7, math.max(3, part.Size.Y * 0.45 * plank.lengthFrac + 2), 0.7)
+				splinter.CFrame = part.CFrame
+					* CFrame.new(spread.x * part.Size.X * 0.3, spread.y * part.Size.Y * 0.3, 0)
+					* CFrame.Angles(0, 0, math.rad(plank.angleDeg))
+				splinter.Color = part.Color
+				splinter.Material = part.Material
+				splinter.Anchored = true
+				splinter.CanCollide = true
+				splinter:SetAttribute("MaterialId", "wood")
+				splinter.Parent = host
+				queueDebris(
+					splinter,
+					dir * 36 + Vector3.new(spread.x * 26, 10 + spread.y * 16, spread.z * 20),
+					Vector3.new(plank.spin, spread.spinY, spread.spinZ)
+				)
+			end
+			built.partsByKey[key] = nil
+		elseif matId == "stone" then
+			-- FP5 item 57: stone breaks into chunky polygonal rubble wedges.
+			part.CanCollide = false
+			part.CanQuery = false
+			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			Debris:AddItem(part, 0.15)
+			for chunkIdx = 1, DestructionPhysics.rubbleChunkCount("stone") do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_chunk" .. tostring(chunkIdx)
+				)
+				local chunk = Instance.new("WedgePart")
+				chunk.Name = part.Name .. "_Chunk" .. tostring(chunkIdx)
+				chunk.Size = Vector3.new(
+					math.max(1.8, part.Size.X * 0.24),
+					math.max(1.6, part.Size.Y * 0.24),
+					math.max(1.6, part.Size.Z * 0.3)
+				)
+				chunk.CFrame = part.CFrame
+					* CFrame.new(spread.x * part.Size.X * 0.32, spread.y * part.Size.Y * 0.32, 0)
+					* CFrame.Angles(
+						math.rad(spread.spinX * 3),
+						math.rad(spread.angleDeg),
+						math.rad(spread.spinZ * 3)
+					)
+				chunk.Color = part.Color
+				chunk.Material = part.Material
+				chunk.Anchored = true
+				chunk.CanCollide = true
+				chunk:SetAttribute("MaterialId", "stone")
+				chunk.Parent = host
+				queueDebris(
+					chunk,
+					dir * 38 + Vector3.new(spread.x * 24, 8 + spread.y * 12, spread.z * 18),
+					spinOf(spread)
+				)
+			end
 			built.partsByKey[key] = nil
 		else
-			-- Unanchor and blast struck wood/stone/steel/roof planks outward (#12, #14, #19)
-			local spread = Vector3.new(
-				(math.random() - 0.5) * 28,
-				12 + math.random() * 14,
-				(math.random() - 0.5) * 18
+			-- Unanchor the whole struck part (steel/roof/props), bursting
+			-- outward with the deterministic seed spread (item 75).
+			local spread = DestructionPhysics.collapseSpread(seedNum, segmentIndex, partId)
+			queueDebris(
+				part,
+				dir * 42 + Vector3.new(spread.x * 28, 12 + spread.y * 14, spread.z * 18),
+				spinOf(spread)
 			)
-			table.insert(built.unanchorQueue, {
-				part = part,
-				knockback = dir * 42 + spread,
-			})
 			built.partsByKey[key] = nil
 		end
 	end
@@ -2486,7 +3359,12 @@ function FieldBuilder.setLowDebrisMode(built: BuiltCourse, low: boolean)
 	built.lowDebrisMode = low
 end
 
-function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode: boolean?): number
+function FieldBuilder.stepProgressiveUnanchor(
+	built: BuiltCourse,
+	lowDebrisMode: boolean?,
+	-- FP5 item 72: heartbeat dt driving angular drag on live debris.
+	dtSeconds: number?
+): number
 	if built.destroyed then
 		return 0
 	end
@@ -2498,20 +3376,60 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode:
 	local life = balance.PHYSICS.DEBRIS_LIFETIME_SECONDS
 	local woken = 0
 
+	-- FP5 item 72: angular drag settles tumbling debris (planks rest on
+	-- the road instead of jittering); prunes destroyed debris pointers.
+	local dragDt = math.clamp(if dtSeconds ~= nil then dtSeconds :: number else 1 / 60, 0, 0.25)
+	if built.activeDebris ~= nil then
+		local liveDebris = built.activeDebris :: { BasePart }
+		for debrisIdx = #liveDebris, 1, -1 do
+			local debrisPart = liveDebris[debrisIdx]
+			if debrisPart.Parent == nil then
+				table.remove(liveDebris, debrisIdx)
+			else
+				local av = debrisPart.AssemblyAngularVelocity
+				local dragged =
+					DestructionPhysics.draggedAngularVelocity({ av.X, av.Y, av.Z }, dragDt)
+				debrisPart.AssemblyAngularVelocity = Vector3.new(dragged[1], dragged[2], dragged[3])
+			end
+		end
+	end
+
 	while woken < batch and #built.unanchorQueue > 0 and built.awakeCount < budget do
 		local entry = table.remove(built.unanchorQueue, 1)
+		-- FP5 item 56: support-snap hang -- cascade slabs wait 0.12s
+		-- (creaking) before they are allowed to drop.
+		if entry ~= nil and entry.delayUntil ~= nil and entry.delayUntil > os.clock() then
+			table.insert(built.unanchorQueue, 1, entry)
+			break
+		end
 		if entry ~= nil and entry.part.Parent ~= nil then
 			local p = entry.part
 			p.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
 			p:SetAttribute("IsDebris", true)
 			p.Anchored = false
 			p.AssemblyLinearVelocity = entry.knockback
-			p.AssemblyAngularVelocity = Vector3.new(
-				(math.random() - 0.5) * 14,
-				(math.random() - 0.5) * 14,
-				(math.random() - 0.5) * 14
+			-- FP5 item 73: debris restitution capped at 0.25 (stone thuds).
+			local debrisMat = tostring(p:GetAttribute("MaterialId") or "stone")
+			p.CustomPhysicalProperties = PhysicalProperties.new(
+				0.7,
+				0.35,
+				DestructionPhysics.debrisRestitution(debrisMat),
+				1,
+				1
 			)
+			-- FP5 item 75: deterministic spin (seeded at break time).
+			local spinVec = entry.spin
+			if spinVec == nil then
+				local fallbackSpread = DestructionPhysics.collapseSpread(0, 0, p.Name)
+				spinVec =
+					Vector3.new(fallbackSpread.spinX, fallbackSpread.spinY, fallbackSpread.spinZ)
+			end
+			p.AssemblyAngularVelocity = spinVec :: Vector3
 			built.awakeCount += 1
+			if built.activeDebris == nil then
+				built.activeDebris = {}
+			end
+			table.insert(built.activeDebris :: { BasePart }, p)
 			woken += 1
 			Debris:AddItem(p, life)
 			-- Row 301: shrink smoothly to ~0 over the final 0.4s of 2s life.
@@ -2538,15 +3456,47 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode:
 	return woken
 end
 
+-- FP5 item 59: a propane shockwave shoves nearby airborne debris
+-- outward (distance-falloff) for cinematic blast readability.
+function FieldBuilder.pushDebrisFromExplosion(
+	built: BuiltCourse,
+	localPos: { number },
+	power: number
+)
+	if built.destroyed or built.activeDebris == nil then
+		return
+	end
+	local center = LaneLayout.toWorld(built.courseIndex, localPos)
+	for _, debrisPart in built.activeDebris :: { BasePart } do
+		if debrisPart.Parent ~= nil then
+			local dx = debrisPart.Position.X - center[1]
+			local dy = debrisPart.Position.Y - center[2]
+			local dz = debrisPart.Position.Z - center[3]
+			local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if dist < 70 then
+				local scaledPower = power * (1 - dist / 70)
+				local push = DestructionPhysics.debrisPushVelocity(
+					center,
+					{ debrisPart.Position.X, debrisPart.Position.Y, debrisPart.Position.Z },
+					scaledPower
+				)
+				debrisPart.AssemblyLinearVelocity += Vector3.new(push[1], push[2], push[3])
+			end
+		end
+	end
+end
+
 -- Builds a visually morphing rocket Model on a hub pad (BRIEF §6.7, #98)
 function FieldBuilder.buildRocketMorphModel(
 	parent: Instance,
 	originCFrame: CFrame,
 	levels: TrackSystem.TrackLevels,
 	equippedSkin: string,
-	condemnLevel: number
+	condemnLevel: number,
+	-- FP5 item 176: equipped Nose Art decal id (hub pad rockets stamp it too).
+	equippedDecal: string?
 ): Model
-	local morph: MorphDescriptor = TrackSystem.computeMorph(levels)
+	local morph: MorphDescriptor = TrackSystem.computeMorph(levels, condemnLevel) -- FP5 item 114: Tier 5 Prestige chassis on pads
 	local model = Instance.new("Model")
 	model.Name = "RocketDisplay"
 	model:SetAttribute("ChassisName", morph.chassisName)
@@ -2590,6 +3540,24 @@ function FieldBuilder.buildRocketMorphModel(
 	nose.Material = if morph.warheadTipScale >= 1.3 then Enum.Material.Neon else Enum.Material.Metal
 	nose.CFrame = originCFrame * CFrame.new(0, 8.8, 0)
 	nose.Parent = model
+
+	-- FP5 item 176: Nose Art decal band stamped cleanly under the nose
+	-- cone on EVERY chassis tier (skin-independent cosmetic layer).
+	local decalVis = if equippedDecal ~= nil
+		then CosmeticShop.decalVisual(equippedDecal :: string)
+		else nil
+	if decalVis ~= nil then
+		local decalBand = Instance.new("Part")
+		decalBand.Name = "NoseArtDecal"
+		decalBand.Anchored = true
+		decalBand.CanCollide = false
+		decalBand.Size = Vector3.new(2.4, 0.7, 2.4)
+		decalBand.Color = Color3.fromRGB(decalVis.rgb[1], decalVis.rgb[2], decalVis.rgb[3])
+		decalBand.Material = Enum.Material.Neon
+		decalBand.CFrame = originCFrame * CFrame.new(0, 7.1, 0)
+		decalBand:SetAttribute("DecalKind", decalVis.kind)
+		decalBand.Parent = model
+	end
 
 	for i = 1, morph.engineNozzleCount do
 		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.engineNozzleCount))

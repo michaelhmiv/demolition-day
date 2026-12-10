@@ -23,9 +23,14 @@ Mechanism (already built, guarded, uncalled by game code):
   — refuses before any DataStore call unless the phrase matches exactly;
   then `RemoveAsync` per explicit userId plus the ordered stores.
 - Segregation: Studio sessions use `PlayerData_DevTest` and
-  `DevTest_`-prefixed leaderboards; the published place keeps the live
-  names (`ProfileCore.profileStoreName` / `leaderboardStoreName`, mirrored
-  in `LaunchReadiness` and asserted equal by test).
+  `DevTest_`-prefixed leaderboards. FP5 item 334: live stores now carry
+  the clean `v1_live_` prefix (`ProfileCore.profileStoreName` returns
+  `v1_live_PlayerData`, leaderboard names are `v1_live_`-prefixed,
+  mirrored in `LaunchReadiness` and asserted equal by test), so every
+  profile written under the pre-prefix `PlayerData` name during the
+  Private phase is 100% isolated from live launch leaderboards. The
+  guarded wipe above still clears any explicit dev-tester ids from the
+  prefixed stores at the flip.
 
 At the Public flip (supervisor, MANUAL):
 
@@ -180,3 +185,84 @@ Deviation to rule on: `glass_tunnel`, `fuel_refinery` and
 `thermal_chimney` are staged pack names in config; authoring those
 archetypes into `CanyonGenerator.ARCHETYPES` happens when each update
 flips (the cosmetics and config are live today).
+
+
+## FP5 Section 14 (items 334-350) — security + release engineering runbook
+
+Code-side halves are asserted by `tests/v25_security_release.spec.lua`
+and the in-engine `checkV25SecurityRelease` SelfTest. MANUAL below is a
+Creator Hub click, a live-server session, or post-launch calendar work
+that only Michael/the supervisor can perform.
+
+### Item 345 — Thumbnails + icon upload and A/B personalization (MANUAL)
+
+Final assets (dimensions verified by spec):
+
+- Icon 1:1 — `renders/discovery/final/icon-512.png` (512x512)
+- Thumbnail 1 16:9 — `renders/discovery/final/thumbnail-1-cover.png` (1920x1080)
+- Thumbnail 2 16:9 — `renders/discovery/final/thumbnail-2-races.png` (1920x1080)
+
+MANUAL steps: Creator Hub → the experience → Media: upload the icon and
+both thumbnails, set thumbnail 1 as the cover, then enable Thumbnail
+Personalization / A-B testing so Roblox serves the higher-CTR cover to
+new players. Candidates A/C/B for thumbnails #3/#4 remain Michael's
+ruling (GAME.md listing-assets note).
+
+### Item 346 — 15-20s gameplay trailer (post-ship capture)
+
+Shot list (record from the published v2.5 place, phone or Studio):
+
+1. Open-air canyon launch + teaching glass smash (0-5s)
+2. Downtown 5X Chain collapse with core burst (5-10s)
+3. 3D Hub podium / rocket pads flex (10-15s)
+4. 2v2 Race finish arch + podium celebration (15-20s)
+
+Upload as the experience video in Creator Hub → Media. Blocked in the
+builder sandbox: no live client/device capture exists there; this
+records after the final pass ships, per the item text.
+
+### Item 347 — Experience description (live in balance.LAUNCH)
+
+`balance.LAUNCH.EXPERIENCE_DESCRIPTION` now uses scannable emoji
+bullets, the launch codes (LAUNCH / ROCKET / DEMOLISH) and the
+"Join Railside Studio for +10% Rubble!" callout. The +10% group bonus
+is implemented in RunCore/GameCore settle (verified members via the
+GroupService claim path set `GroupPerkClaimed`); it activates for real
+players once `balance.RETENTION_FP5.GROUP_PERK.GROUP_ID` is set to the
+real Railside Studio group id at Creator Hub setup. MANUAL: paste the
+description into Creator Hub → Description at the flip and confirm the
+group id.
+
+### Item 348 — Maturity questionnaire + device compatibility (MANUAL verify)
+
+Pinned in code: `balance.LAUNCH.MATURITY` (Ages 9+ / Mild answers,
+asserted by `LaunchReadiness.maturityOk()`) and
+`LaunchReadiness.DEVICE_COMPATIBILITY` = Phone, Tablet, Desktop,
+Console (`deviceCompatibilityOk()`). MANUAL: in Creator Hub confirm
+the Maturity Questionnaire answers match the pinned text and all four
+device classes are checked/active before flipping Public.
+
+### Item 349 — Live 4-player stress test (MANUAL session)
+
+Evaluator + budgets are pinned (`LaunchReadiness.evaluateStressTest`:
+600s, 55+ FPS locked, 4+ racers, 10+ debris collapses, 4 themes).
+MANUAL: private server with Michael + 3 alt/friend accounts, fly a 2v2
+Race simultaneously, verify shared first-hit destruction, per-player
+fuel cells, podium display and network smoothness, then record the
+facts the evaluator consumes. Headless builder sessions cannot stand
+in for four live clients.
+
+### Item 350 — Day-1 / Day-3 / Day-7 analytics review rhythm
+
+Pinned in `LaunchReadiness.ANALYTICS_REVIEW_CADENCE` /
+`RETENTION_TARGETS` (median session 10-13m, D1 at least 10%, D7 at
+least 3%, Run 1 to Run 2 conversion at least 50%):
+
+- Day 1: median session minutes + Run1-to-Run2 conversion.
+- Day 3: D1 retention + run-end reason distribution vs the
+  45/40/15 Fuel/Hull/Ground target (`Telemetry.meetsReasonTargets`).
+- Day 7: D7 retention + median session + ship the pre-staged Week 2
+  update (`balance.LIVE_OPS_UPDATES[1]`, Skyway Overpass) on schedule.
+
+MANUAL: calendar the three reviews from the Public flip date and log
+each verdict in GAME.md.

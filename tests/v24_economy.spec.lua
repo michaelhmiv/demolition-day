@@ -665,8 +665,8 @@ return {
 			local okCotd, _, cotdInfo =
 				GameCore.handleStartRun(core, 9901, { isCotD = true }, 21, "2026-12-09")
 			assertTrue(
-				okCotd and cotdInfo.specializationId == "",
-				"CotD loaner must ignore specialization (equalized)"
+				okCotd and cotdInfo.specializationId == "pinball",
+				"CotD loaner flies the picked Core (FP5 item 122)"
 			)
 		end,
 	},

@@ -323,8 +323,8 @@ function CurrencyFormat.rubblePackTag(scaleRunMultiple: number): string
 	if mult == 30 then
 		return "30x AVG RUN • MOST POPULAR"
 	end
-	if mult == 100 then
-		return "100x AVG RUN • BEST VALUE"
+	if mult == 85 or mult == 100 or mult == 250 then
+		return string.format("%dx AVG RUN • BEST VALUE", mult)
 	end
 	if mult > 0 then
 		return string.format("%dx AVG RUN", mult)
@@ -356,5 +356,267 @@ CurrencyFormat.getModePillText = CurrencyFormat.modePillLabel
 CurrencyFormat.doubleThisRunBonus = CurrencyFormat.computeDoubleThisRunBonus
 CurrencyFormat.twoXThisRunBonus = CurrencyFormat.computeDoubleThisRunBonus
 CurrencyFormat.starterPackVisible = CurrencyFormat.shouldShowStarterPack
+
+--------------------------------------------------------------------------------
+-- FP5 Section 9 (items 201-225): monetization funnel & pricing craft.
+--------------------------------------------------------------------------------
+
+export type StarterValueItem = {
+	id: string,
+	label: string,
+	detail: string,
+}
+
+export type DoubleThisRunPreview = {
+	fromRubble: number,
+	toRubble: number,
+	fromText: string,
+	toText: string,
+	animationText: string,
+}
+
+export type PackRibbon = {
+	text: string,
+	kind: string,
+}
+
+export type FrenzyExtension = {
+	show: boolean,
+	secondsLeft: number,
+	title: string,
+	subtitle: string,
+}
+
+-- Item 201: Starter Pack popup fires ONCE right after Run 3 settles.
+function CurrencyFormat.shouldTriggerStarterPackPopup(
+	totalRuns: number,
+	starterClaimed: boolean?
+): boolean
+	if starterClaimed == true then
+		return false
+	end
+	local runs = if isFiniteNumber(totalRuns) then math.floor(totalRuns) else 0
+	return runs == 3
+end
+
+-- Item 202: "3X VALUE!" side-by-side breakdown of all 4 Starter Pack items.
+CurrencyFormat.STARTER_VALUE_HEADER = "3X VALUE!"
+
+function CurrencyFormat.starterPackValueItems(scaledRubble: number?): { StarterValueItem }
+	local amount = if scaledRubble ~= nil
+		then math.max(0, math.floor(scaledRubble :: number))
+		else 250
+	return {
+		{ id = "skin", label = "Hazard Stripe Skin", detail = "Exclusive skin" },
+		{ id = "trail", label = "Flame Trail", detail = "Exclusive trail" },
+		{ id = "boost", label = "30m 2x Rubble", detail = "30-min boost" },
+		{
+			id = "rubble",
+			label = "Scaled Rubble Bundle",
+			detail = "+" .. CurrencyFormat.formatNumber(amount) .. " RBL",
+		},
+	}
+end
+
+-- Item 203: average of the last 5 settled run payouts (0 when none).
+function CurrencyFormat.recentRunAverage5(recentPayouts: { number }?): number
+	if type(recentPayouts) ~= "table" or #recentPayouts == 0 then
+		return 0
+	end
+	local start = math.max(1, #recentPayouts - 4)
+	local sum = 0
+	local count = 0
+	for idx = start, #recentPayouts do
+		local v = recentPayouts[idx]
+		if isFiniteNumber(v) and v >= 0 then
+			sum += v
+			count += 1
+		end
+	end
+	if count == 0 then
+		return 0
+	end
+	return sum / count
+end
+
+-- Item 203: 2x triggers ONLY on a new PB (after Run 1) or >1.5x the
+-- 5-run rolling average.
+function CurrencyFormat.shouldOffer2xThisRun(
+	isNewPB: boolean,
+	lifetimeRuns: number,
+	finalRubble: number,
+	recentPayouts: { number }?
+): boolean
+	local total = if isFiniteNumber(finalRubble) then math.floor(finalRubble) else 0
+	if total < 100 then
+		return false
+	end
+	local runs = if isFiniteNumber(lifetimeRuns) then math.floor(lifetimeRuns) else 0
+	if isNewPB and runs >= 2 then
+		return true
+	end
+	local avg5 = CurrencyFormat.recentRunAverage5(recentPayouts)
+	return avg5 > 0 and total >= avg5 * 1.5
+end
+
+-- Item 203: live doubling preview, e.g. "+1,278 RBL" -> "+2,556 RBL!".
+function CurrencyFormat.doubleThisRunPreview(finalRubble: number): DoubleThisRunPreview
+	local fromR = math.max(0, sanitizeAmount(finalRubble))
+	local toR = fromR * 2
+	return {
+		fromRubble = fromR,
+		toRubble = toR,
+		fromText = CurrencyFormat.formatRubbleDelta(fromR),
+		toText = CurrencyFormat.formatRubbleDelta(toR),
+		animationText = CurrencyFormat.formatRubbleDelta(fromR)
+			.. " \u{2192} "
+			.. CurrencyFormat.formatRubbleDelta(toR)
+			.. "!",
+	}
+end
+
+-- Item 204: near-miss copy hook, within 300m of PB or next milestone.
+function CurrencyFormat.nearMissRefuelLine(
+	curDist: number,
+	bestDist: number,
+	gapMeters: number?
+): string?
+	local dist = if isFiniteNumber(curDist) then math.max(0, curDist) else 0
+	local best = if isFiniteNumber(bestDist) then math.max(0, bestDist) else 0
+	local gap = if gapMeters ~= nil and isFiniteNumber(gapMeters)
+		then math.max(0, gapMeters :: number)
+		else 300
+	local bestGap: number? = nil
+	if best > dist and (best - dist) <= gap then
+		bestGap = best - dist
+	end
+	local goal = nextMilestoneGoal(dist)
+	local mileGap: number? = nil
+	if goal > dist and (goal - dist) <= gap then
+		mileGap = goal - dist
+	end
+	if bestGap ~= nil and (mileGap == nil or bestGap < mileGap) then
+		return string.format("Only %dm from your Personal Best! Continue?", math.floor(bestGap))
+	end
+	if mileGap ~= nil then
+		return string.format(
+			"Only %dm from %sm Milestone! Continue?",
+			math.floor(mileGap),
+			CurrencyFormat.formatNumber(goal)
+		)
+	end
+	return nil
+end
+
+-- Item 206: prominent launch-week anchor price.
+function CurrencyFormat.launchWeekSaleText(regularPrice: number, launchWeekPrice: number): string
+	return "LAUNCH WEEK SALE: "
+		.. CurrencyFormat.formatLaunchWeekPrice(regularPrice, launchWeekPrice)
+end
+
+-- Items 209/210: pack ribbons (Most Popular cyan / Best Value gold).
+function CurrencyFormat.rubblePackRibbon(scaleRunMultiple: number): PackRibbon?
+	local mult = sanitizeAmount(scaleRunMultiple)
+	if mult == 30 then
+		return { text = "MOST POPULAR", kind = "cyan" }
+	end
+	if mult == 85 or mult == 250 then
+		return { text = "BEST VALUE", kind = "gold" }
+	end
+	return nil
+end
+
+-- Item 217: no Robux popup interrupts active flight (the run-end
+-- Emergency Refuel choice is the one intentional exception).
+function CurrencyFormat.canPromptRobuxDuringFlight(itemId: string, inFlight: boolean): boolean
+	if inFlight ~= true then
+		return true
+	end
+	return itemId == "prod_emergency_refuel"
+end
+
+-- Item 208: frenzy thank-you button label.
+function CurrencyFormat.frenzyThankLabel(buyerName: string): string
+	local name = string.gsub(buyerName or "", "^@", "")
+	if name == "" then
+		name = "Player"
+	end
+	return "THANK @" .. name .. "!"
+end
+
+-- Item 220: frenzy-extension prompt in the last 60s of a hyped hub.
+function CurrencyFormat.frenzyExtensionPrompt(
+	frenzyActiveUntil: number,
+	now: number,
+	hubPlayerCount: number,
+	priceRobux: number
+): FrenzyExtension
+	local remaining = (frenzyActiveUntil or 0) - (now or 0)
+	local secondsLeft = if remaining > 0 then math.floor(remaining) else 0
+	local hyped = (hubPlayerCount or 0) >= 8
+	local show = secondsLeft > 0 and secondsLeft <= 60 and hyped
+	return {
+		show = show,
+		secondsLeft = secondsLeft,
+		title = "+15m More Frenzy",
+		subtitle = "+15m More Frenzy \u{2022} " .. CurrencyFormat.formatRobux(priceRobux),
+	}
+end
+
+-- Item 219: VIP Daily Bonus hub indicator copy.
+function CurrencyFormat.vipDailyBonusLabel(
+	ownsVip: boolean,
+	claimedToday: boolean,
+	bonusRubble: number?
+): string
+	if ownsVip ~= true then
+		return ""
+	end
+	if claimedToday == true then
+		return "\u{2605} VIP DAILY BONUS CLAIMED \u{2713}"
+	end
+	local amt = if bonusRubble ~= nil then math.max(0, math.floor(bonusRubble :: number)) else 0
+	return "\u{2605} VIP DAILY BONUS \u{2014} "
+		.. CurrencyFormat.formatRubbleDelta(amt)
+		.. " IN SHOP!"
+end
+
+-- Item 221: first-condemn bundle offer gate.
+function CurrencyFormat.firstCondemnBundleOffer(
+	condemnLevel: number,
+	bundleClaimed: boolean?
+): boolean
+	if bundleClaimed == true then
+		return false
+	end
+	local lvl = if isFiniteNumber(condemnLevel) then math.floor(condemnLevel) else 0
+	return lvl >= 1
+end
+--------------------------------------------------------------------------------
+-- FP5 Section 13 (item 320): compact numbers for huge scores (1,250 / 14.5K / 1.2M).
+--------------------------------------------------------------------------------
+local function compactScaled(scaled: number, suffix: string): string
+	local text = string.format("%.1f", scaled)
+	if string.sub(text, -2) == ".0" then
+		text = string.sub(text, 1, -3)
+	end
+	return text .. suffix
+end
+
+function CurrencyFormat.formatCompactNumber(n: number): string
+	local rounded = sanitizeAmount(n)
+	local mag = math.abs(rounded)
+	if 10000 > mag then
+		return CurrencyFormat.formatNumber(rounded)
+	end
+	local sign = if 0 > rounded then "-" else ""
+	if 1000000 > mag then
+		return sign .. compactScaled(mag / 1000, "K")
+	end
+	if 1000000000 > mag then
+		return sign .. compactScaled(mag / 1000000, "M")
+	end
+	return sign .. compactScaled(mag / 1000000000, "B")
+end
 
 return CurrencyFormat

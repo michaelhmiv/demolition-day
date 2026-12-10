@@ -379,9 +379,9 @@ end
 -- races keep flying (with a warning) instead of opening over live throttle
 --------------------------------------------------------------------------------
 UiLayout.SETTINGS_MODAL_WIDTH = 264
-UiLayout.SETTINGS_MODAL_HEIGHT = 356
+UiLayout.SETTINGS_MODAL_HEIGHT = 448 -- FP5 items 294/313: 9 main rows of 38 (accessibility lives on page 2)
 UiLayout.SETTINGS_BACKDROP_TRANSPARENCY = 0.45
-UiLayout.SETTINGS_ROW_COUNT = 7
+UiLayout.SETTINGS_ROW_COUNT = 9 -- FP5 item 313: ACCESSIBILITY page button added to the main page
 UiLayout.SETTINGS_ROW_HEIGHT = 38
 UiLayout.SETTINGS_WARNING_HEIGHT = 16
 

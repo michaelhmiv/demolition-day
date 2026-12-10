@@ -29,6 +29,13 @@ local TextSafety = require(Shared:WaitForChild("TextSafety"))
 local RunCore = require(Shared:WaitForChild("RunCore"))
 local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
+local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
+local Retention = require(Shared:WaitForChild("Retention"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
+local AudioDesign = require(Shared:WaitForChild("AudioDesign"))
+local Ftue = require(Shared:WaitForChild("FtueAccessibility"))
+local SecurityGuards = require(Shared:WaitForChild("SecurityGuards")) -- FP5 Section 14
+local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local FieldBuilder = require(script.Parent.FieldBuilder)
@@ -1168,8 +1175,12 @@ local function checkV24EconomyRebalance2(): SelfTest.CheckResult
 	if not okCondemn or condemnLvl ~= 1 or gateProfile.CondemnAuraId ~= "condemn_ember" then
 		return { name = name, passed = false, detail = "condemn level 1 aura grant failed" }
 	end
-	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 25 then
-		return { name = name, passed = false, detail = "condemn 1 cap must be 25" }
+	if TrackSystem.getEffectiveLineMaxLevel("tank_capacity", 1) ~= 22 then
+		return {
+			name = name,
+			passed = false,
+			detail = "condemn 1 cap must be 22 (FP5 item 115: +2 per CONDEMN)",
+		}
 	end
 	local costBeyond = TrackSystem.getUpgradeCost("tank_capacity", 20, 1)
 	if costBeyond == nil or 120000 >= costBeyond then
@@ -1212,7 +1223,8 @@ local function checkV24EconomyRebalance2(): SelfTest.CheckResult
 		isFirstRun = false,
 	}
 	local _, cotdTotal, cotdPart = MetaSystem.settleCotD(cotdProfile, "2026-12-09", cotdSummary)
-	if cotdPart ~= 500 or cotdTotal ~= 500 or cotdProfile.Rubble ~= 500 then
+	-- FP5 item 231: 1,200m CotD run pays participation 500 + Bronze medal 150.
+	if cotdPart ~= 500 or cotdTotal ~= 650 or cotdProfile.Rubble ~= 650 then
 		return { name = name, passed = false, detail = "CotD participation reward failed" }
 	end
 
@@ -1536,6 +1548,65 @@ local function checkV24HubPodiumSignage(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 7 (items 151-175): living hub pure rules — takeoff
+-- streak, coop tower, hall/contracts/friend copy, session chevrons,
+-- compact walk, spawn ring, inspection label, seasonal presets, and
+-- the hub music mix.
+local function checkV25HubLife(): SelfTest.CheckResult
+	local name = "FP5 Hub Life (items 151-175)"
+	if HubLayout.TAKEOFF_DURATION_SECONDS ~= 2.0 then
+		return { name = name, passed = false, detail = "takeoff streak is not 2s" }
+	end
+	if HubLayout.takeoffOffsetAt(2).northStuds ~= 70 then
+		return { name = name, passed = false, detail = "takeoff does not streak over the overlook" }
+	end
+	if HubLayout.coopTowerLitSegments(25000, 50000, false) ~= 7 then
+		return { name = name, passed = false, detail = "coop tower half-lit fill wrong" }
+	end
+	if not HubLayout.coopMilestoneReached(50000, 50000) then
+		return { name = name, passed = false, detail = "coop 50,000 milestone not detected" }
+	end
+	local hall = HubLayout.hallOfRecordsText({
+		LifetimePartsBroken = 10,
+		LifetimeDistanceMeters = 100,
+		LifetimeBestChainMultiplier = 3,
+		RacesWon = 2,
+		CondemnLevel = 1,
+	})
+	if string.find(hall, "RACES WON: 2", 1, true) == nil then
+		return { name = name, passed = false, detail = "hall of records missing races won" }
+	end
+	if HubLayout.chevronStageForRuns(0) ~= "toLaunch" then
+		return { name = name, passed = false, detail = "fresh pilot not guided to launch pad" }
+	end
+	if HubLayout.chevronStageForRuns(9) ~= "none" then
+		return { name = name, passed = false, detail = "session chevrons never retire" }
+	end
+	if not HubLayout.stationWalkWithinLimit(HubLayout.HUB_WALK_SPEED) then
+		return { name = name, passed = false, detail = "hub stations exceed 6s walk" }
+	end
+	if not (HubLayout.spawnRingMinPairDistance() > 2.5) then
+		return { name = name, passed = false, detail = "spawn ring points overlap" }
+	end
+	if
+		HubLayout.inspectionLabel("Alex", "Heavy Rammer", 160, 2)
+		~= "@Alex: RAM BUILD • TIER 4 • CONDEMN 2"
+	then
+		return { name = name, passed = false, detail = "inspection label drifted" }
+	end
+	if HubLayout.seasonalPreset("skyway_week2").id ~= "skyway_week2" then
+		return { name = name, passed = false, detail = "week 2 seasonal preset missing" }
+	end
+	if not (HubLayout.HUB_MUSIC_MIX.hubVolume < HubLayout.HUB_MUSIC_MIX.flightVolume) then
+		return { name = name, passed = false, detail = "hub music not calmer than flight mix" }
+	end
+	return {
+		name = name,
+		passed = true,
+		detail = "2s streak, coop tower, hall/contracts/friend copy, chevrons, walk budget, spawn ring, inspection, seasonal presets, hub music mix verified",
+	}
+end
+
 -- FP4 Section 6 (rows 161-190): Rocket Garage & Visual Morphing — camera
 -- fill/studio rig, shared morph thresholds, six live stat pills with delta
 -- previews, sorted lines, tier milestones/behaviors, BUY +5 atomicity,
@@ -1656,7 +1727,7 @@ local function checkV24FlightFeel(): SelfTest.CheckResult
 			detail = "spring camera lag does not settle (row 223)",
 		}
 	end
-	if math.abs(FlightFeel.steerCurve(0.5) - 0.3375) > 0.001 then
+	if math.abs(FlightFeel.steerCurve(0.5) - 0.3452) > 0.001 then
 		return { name = name, passed = false, detail = "exponential steer curve drifted (row 235)" }
 	end
 	if FlightFeel.ghostTagState(25).visible or not FlightFeel.ghostTagState(26).visible then
@@ -2600,6 +2671,1025 @@ local function checkV24LaunchReadiness(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 9 (items 201-225): receipt decision gating, ring buffer,
+-- frenzy thank-you, pass apply, creator slot, condemn bundle, bubble.
+local function checkV25MonetizationFunnel(): SelfTest.CheckResult
+	local name = "FP5 monetization funnel (items 201-225)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 225: PurchaseGranted only after the ring-recorded mutation.
+	local prof = ProfileCore.defaultData()
+	local okOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_pack_1",
+		itemId = "rubble_pack_small",
+		now = 100,
+		profile = prof,
+	})
+	if not okOut.granted then
+		return fail("rubble pack receipt not granted")
+	end
+	if Monetization.decidePurchase(okOut, prof, "st_rcpt_pack_1") ~= "PurchaseGranted" then
+		return fail("granted receipt did not decide PurchaseGranted")
+	end
+	local replayOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_pack_1",
+		itemId = "rubble_pack_small",
+		now = 101,
+		profile = prof,
+	})
+	if replayOut.granted or replayOut.rubbleGranted ~= 0 then
+		return fail("replayed receipt paid twice")
+	end
+	if Monetization.decidePurchase(replayOut, prof, "st_rcpt_pack_1") ~= "PurchaseGranted" then
+		return fail("replayed receipt should still decide PurchaseGranted")
+	end
+	local transientOut = Monetization.processReceipt({
+		receiptId = "st_rcpt_transient",
+		itemId = "prod_emergency_refuel",
+		now = 102,
+		profile = prof,
+	})
+	if transientOut.granted then
+		return fail("refuel without a run granted")
+	end
+	if
+		Monetization.decidePurchase(transientOut, prof, "st_rcpt_transient") ~= "NotProcessedYet"
+	then
+		return fail("transient failure did not decide NotProcessedYet")
+	end
+
+	-- Item 214: ring capacity caps storage and prunes the legacy dict.
+	local ringProf = ProfileCore.defaultData()
+	for idx = 0, 69 do
+		Monetization.rememberReceipt(ringProf, "ring_" .. tostring(idx))
+	end
+	local ringIds = ringProf.ProcessedReceiptIds :: { string }
+	if #ringIds ~= 64 then
+		return fail("receipt ring did not cap at 64")
+	end
+	if Monetization.receiptSeen(ringProf, "ring_0") then
+		return fail("oldest receipt should be evicted from the ring")
+	end
+	if not Monetization.receiptSeen(ringProf, "ring_69") then
+		return fail("newest receipt missing from the ring")
+	end
+
+	-- Item 207: 30-min boost purchases stack onto the live temp boost.
+	local boostProf = ProfileCore.defaultData()
+	Monetization.processReceipt({
+		receiptId = "st_boost_1",
+		itemId = "prod_2x_30min_boost",
+		now = 500,
+		profile = boostProf,
+	})
+	if (boostProf.Temp2xBoostExpiresAt :: number?) ~= 2300 then
+		return fail("30-min boost did not set expiry")
+	end
+	Monetization.processReceipt({
+		receiptId = "st_boost_2",
+		itemId = "prod_2x_30min_boost",
+		now = 600,
+		profile = boostProf,
+	})
+	if (boostProf.Temp2xBoostExpiresAt :: number?) ~= 4100 then
+		return fail("second boost did not stack")
+	end
+
+	-- Item 221: condemn bundle gates on level and claims once.
+	local bundleProf = ProfileCore.defaultData()
+	local earlyBundle = Monetization.processReceipt({
+		receiptId = "st_bundle_early",
+		itemId = "prod_first_condemn_bundle",
+		now = 700,
+		profile = bundleProf,
+	})
+	if earlyBundle.granted or earlyBundle.reason ~= "condemn_level_too_low" then
+		return fail("condemn bundle granted before Condemn Lv1")
+	end
+	bundleProf.CondemnLevel = 1
+	local bundleOut = Monetization.processReceipt({
+		receiptId = "st_bundle_1",
+		itemId = "prod_first_condemn_bundle",
+		now = 700,
+		profile = bundleProf,
+	})
+	if not bundleOut.granted then
+		return fail("condemn bundle not granted at Lv1")
+	end
+	if not CosmeticShop.isOwned(bundleProf, "trail", "prestige_condemn") then
+		return fail("prestige trail not granted by bundle")
+	end
+	local bundleAgain = Monetization.processReceipt({
+		receiptId = "st_bundle_2",
+		itemId = "prod_first_condemn_bundle",
+		now = 701,
+		profile = bundleProf,
+	})
+	if bundleAgain.granted then
+		return fail("condemn bundle granted twice")
+	end
+
+	-- Item 216: creator slot answers honestly with no partner.
+	local creatorOk, creatorReason = MetaSystem.tryRedeemCode(ProfileCore.defaultData(), "CREATOR")
+	if creatorOk or creatorReason ~= "creator_partner_coming_soon" then
+		return fail("creator code did not report coming soon")
+	end
+
+	-- Item 201: starter popup exactly at the Run 3 settle.
+	if not CurrencyFormat.shouldTriggerStarterPackPopup(3, false) then
+		return fail("starter popup missing at Run 3")
+	end
+	if CurrencyFormat.shouldTriggerStarterPackPopup(2, false) then
+		return fail("starter popup fired before Run 3")
+	end
+	if CurrencyFormat.shouldTriggerStarterPackPopup(0, false) then
+		return fail("starter popup fired at spawn")
+	end
+
+	-- Items 208/213: pass apply + frenzy thank-you through GameCore.
+	local core = GameCore.create()
+	local buyerProf = ProfileCore.defaultData()
+	local thankerProf = ProfileCore.defaultData()
+	GameCore.addPlayer(core, 9501, "FrenzyBuyer", buyerProf)
+	GameCore.addPlayer(core, 9502, "FrenzyThanker", thankerProf)
+	local passApplied = GameCore.applyOwnedGamePass(core, 9501, "pass_vip")
+	if not passApplied or buyerProf.OwnsVIP ~= true then
+		return fail("verified pass did not apply live")
+	end
+	if GameCore.applyOwnedGamePass(core, 9501, "pass_vip") then
+		return fail("pass applied twice")
+	end
+	GameCore.handleProcessReceipt(core, 9501, "st_frenzy_1", "prod_server_frenzy", 1000)
+	local rubbleBefore = buyerProf.Rubble :: number
+	local thankOk, _thankReason, thankRes = GameCore.handleThankFrenzyBuyer(core, 9502, 1500)
+	if not thankOk or thankRes == nil or thankRes.rubbleGranted ~= 10 then
+		return fail("frenzy thank-you did not pay +10")
+	end
+	if (buyerProf.Rubble :: number) ~= rubbleBefore + 10 then
+		return fail("buyer balance did not gain the thank-you pop")
+	end
+	local thankAgain = GameCore.handleThankFrenzyBuyer(core, 9502, 1501)
+	if thankAgain then
+		return fail("second thank-you from same player paid again")
+	end
+
+	-- Item 205: bubble + sweep on controlled runtime parts.
+	local bubbleRun = RunCore.createRun(77, 4242, TrackSystem.defaultLevels(), false, false)
+	local runtime1 = bubbleRun.runtimes[1]
+	if runtime1 == nil then
+		return fail("segment 1 runtime missing")
+	end
+	local function fakePart(partId: string, pos: { number }): DamageModel.PartRuntimeState
+		return {
+			spec = {
+				id = partId,
+				kind = "wall",
+				materialId = "glass",
+				maxHealth = 5,
+				baseDamageValue = 20,
+				isLoadBearing = false,
+				isWeakPoint = false,
+				isCore = false,
+				supportedBy = {},
+				position = pos,
+				size = { 4, 4, 4 },
+				debrisLifetime = 2,
+				unanchorBatch = 0,
+			},
+			health = 5,
+			crackState = 0,
+			broken = false,
+		}
+	end
+	runtime1.parts["st_fake_ahead"] = fakePart("st_fake_ahead", { 0, 22, -30 })
+	table.insert(runtime1.partOrder, "st_fake_ahead")
+	runtime1.parts["st_fake_side"] = fakePart("st_fake_side", { 30, 22, -30 })
+	table.insert(runtime1.partOrder, "st_fake_side")
+	RunCore.endRun(bubbleRun, "fuel")
+	local refuelOk = RunCore.tryEmergencyRefuel(bubbleRun)
+	if not refuelOk then
+		return fail("controlled refuel failed")
+	end
+	if not (runtime1.parts["st_fake_ahead"] :: DamageModel.PartRuntimeState).broken then
+		return fail("60-stud sweep did not clear the ahead part")
+	end
+	if #bubbleRun.lastRefuelSweep < 1 then
+		return fail("sweep record empty")
+	end
+	if not RunCore.isInvulnerable(bubbleRun) then
+		return fail("bubble not up after refuel")
+	end
+	local duringBubble = RunCore.reportImpact(bubbleRun, 1, "st_fake_side", nil, { 0, 0, 1 })
+	if duringBubble ~= nil then
+		return fail("impact landed inside the bubble")
+	end
+	bubbleRun.elapsed += 2.0
+	if RunCore.isInvulnerable(bubbleRun) then
+		return fail("bubble never expired")
+	end
+	local afterBubble = RunCore.reportImpact(bubbleRun, 1, "st_fake_side", nil, { 0, 0, 1 })
+	if afterBubble == nil then
+		return fail("impact blocked after bubble expiry")
+	end
+
+	-- Item 215: funnel step validation.
+	if not Telemetry.isValidFunnelStep("PromptClicked") then
+		return fail("funnel step invalid")
+	end
+	if Telemetry.isValidFunnelStep("Nope") then
+		return fail("bogus funnel step accepted")
+	end
+
+	-- Item 209: dynamic pack ladder prices and multiples.
+	local packExpect = {
+		{ id = "rubble_pack_small", mult = 10, price = 19 },
+		{ id = "rubble_pack_medium", mult = 30, price = 49 },
+		{ id = "rubble_pack_large", mult = 85, price = 119 },
+		{ id = "rubble_pack_mega", mult = 250, price = 299 },
+	}
+	for _, packRow in packExpect do
+		local packDef = balance.MONETIZATION[packRow.id]
+		if
+			packDef == nil
+			or packDef.scaleRunMultiple ~= packRow.mult
+			or packDef.priceRobux ~= packRow.price
+		then
+			return fail("pack ladder mismatch: " .. packRow.id)
+		end
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "receipt decision + ring + boost stack + condemn bundle + creator slot + starter timing + pass apply + frenzy thank + bubble/sweep + funnel steps + pack ladder verified",
+	}
+end
+
+-- FP5 Section 10 (items 226-250): retention loops, contracts, daily course.
+local function checkV25RetentionLoops(): SelfTest.CheckResult
+	local name = "FP5 retention loops (items 226-250)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+	local function makeSummary(overrides: { [string]: any }?): RunCore.RunSummary
+		local base: RunCore.RunSummary = {
+			runId = 1,
+			seed = 55,
+			endReason = "fuel",
+			distance = 800,
+			elapsed = 60,
+			damageDealt = 1000,
+			bankedScorePickups = 0,
+			maxChainMultiplier = 2,
+			partsBroken = 10,
+			glassBroken = 5,
+			woodBroken = 3,
+			stoneBroken = 1,
+			steelBroken = 0,
+			coresDestroyed = 1,
+			explosivesDetonated = 0,
+			tankersDestroyed = 0,
+			depotsDestroyed = 0,
+			updraftsUsed = 0,
+			pickupsCollected = 0,
+			tankerDropsCollected = 0,
+			bestSingleStructurePayout = 100,
+			baseRubble = 100,
+			finalRubble = 100,
+			usedEmergencyRefuel = false,
+			nonQualifying = false,
+			isCotD = false,
+			isFirstRun = false,
+		}
+		if overrides ~= nil then
+			local raw = base :: { [string]: any }
+			for k, v in overrides do
+				raw[k] = v
+			end
+		end
+		return base
+	end
+
+	-- Items 226/227: pool size + fresh tier span.
+	if not (#balance.CONTRACTS.TEMPLATES >= 18) then
+		return fail("contract pool under 18")
+	end
+	local fresh = ProfileCore.defaultData()
+	MetaSystem.ensureActiveContracts(fresh, 17)
+	local seen: { [string]: boolean } = {}
+	for _, c in fresh.ActiveContracts do
+		local contract = c :: { [string]: any }
+		local tier = contract.difficulty
+		if type(tier) ~= "string" then
+			for _, tmpl in balance.CONTRACTS.TEMPLATES do
+				if tmpl.id == contract.id then
+					tier = tmpl.difficulty
+				end
+			end
+		end
+		if type(tier) == "string" then
+			seen[tier :: string] = true
+		end
+	end
+	if not (seen.easy and seen.medium and seen.stretch) then
+		return fail("fresh contracts do not span all tiers")
+	end
+
+	-- Item 228: weekly mega pays once with the crate cosmetic.
+	local wm = ProfileCore.defaultData()
+	local wmDone1 =
+		MetaSystem.applyWeeklyMegaContract(wm, makeSummary({ partsBroken = 300 }), "2026-12-09")
+	if wmDone1 then
+		return fail("weekly mega completed early")
+	end
+	local wmDone2, wmReward, wmCrate =
+		MetaSystem.applyWeeklyMegaContract(wm, makeSummary({ partsBroken = 250 }), "2026-12-09")
+	if not wmDone2 or wmReward ~= 2500 or wmCrate ~= "weekly_mega_ember" then
+		return fail("weekly mega payout/crate mismatch")
+	end
+
+	-- Item 229: login grace keeps the streak across one missed day.
+	local lp = ProfileCore.defaultData()
+	MetaSystem.claimDailyLogin(lp, "2026-12-09")
+	MetaSystem.claimDailyLogin(lp, "2026-12-10")
+	local _okL, _rL, grant3 = MetaSystem.claimDailyLogin(lp, "2026-12-12")
+	if grant3 == nil or grant3.day ~= 3 or grant3.graceUsed ~= true then
+		return fail("login grace did not keep the streak")
+	end
+
+	-- Items 231/246: medals pay once per day; day-3 streak badge fires.
+	local mp = ProfileCore.defaultData()
+	local _sA, totalA = MetaSystem.settleCotD(
+		mp,
+		"2026-12-09",
+		makeSummary({ isCotD = true, distance = 1200, damageDealt = 1000 })
+	)
+	if totalA ~= 650 then
+		return fail("bronze medal + participation total mismatch")
+	end
+	MetaSystem.settleCotD(
+		mp,
+		"2026-12-10",
+		makeSummary({ isCotD = true, distance = 100, damageDealt = 0 })
+	)
+	local _sB, _tB, _pB, _thB, _mB, _dB, streakBadge = MetaSystem.settleCotD(
+		mp,
+		"2026-12-11",
+		makeSummary({ isCotD = true, distance = 100, damageDealt = 0 })
+	)
+	if not streakBadge then
+		return fail("cotd streak badge did not fire on day 3")
+	end
+
+	-- Item 233: comeback boost after 3 days away.
+	local cb = ProfileCore.defaultData()
+	cb.LifetimeRuns = 5
+	MetaSystem.stampLastSeen(cb, 1700000000)
+	local cbGranted = MetaSystem.claimComebackBonus(cb, 1700000000 + 259200)
+	if not cbGranted then
+		return fail("comeback bonus not granted at 3 days")
+	end
+
+	-- Item 235: whats new gift pays exactly once per version.
+	local wn = ProfileCore.defaultData()
+	local wnOk, _wnR, wnAmt = MetaSystem.claimWhatsNewGift(wn)
+	if not wnOk or wnAmt ~= 100 or Retention.whatsNewCard(wn) ~= nil then
+		return fail("whats new gift/card mismatch")
+	end
+
+	-- Item 236: badge earned rules.
+	local bp = ProfileCore.defaultData()
+	bp.LifetimeRuns = 1
+	bp.BestDistance = 1000
+	if
+		not Retention.badgeEarned(bp, "first_flight") or not Retention.badgeEarned(bp, "pilot_1000")
+	then
+		return fail("badge earned rules mismatch")
+	end
+	if Retention.badgeEarned(bp, "legend_5000") then
+		return fail("legend badge earned early")
+	end
+
+	-- Item 237: group perk needs the server verdict.
+	local gp = ProfileCore.defaultData()
+	local gpNo = MetaSystem.claimGroupPerk(gp, false)
+	local gpYes = MetaSystem.claimGroupPerk(gp, true)
+	if gpNo or not gpYes then
+		return fail("group perk gating mismatch")
+	end
+
+	-- Item 239: ladder never sticks at the top rung.
+	if
+		Retention.nextMilestoneRung(10000) ~= 15000
+		or Retention.nextMilestoneRung(20000) ~= 25000
+	then
+		return fail("next milestone ladder sticks")
+	end
+
+	-- Item 240: personal records land from a qualifying summary.
+	local rp = ProfileCore.defaultData()
+	rp.ContractsEconomyRescaled = true
+	MetaSystem.applyRunSummary(
+		rp,
+		makeSummary({
+			distance = 2000,
+			distanceByTheme = { suburbia = 800 },
+			longestFiveXChainSeconds = 12.5,
+			fastest1000mSplitSeconds = 20.5,
+		}),
+		"2026-12-09"
+	)
+	local themeBests = rp.ThemeBestDistances :: { [string]: number }
+	if themeBests.suburbia ~= 800 or rp.LongestFiveXChainSeconds ~= 12.5 then
+		return fail("personal records not recorded")
+	end
+
+	-- Items 241-243: live events + prestaged updates ship disabled.
+	if #LiveEvents.activeEvents("2026-12-09") ~= 0 then
+		return fail("a live event shipped enabled")
+	end
+	if LiveEvents.update1Enabled() or LiveEvents.update2Enabled() then
+		return fail("a prestaged update shipped enabled")
+	end
+
+	-- Item 247: friend-beat toast rule uses the last-join baseline.
+	local fp = ProfileCore.defaultData()
+	fp.BestDistance = 1000
+	fp.LastSeenBestDistance = 1000
+	if Retention.friendBeatToast(fp, "Ace", 1500) == nil then
+		return fail("friend beat toast missing")
+	end
+	if Retention.friendBeatToast(fp, "Ace", 900) ~= nil then
+		return fail("friend beat toast fired for a slower friend")
+	end
+
+	-- Item 248: redeem expiry + cosmetic grant.
+	local codeProf = ProfileCore.defaultData()
+	local expOk, expReason = MetaSystem.tryRedeemCode(codeProf, "VOLCANO21", "2027-07-01", {})
+	if expOk or expReason ~= "code_expired" then
+		return fail("expired code not refused")
+	end
+	local cosOk = MetaSystem.tryRedeemCode(codeProf, "VOLCANO21", "2027-06-30", {})
+	if not cosOk then
+		return fail("unexpired cosmetic code refused")
+	end
+
+	-- Item 249: cohort outcomes resolve from profile flags.
+	local outcomes = Retention.cohortOutcomes({
+		HasCompletedFirstRun = true,
+		TriedDailyCourse = true,
+	})
+	if #outcomes ~= 2 then
+		return fail("cohort outcomes mismatch")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "contracts tiers + weekly mega + login grace + medals/streak + comeback + whatsnew + badges + group + ladder + records + liveevents/prestage + friend toast + redeem expiry + cohorts verified",
+	}
+end
+
+-- FP5 Section 11 (items 251-275): mobile perf pure rules in-engine.
+local function checkV25MobilePerf(): SelfTest.CheckResult
+	local name = "FP5 S11 mobile perf (items 251-275)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 254: quantized intent round-trip.
+	local q = MobilePerf.quantizeIntent({
+		runId = 9,
+		steerX = -1,
+		steerY = 0.5,
+		throttle = balance.FLIGHT.MAX_THROTTLE,
+		airBrake = true,
+		lowDebris = true,
+		fps = 60,
+	})
+	local decoded = MobilePerf.decodeIntent(MobilePerf.encodeIntent(q))
+	if decoded == nil or decoded.runId ~= 9 or decoded.steerX ~= -1 or not decoded.airBrake then
+		return fail("intent buffer round-trip broke")
+	end
+	if MobilePerf.decodeIntent(buffer.create(3)) ~= nil then
+		return fail("short buffer accepted")
+	end
+
+	-- Items 251/257: pool + streaming window budgets.
+	if 150 > MobilePerf.poolPrewarmTotal() then
+		return fail("segment pool pre-warm too small")
+	end
+	if not MobilePerf.streamingWithinBudget(220) then
+		return fail("streaming window over memory budget")
+	end
+
+	-- Items 255/256/268: remote kinds, rival lead, break batches.
+	if not MobilePerf.isUnreliableRemote("VisualTelemetry") then
+		return fail("visual telemetry must be unreliable")
+	end
+	if MobilePerf.isUnreliableRemote("FlightTick") then
+		return fail("own flight tick must stay reliable")
+	end
+	local stepped = MobilePerf.rivalRenderStep(
+		{ 0, 0, 0 },
+		{ 100, 0, 0 },
+		{ 90, 0, 0 },
+		0.1,
+		1 / 60
+	)
+	if 2 >= stepped[1] then
+		return fail("rival velocity lead missing")
+	end
+	if MobilePerf.makeBreakBatch({ 1, 2 }).count ~= 2 then
+		return fail("break batch count wrong")
+	end
+
+	-- Items 262/263/266: maid disconnects, text cache skips ties, light cap.
+	local maid = MobilePerf.newMaid()
+	local disconnected = 0
+	MobilePerf.maidGiveTask(maid, {
+		Disconnect = function()
+			disconnected += 1
+		end,
+	})
+	MobilePerf.maidDestroy(maid)
+	if disconnected ~= 1 or MobilePerf.maidCount(maid) ~= 0 then
+		return fail("maid did not disconnect its task")
+	end
+	local cache = MobilePerf.newTextCache()
+	if not MobilePerf.setCachedText(cache, "fuel", "42%") then
+		return fail("first text write must paint")
+	end
+	if MobilePerf.setCachedText(cache, "fuel", "42%") then
+		return fail("unchanged text must skip")
+	end
+	if
+		MobilePerf.lightPlan({ thruster = true, aura = true, explosions = 9, orbs = 9 }).total > 4
+	then
+		return fail("light plan over budget")
+	end
+
+	-- Item 275: soak verdict math (flat passes, leaking fails).
+	local flatTracker = MobilePerf.newSoakTracker()
+	for i = 1, MobilePerf.SOAK_RUNS do
+		MobilePerf.recordSoakSample(flatTracker, i, 400 + (i % 3))
+	end
+	if not MobilePerf.soakVerdict(flatTracker).ok then
+		return fail("flat soak must pass")
+	end
+	local leakTracker = MobilePerf.newSoakTracker()
+	for i = 1, MobilePerf.SOAK_RUNS do
+		MobilePerf.recordSoakSample(leakTracker, i, 400 + i * 3)
+	end
+	if MobilePerf.soakVerdict(leakTracker).ok then
+		return fail("leaking soak must fail")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "intent buffer + pool/streaming budgets + telemetry kinds + rival lead + break batch + maid + text cache + light cap + soak verdict verified",
+	}
+end
+
+local function checkV25AudioDesign(): SelfTest.CheckResult
+	local name = "FP5 S12 audio/haptics (items 276-300)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 276/277: stem gating + the -4 dB duck factor.
+	local early = AudioDesign.musicStemVolumes({ inFlight = true, chainMult = 1, distance = 10 })
+	if early.layer2 ~= 0 or early.layer3 ~= 0 then
+		return fail("early flight must stay groove-only")
+	end
+	local hot = AudioDesign.musicStemVolumes({
+		inFlight = true,
+		chainMult = 5,
+		distance = 2000,
+		raceSecondsLeft = 10,
+	})
+	if 0 >= hot.layer2 or 0 >= hot.layer3 then
+		return fail("5x chain must raise layers 2 and 3")
+	end
+	if math.abs(AudioDesign.duckFactor(10, 9.9) - 10 ^ (-4 / 20)) > 0.001 then
+		return fail("duck must be exactly -4 dB")
+	end
+
+	-- Items 278-282: doppler gate, jitter bounds, pentatonic ladder, drop.
+	if not AudioDesign.dopplerEligible(130, 6, true, false) then
+		return fail("doppler skim must qualify")
+	end
+	if AudioDesign.dopplerEligible(80, 6, true, false) then
+		return fail("slow skim must stay silent")
+	end
+	if
+		math.abs(AudioDesign.pitchJitter(0) - 0.92) > 0.001
+		or math.abs(AudioDesign.pitchJitter(1) - 1.08) > 0.001
+	then
+		return fail("pitch jitter band wrong")
+	end
+	if #AudioDesign.chainChimePattern(5) ~= 3 then
+		return fail("5x chime must be a chord")
+	end
+	local dropPat = AudioDesign.chainDropPattern()
+	if 0 >= dropPat[1].pitch - dropPat[#dropPat].pitch then
+		return fail("power-down must descend")
+	end
+
+	-- Items 288/289/293: alarm crossing, sputter rhythm, haptic language.
+	if not AudioDesign.lowHullCrossed(0.3, 0.2) or AudioDesign.lowHullCrossed(0.2, 0.1) then
+		return fail("low-hull alarm must fire once on crossing")
+	end
+	if AudioDesign.sputterPatternAt(0).label ~= "cough" then
+		return fail("sputter cycle must open with a cough")
+	end
+	local glassHaptic = AudioDesign.hapticForImpact("glass", false, false)
+	if math.abs(glassHaptic.strength - 0.15) > 0.001 then
+		return fail("glass haptic must be 0.15")
+	end
+	local blastHaptic = AudioDesign.hapticForImpact("stone", true, false)
+	if math.abs(blastHaptic.strength - 0.85) > 0.001 then
+		return fail("core blast haptic must be 0.85")
+	end
+
+	-- Items 290/291/300: groups, compressor, spatial rolloff, licence audit.
+	if #AudioDesign.SOUND_GROUPS ~= 4 then
+		return fail("expected four sound groups")
+	end
+	if 1 >= AudioDesign.compressorSettings().ratio then
+		return fail("compressor ratio must exceed 1")
+	end
+	local fireworks = AudioDesign.spatialRolloff("fireworks")
+	if fireworks.minDistance >= fireworks.maxDistance then
+		return fail("fireworks rolloff inverted")
+	end
+	if not AudioDesign.auditSoundIds({ "rbxasset://sounds/victory.wav" }).ok then
+		return fail("built-in ids must pass the audit")
+	end
+	if AudioDesign.auditSoundIds({ "rbxassetid://42" }).ok then
+		return fail("user asset ids must fail the audit")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "stems + duck + doppler + jitter + pentatonic + power-down + alarm + sputter + haptics + groups/compressor/rolloff + licence audit verified",
+	}
+end
+
+-- FP5 Section 13 (items 301-325): FTUE choreography, first-run floor,
+-- accessibility toggles, input maps, contrast, tips and readiness rules.
+local function checkV25FtueAccessibility(): SelfTest.CheckResult
+	local name = "FP5 FTUE + accessibility (items 301-325)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	if not Ftue.isBrandNewProfile({}) then
+		return fail("empty profile must count as brand-new")
+	end
+	if Ftue.firstLaunchPromptText(true) ~= "LAUNCH YOUR FIRST ROCKET!" then
+		return fail("first-rocket prompt text drifted")
+	end
+	if not Ftue.spawnFacingOk() then
+		return fail("spawn must face the podium and overlook")
+	end
+	if not Ftue.ghostVisible(true, 1.5, false) or Ftue.ghostVisible(true, 0.5, true) then
+		return fail("drag ghost window or touch-vanish broke")
+	end
+
+	local plans: { CanyonGenerator.SegmentPlan } = {}
+	for seg = 1, 4 do
+		table.insert(plans, CanyonGenerator.generateSegment(4242, seg, true))
+	end
+	if not Ftue.teachingChoreographyOk(plans) then
+		return fail("teaching choreography beats missing")
+	end
+	if plans[4].isTeaching then
+		return fail("segment 4 must be a normal segment")
+	end
+	local starterStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	local impulse = starterStats.massClass * math.max(15, starterStats.cruiseSpeed) * 0.52
+	local woodFrac = Ftue.teachingWoodHullFraction(impulse)
+	if 0 >= woodFrac or woodFrac > 0.10 then
+		return fail("teaching wood hit must stay gentle")
+	end
+
+	local crashRun = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), true, false)
+	for _ = 1, 600 do
+		if crashRun.ended or crashRun.distance >= 250 then
+			break
+		end
+		RunCore.step(crashRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	RunCore.endRun(crashRun, "ground")
+	local crashSummary = RunCore.settleRun(crashRun, 1.0, false, false)
+	if crashSummary == nil then
+		return fail("250m crash settle failed")
+	end
+	if 35 > crashSummary.finalRubble then
+		return fail("Run 1 crash at 250m must still afford Upgrade #1")
+	end
+	local guarantee = crashSummary.firstRunGuaranteeRubble or 0
+	if 0 >= guarantee then
+		return fail("first-run guarantee must be itemised")
+	end
+
+	if
+		Ftue.firstUpgradeGuideStage({ justEndedFirstRun = true, totalLevels = 0 })
+		~= "pulse_run_end"
+	then
+		return fail("guide stage 1 broke")
+	end
+	if Ftue.firstUpgradeGuideStage({ completedFirstRun = true, totalLevels = 1 }) ~= "done" then
+		return fail("guide must release after the first buy")
+	end
+	local sides = Ftue.controlSides(true)
+	if sides.steer ~= "right" or sides.throttle ~= "left" then
+		return fail("left-handed side swap broke")
+	end
+	if not Ftue.paletteShapesDistinct(true) or not Ftue.paletteShapesDistinct(false) then
+		return fail("pickup palettes must differ by shape and icon")
+	end
+	if Ftue.shakeScale(true) ~= 0.25 then
+		return fail("reduced shake must scale to 25 percent")
+	end
+	if Ftue.bindingFor("desktop", "fly_again") ~= "R" then
+		return fail("desktop R Fly Again binding broke")
+	end
+	if Ftue.bindingFor("gamepad", "fly_again") ~= "A" then
+		return fail("gamepad A Fly Again binding broke")
+	end
+	local capW, capH = Ftue.cappedButtonSize("throttle", 999, 999)
+	if capW ~= 152 or capH ~= 74 then
+		return fail("tablet throttle cap broke")
+	end
+	if Ftue.screenInsetsFor("gameplay_hud") ~= "CoreUISafeInsets" then
+		return fail("gameplay HUD must use CoreUISafeInsets")
+	end
+	if not Ftue.allSmallContrastOk() then
+		return fail("small-text contrast pairs must clear 4.5 to 1")
+	end
+	if Ftue.refuelTapAllowed(0.4) or not Ftue.refuelTapAllowed(0.5) then
+		return fail("refuel tap guard window broke")
+	end
+	if not (Ftue.flyAgainSlot().xScale > 0.5) then
+		return fail("Fly Again must sit on the right")
+	end
+	if not Ftue.shopArrowVisible(true) or Ftue.shopArrowVisible(false) then
+		return fail("shop arrow must follow the free daily reward only")
+	end
+	if CurrencyFormat.formatCompactNumber(14500) ~= "14.5K" then
+		return fail("compact number format broke")
+	end
+	if #Ftue.controlsDiagram() ~= 3 then
+		return fail("help diagram needs Mobile, PC, Controller")
+	end
+	if Ftue.modeUnlocked({}) or not Ftue.modeUnlocked({ HasCompletedFirstRun = true }) then
+		return fail("first-run mode unlock broke")
+	end
+	if Ftue.autoLocalizeFor("Pct") or not Ftue.autoLocalizeFor("Title") then
+		return fail("localization readiness rule broke")
+	end
+	local audit = Ftue.auditLabels(Ftue.PRIMARY_LABELS)
+	if not audit.ok then
+		return fail("a primary label exceeds 6 words")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "first prompt + ghost, teaching beats, Run 1 floor, guide stages, sides/palettes/shake, input maps, caps/insets/contrast, icons/tips/guard, slots/arrow/numbers, diagram/unlocks/localization verified",
+	}
+end
+
+-- FP5 Section 14 (items 326-350): server anti-exploit guards, telemetry
+-- funnels, profile sanitation, v1_live_ stores and release inventories.
+local function checkV25SecurityRelease(): SelfTest.CheckResult
+	local name = "FP5 security + release engineering (items 326-350)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 326/327: capacitor drains to overheat server-side; speed floor.
+	local capRun = RunCore.createRun(1, 326, TrackSystem.defaultLevels(), false, false)
+	for _ = 1, 35 do
+		RunCore.step(capRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = true })
+	end
+	if capRun.airBrakeCharge ~= 0 or capRun.overheatCount ~= 1 then
+		return fail("capacitor did not overheat exactly once server-side")
+	end
+	if 0 >= capRun.airBrakeOverheatUntil then
+		return fail("overheatUntil not stamped")
+	end
+	capRun.speed = 0
+	RunCore.step(capRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	if 0 >= capRun.speed then
+		return fail("speed floor lifted a tampered zero speed")
+	end
+
+	-- Item 328: far pickup claim rejects; in-range claim collects.
+	local core328 = GameCore.create()
+	local profile328 = ProfileCore.defaultData()
+	GameCore.addPlayer(core328, 26328, "SelfTestClaim", profile328)
+	local okStart328 =
+		GameCore.handleStartRun(core328, 26328, { isCotD = false }, 10.0, "2026-12-09")
+	if not okStart328 then
+		return fail("claim run failed to start")
+	end
+	local sess328 = core328.sessions[26328]
+	if sess328 == nil or sess328.activeRun == nil then
+		return fail("claim session missing after start")
+	end
+	local run328 = sess328.activeRun
+	RunCore.ensureSegmentsAhead(run328, 1, 12)
+	local slotId328: string? = nil
+	local slotPos328: { number }? = nil
+	local slotSeg328 = 0
+	for segIdx328 = 1, 12 do
+		local seg328 = run328.segments[segIdx328]
+		if seg328 ~= nil then
+			for _, slot328 in seg328.pickups do
+				if slot328.kind == "fuel" then
+					slotId328 = slot328.id
+					slotPos328 = slot328.position
+					slotSeg328 = segIdx328
+					break
+				end
+			end
+		end
+		if slotId328 ~= nil then
+			break
+		end
+	end
+	if slotId328 == nil or slotPos328 == nil then
+		return fail("no fuel slot in generated table")
+	end
+	local okFar328, reasonFar328 = GameCore.handleCollectPickup(
+		core328,
+		26328,
+		{ runId = run328.runId, pickupId = slotId328, segmentIndex = slotSeg328 },
+		20.0
+	)
+	if okFar328 or reasonFar328 ~= "pickup_too_far" then
+		return fail("far pickup claim not rejected")
+	end
+	run328.pos = { slotPos328[1], slotPos328[2], slotPos328[3] }
+	local okNear328 = GameCore.handleCollectPickup(
+		core328,
+		26328,
+		{ runId = run328.runId, pickupId = slotId328, segmentIndex = slotSeg328 },
+		21.0
+	)
+	if not okNear328 then
+		return fail("in-range pickup claim rejected")
+	end
+
+	-- Item 329/330: duplicate panel + future chain timestamp reject.
+	local dupRun = RunCore.createRun(2, 329, TrackSystem.defaultLevels(), false, false)
+	RunCore.ensureSegmentsAhead(dupRun, 1, 12)
+	local stoneSeg329: number? = nil
+	local stoneId329: string? = nil
+	local glassSeg330: number? = nil
+	local glassId330: string? = nil
+	local glassSeg331: number? = nil
+	local glassId331: string? = nil
+	for segIdx329 = 1, 12 do
+		local runtime329 = dupRun.runtimes[segIdx329]
+		if runtime329 ~= nil then
+			for _, partId329 in runtime329.partOrder do
+				local ps329 = runtime329.parts[partId329]
+				if ps329 ~= nil and not ps329.broken then
+					if ps329.spec.materialId == "stone" and stoneId329 == nil then
+						stoneSeg329 = segIdx329
+						stoneId329 = partId329
+					end
+					if ps329.spec.materialId == "glass" and glassId330 == nil then
+						glassSeg330 = segIdx329
+						glassId330 = partId329
+					elseif ps329.spec.materialId == "glass" and glassId331 == nil then
+						glassSeg331 = segIdx329
+						glassId331 = partId329
+					end
+				end
+			end
+		end
+		if stoneId329 ~= nil and glassId330 ~= nil and glassId331 ~= nil then
+			break
+		end
+	end
+	if stoneId329 == nil or glassId330 == nil or glassId331 == nil then
+		return fail("stone/glass sample parts missing")
+	end
+	dupRun.distance = (stoneSeg329 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	if
+		RunCore.reportImpact(dupRun, stoneSeg329 :: number, stoneId329 :: string, nil, nil) == nil
+	then
+		return fail("first stone claim failed")
+	end
+	if
+		RunCore.reportImpact(dupRun, stoneSeg329 :: number, stoneId329 :: string, nil, nil) ~= nil
+	then
+		return fail("duplicate panel claim accepted")
+	end
+	dupRun.distance = (glassSeg330 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg330 :: number, glassId330 :: string, nil, nil)
+	if dupRun.chainHits ~= 2 then
+		return fail("chain did not build on consecutive hits")
+	end
+	-- Item 330: a future-frozen timestamp resets the next hit to 1.
+	dupRun.lastHitTime = dupRun.elapsed + 9999
+	dupRun.distance = (glassSeg331 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg331 :: number, glassId331 :: string, nil, nil)
+	if dupRun.chainHits ~= 1 then
+		return fail("future chain timestamp kept the chain alive")
+	end
+
+	-- Item 331: clamp extremes, reject NaN intent.
+	local clamped331 =
+		SecurityGuards.clampIntent({ steerX = 999, steerY = -999, throttle = math.huge })
+	if clamped331.steerX ~= 1 or clamped331.steerY ~= -1 then
+		return fail("intent clamp failed")
+	end
+	if SecurityGuards.isFiniteNumber(0 / 0) then
+		return fail("NaN not detected")
+	end
+
+	-- Item 332: token bucket burst + refill.
+	local bucket332 = SecurityGuards.newTokenBucket(100.0)
+	for _ = 1, 30 do
+		if not SecurityGuards.tryTakeToken(bucket332, 100.0, 1) then
+			return fail("token burst drained early")
+		end
+	end
+	if SecurityGuards.tryTakeToken(bucket332, 100.0, 1) then
+		return fail("empty bucket accepted a spend")
+	end
+
+	-- Item 333/334: repair clamps + v1_live_ names.
+	local dirty333 = ProfileCore.defaultData()
+	dirty333.Rubble = -500
+	dirty333.CondemnLevel = 999
+	dirty333.TrackLevels.tank_capacity = 999
+	ProfileCore.repair(dirty333)
+	if dirty333.Rubble ~= 0 or dirty333.CondemnLevel ~= 10 then
+		return fail("profile repair clamp failed")
+	end
+	if dirty333.TrackLevels.tank_capacity > 40 then
+		return fail("track level clamp failed")
+	end
+	if ProfileCore.profileStoreName(false) ~= "v1_live_PlayerData" then
+		return fail("v1_live_ prefix missing")
+	end
+	if not ProfileCore.segregationOk(false) then
+		return fail("live segregation broken")
+	end
+
+	-- Items 338-342: funnel/health/race/monetization telemetry buffers.
+	Telemetry.clearBufferedEvents()
+	Telemetry.logFirstRunFunnelStep(nil, "StartedRun1")
+	Telemetry.logFirstRunFunnelStep(nil, "BogusStep")
+	if #Telemetry.bufferedEvents() ~= 1 then
+		return fail("first-run funnel logging wrong")
+	end
+	local sampler338 = Telemetry.newHealthSampler()
+	for _ = 1, 60 do
+		Telemetry.sampleHealth(sampler338, 1 / 60)
+	end
+	local snap338 = Telemetry.healthSnapshot(sampler338, 4, 150)
+	if 1 > snap338.avgFrameMs or snap338.players ~= 4 then
+		return fail("health snapshot wrong")
+	end
+	if not Telemetry.meetsReasonTargets({ fuel = 45, integrity = 40, ground = 15 }) then
+		return fail("reason targets wrong")
+	end
+	if Telemetry.funnelItemKey("prod_2x_this_run") ~= "2xThisRun" then
+		return fail("monetization funnel key wrong")
+	end
+	if Telemetry.funnelItemKey("cos_skin_gold") ~= "Cosmetics" then
+		return fail("cosmetics funnel rollup wrong")
+	end
+
+	-- Items 347/348/350: description, maturity/devices, cadence pinned.
+	if not LaunchReadiness.descriptionOk() then
+		return fail("experience description invalid")
+	end
+	if not LaunchReadiness.maturityOk() or not LaunchReadiness.deviceCompatibilityOk() then
+		return fail("maturity/device inventory drifted")
+	end
+	if not LaunchReadiness.retentionTargetsOk() then
+		return fail("retention targets drifted")
+	end
+	if not LaunchReadiness.discoveryAssetsOk() then
+		return fail("discovery assets drifted")
+	end
+
+	return { name = name, passed = true, detail = "ok" }
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -2616,12 +3706,25 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV24EconomyRebalance2)
 	SelfTest.RegisterCheck(checkV24RaceOverhaul)
 	SelfTest.RegisterCheck(checkV24HubPodiumSignage)
+	SelfTest.RegisterCheck(checkV25HubLife)
 	SelfTest.RegisterCheck(checkV24GarageMorphing)
 	SelfTest.RegisterCheck(checkV24FlightFeel)
 	SelfTest.RegisterCheck(checkV24Landscape)
 	SelfTest.RegisterCheck(checkV24PrePublishQA)
 	SelfTest.RegisterCheck(checkV24PrePublishQA2)
 	SelfTest.RegisterCheck(checkV24LaunchReadiness)
+	-- FP5 Section 9 (items 201-225): monetization funnel integrity.
+	SelfTest.RegisterCheck(checkV25MonetizationFunnel)
+	-- FP5 Section 10 (items 226-250): retention loops.
+	SelfTest.RegisterCheck(checkV25RetentionLoops)
+	-- FP5 Section 11 (items 251-275): mobile performance/memory/network rules.
+	SelfTest.RegisterCheck(checkV25MobilePerf)
+	-- FP5 Section 12 (items 276-300): adaptive audio + haptic language.
+	SelfTest.RegisterCheck(checkV25AudioDesign)
+	-- FP5 Section 13 (items 301-325): FTUE + accessibility.
+	SelfTest.RegisterCheck(checkV25FtueAccessibility)
+	-- FP5 Section 14 (items 326-350): security + release engineering.
+	SelfTest.RegisterCheck(checkV25SecurityRelease)
 end
 
 return DemolitionSelfTest

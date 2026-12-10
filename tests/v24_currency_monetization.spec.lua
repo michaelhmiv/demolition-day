@@ -402,7 +402,11 @@ return {
 				30,
 				"medium multiple"
 			)
-			assertEq(balance.MONETIZATION.rubble_pack_large.scaleRunMultiple, 100, "large multiple")
+			assertEq(
+				balance.MONETIZATION.rubble_pack_large.scaleRunMultiple,
+				85,
+				"large multiple (FP5 item 209: 85x)"
+			)
 		end,
 	},
 }

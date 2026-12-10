@@ -91,6 +91,13 @@ jobs:
       - name: Lune unit tests
         run: lune run tests/run_tests
 
+      # FP5 item 344: pre-publish checklist (print scan here; the tool
+      # gates above already ran as steps, so SKIP_TOOLS avoids repeats).
+      - name: Pre-publish checklist script (FP5 344)
+        env:
+          PREPUBLISH_SKIP_TOOLS: "1"
+        run: bash ci/prepublish-check.sh
+
       - name: Rojo build
         run: rojo build default.project.json --output build.rbxl
 
@@ -267,6 +274,13 @@ jobs:
             jq -r '.output.results[0].failures[]' selftest-results/task-final.json
             exit 1
           fi
+
+      # FP5 item 344: verify the SelfTest verdict file failed = 0.
+      - name: Pre-publish checklist script (SelfTest verdict)
+        if: always()
+        env:
+          PREPUBLISH_SKIP_TOOLS: "1"
+        run: bash ci/prepublish-check.sh
 
       - name: Upload SelfTest results and logs
         if: always()

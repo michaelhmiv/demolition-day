@@ -20,8 +20,14 @@ local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local MetaSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MetaSystem"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
+local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
+local Retention = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Retention"))
 
 local UiTheme = require(script.Parent.UiTheme)
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
+local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 
 local RunEndSurface = {}
 
@@ -32,13 +38,19 @@ export type RunEndCallbacks = {
 	onOdometerTick: (() -> ())?,
 	onRaceRematch: (() -> ())?,
 	onRaceEmote: ((string) -> ())?,
+	-- FP5 item 201: Run 3 settle opens the Starter Pack drawer.
+	onShowStarterPack: (() -> ())?,
 }
 
 export type RunEndHandle = {
 	root: Frame,
 	show: ({ [string]: any }, { [string]: any }?) -> (),
 	showEmergencyRefuel: (boolean, () -> (), number?, number?, number?, string?) -> (),
+	hideEmergencyRefuel: () -> (),
+	animateDoubleThisRun: (number) -> (),
 	hide: () -> (),
+	-- FP5 items 310/311: R / gamepad-A Fly Again reuses the button path.
+	flyAgain: () -> (),
 }
 
 local function formatEndReason(reason: any): string
@@ -56,8 +68,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local C = UiTheme.COLORS
 	local lastWasCotD = false
 	local lastHadPodium = false
+	local lastFinalRubble = 0
 	local odometerNonce = 0
 	local refuelNonce = 0
+	local refuelShownAt = 0 -- FP5 item 317: tap-guard clock
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "RunEndSurface"
@@ -150,6 +164,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleRobuxButton(refuelBuyBtn, 12)
 	UiTheme.addTextStroke(refuelBuyBtn, 2)
 	refuelBuyBtn.Activated:Connect(function()
+		-- FP5 item 317: ignore frantic crash-moment taps for 0.5s.
+		if not Ftue.refuelTapAllowed(os.clock() - refuelShownAt) then
+			return
+		end
 		UiTheme.promptMonetizationItem("prod_emergency_refuel", callbacks.onNotice, refuelBuyBtn)
 	end)
 
@@ -420,6 +438,49 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	podiumRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	podiumRowsLayout.Parent = podiumRows
 
+	-- FP5 item 144: 5-second REMATCH VOTE bar (consent fill + window drain).
+	local rematchBarBg = Instance.new("Frame")
+	rematchBarBg.Name = "RematchVoteBar"
+	rematchBarBg.LayoutOrder = 4
+	rematchBarBg.Size = UDim2.new(1, 0, 0, 24)
+	rematchBarBg.BackgroundColor3 = C.CARD_ROW
+	rematchBarBg.ClipsDescendants = true
+	rematchBarBg.Visible = false
+	rematchBarBg.ZIndex = 13
+	rematchBarBg.Parent = podiumBox
+	UiTheme.addCorner(rematchBarBg, 6)
+	local rematchBarFill = Instance.new("Frame")
+	rematchBarFill.Name = "RematchConsentFill"
+	rematchBarFill.Size = UDim2.fromScale(0, 1)
+	rematchBarFill.BackgroundColor3 = C.GREEN
+	rematchBarFill.BorderSizePixel = 0
+	rematchBarFill.ZIndex = 13
+	rematchBarFill.Parent = rematchBarBg
+	UiTheme.addCorner(rematchBarFill, 6)
+	local rematchWindowFill = Instance.new("Frame")
+	rematchWindowFill.Name = "RematchWindowFill"
+	rematchWindowFill.Size = UDim2.fromScale(1, 0)
+	rematchWindowFill.AnchorPoint = Vector2.new(0, 1)
+	rematchWindowFill.Position = UDim2.fromScale(0, 1)
+	rematchWindowFill.BackgroundColor3 = C.GOLD
+	rematchWindowFill.BorderSizePixel = 0
+	rematchWindowFill.ZIndex = 14
+	rematchWindowFill.Parent = rematchBarBg
+	local rematchBarLabel = Instance.new("TextLabel")
+	rematchBarLabel.Name = "RematchVoteLabel"
+	rematchBarLabel.Size = UDim2.new(1, -12, 1, 0)
+	rematchBarLabel.Position = UDim2.fromOffset(6, 0)
+	rematchBarLabel.BackgroundTransparency = 1
+	rematchBarLabel.Font = UiTheme.FONT_DISPLAY
+	rematchBarLabel.Text = "REMATCH VOTE"
+	rematchBarLabel.TextColor3 = C.TEXT_WHITE
+	rematchBarLabel.TextSize = 12
+	rematchBarLabel.TextScaled = true
+	rematchBarLabel.TextXAlignment = Enum.TextXAlignment.Left
+	rematchBarLabel.ZIndex = 15
+	rematchBarLabel.Parent = rematchBarBg
+	UiTheme.addTextStroke(rematchBarLabel, 1.5)
+
 	local podiumFairLabel = Instance.new("TextLabel")
 	podiumFairLabel.Name = "PodiumFairPlay"
 	podiumFairLabel.LayoutOrder = 3
@@ -432,6 +493,54 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	podiumFairLabel.TextScaled = true
 	podiumFairLabel.ZIndex = 13
 	podiumFairLabel.Parent = podiumBox
+
+	-- FP5 item 201: Starter Pack popup button, shown once on the Run 3
+	-- settle only (server starterPackPopup flag), never mid-flight.
+	local starterBtn = Instance.new("TextButton")
+	starterBtn.Name = "StarterPackPopupButton"
+	starterBtn.LayoutOrder = 7
+	starterBtn.Size = UDim2.new(1, 0, 0, 44)
+	starterBtn.BackgroundColor3 = C.GOLD
+	starterBtn.Font = UiTheme.FONT_DISPLAY
+	starterBtn.Text = ""
+	starterBtn.Visible = false
+	starterBtn.ZIndex = 12
+	starterBtn.Parent = bodyScroll
+	UiTheme.styleRobuxButton(starterBtn, 10)
+
+	local starterTitle = Instance.new("TextLabel")
+	starterTitle.Name = "StarterPackPopupTitle"
+	starterTitle.Size = UDim2.new(1, -12, 0, 20)
+	starterTitle.Position = UDim2.fromOffset(6, 3)
+	starterTitle.BackgroundTransparency = 1
+	starterTitle.Font = UiTheme.FONT_DISPLAY
+	starterTitle.Text = "STARTER PACK — 3X VALUE!"
+	starterTitle.TextColor3 = C.TEXT_WHITE
+	starterTitle.TextSize = 13
+	starterTitle.TextScaled = true
+	starterTitle.ZIndex = 13
+	starterTitle.Parent = starterBtn
+	UiTheme.addTextStroke(starterTitle, 2)
+
+	local starterSub = Instance.new("TextLabel")
+	starterSub.Name = "StarterPackPopupSub"
+	starterSub.Size = UDim2.new(1, -12, 0, 14)
+	starterSub.Position = UDim2.fromOffset(6, 24)
+	starterSub.BackgroundTransparency = 1
+	starterSub.Font = UiTheme.FONT_BOLD
+	starterSub.Text = "Hazard Skin + Flame Trail + 30m 2x + Rubble Bundle — tap to view!"
+	starterSub.TextColor3 = Color3.fromRGB(255, 240, 200)
+	starterSub.TextSize = 10
+	starterSub.TextScaled = true
+	starterSub.ZIndex = 13
+	starterSub.Parent = starterBtn
+	UiTheme.addTextStroke(starterSub, 1.5)
+
+	starterBtn.Activated:Connect(function()
+		if callbacks.onShowStarterPack ~= nil then
+			callbacks.onShowStarterPack()
+		end
+	end)
 
 	-- Total Rubble Row + inline 2x THIS RUN button (Fix Pass 4 rows 9/10)
 	local totalRow = Instance.new("Frame")
@@ -482,7 +591,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	offerBtn.Position = UDim2.fromScale(0.65, 0)
 	offerBtn.Font = UiTheme.FONT_DISPLAY
 	offerBtn.Text = "2x RUN ("
-		.. UiTheme.formatRobux(balance.MONETIZATION.prod_2x_this_run.priceRobux)
+		.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_2x_this_run"))
 		.. ")"
 	offerBtn.TextColor3 = Color3.fromRGB(246, 232, 255)
 	offerBtn.TextSize = 14
@@ -530,6 +639,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flyBtn.Text = ""
 	flyBtn.ZIndex = 12
 	flyBtn.Parent = ctaRow
+	-- FP5 item 318: Fly Again sits large, green, and right for muscle memory.
+	flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 	UiTheme.styleButton(flyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 12)
 
 	local flyTitle = Instance.new("TextLabel")
@@ -555,7 +666,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flySub.ZIndex = 13
 	flySub.Parent = flyBtn
 
-	flyBtn.Activated:Connect(function()
+	-- FP5 items 310/311: one path for tap, R key, and gamepad A.
+	local function doFlyAgain()
 		backdrop.Visible = false
 		UiTheme.setModalBlur(false)
 		if lastHadPodium and callbacks.onRaceRematch ~= nil then
@@ -563,12 +675,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		else
 			callbacks.onFlyAgain(lastWasCotD)
 		end
-	end)
+	end
+
+	flyBtn.Activated:Connect(doFlyAgain)
 
 	local hubBtn = Instance.new("TextButton")
 	hubBtn.Name = "HubUpgradesButton"
 	hubBtn.Size = UDim2.fromScale(0.485, 1)
-	hubBtn.Position = UDim2.fromScale(0.515, 0)
+	hubBtn.Position = UDim2.fromScale(0, 0)
 	hubBtn.Text = ""
 	hubBtn.ZIndex = 12
 	hubBtn.Parent = ctaRow
@@ -614,7 +728,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	switchTitle.Position = UDim2.fromOffset(5, 4)
 	switchTitle.BackgroundTransparency = 1
 	switchTitle.Font = UiTheme.FONT_DISPLAY
-	switchTitle.Text = "SWITCH TO NORMAL RUN"
+	switchTitle.Text = "BACK TO NORMAL RUNS"
 	switchTitle.TextColor3 = C.TEXT_WHITE
 	switchTitle.TextSize = 12
 	switchTitle.TextScaled = true
@@ -887,7 +1001,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				local rowFrame = Instance.new("Frame")
 				rowFrame.Name = "PodiumRow_" .. tostring(idx)
 				rowFrame.LayoutOrder = idx
-				rowFrame.Size = UDim2.new(1, 0, 0, 24)
+				rowFrame.Size = UDim2.new(1, 0, 0, if idx >= 1 and 3 >= idx then 54 else 24)
 				rowFrame.BackgroundColor3 = if entry.rank == myRank
 					then Color3.fromRGB(74, 58, 16)
 					else C.CARD_ROW
@@ -940,17 +1054,69 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					botChip.ZIndex = 14
 					botChip.Parent = rowFrame
 				end
+				-- Item 139: 3D rocket (skin/trail identity) hovering behind
+				-- the top-3 avatars on the podium results screen.
+				local skinNow = if type(entry.equippedSkin) == "string"
+					then entry.equippedSkin
+					else ""
+				local trailNow = if type(entry.equippedTrail) == "string"
+					then entry.equippedTrail
+					else ""
+				if idx >= 1 and 3 >= idx then
+					local vp = Instance.new("ViewportFrame")
+					vp.Name = "PodiumRocket3D"
+					vp.Size = UDim2.fromOffset(76, 48)
+					vp.Position = UDim2.fromOffset(28, 3)
+					vp.BackgroundTransparency = 0.45
+					vp.Ambient = Color3.fromRGB(196, 212, 236)
+					vp.LightColor = Color3.fromRGB(255, 248, 232)
+					vp.LightDirection = Vector3.new(-0.8, -0.7, -1.0)
+					vp.ZIndex = 13
+					vp.Parent = rowFrame
+					local vpWorld = Instance.new("WorldModel")
+					vpWorld.Parent = vp
+					local vpCam = Instance.new("Camera")
+					vpCam.FieldOfView = 55
+					vpCam.CFrame = CFrame.lookAt(Vector3.new(7, 3.5, 9), Vector3.zero)
+					vpCam.Parent = vp
+					vp.CurrentCamera = vpCam
+					local podLevels = if type(entry.levels) == "table"
+						then entry.levels
+						else TrackSystem.defaultLevels()
+					local podMorph = TrackSystem.computeMorph(podLevels)
+					local podCondemn = if type(entry.condemnLevel) == "number"
+						then math.floor(entry.condemnLevel)
+						else 0
+					local podModel, podRoot =
+						RocketVisuals.buildModularChassis(vpWorld, podMorph, skinNow, podCondemn)
+					RocketVisuals.pivotModularChassis(
+						podModel,
+						podRoot,
+						CFrame.Angles(0, math.rad(38), 0)
+					)
+				end
 				local left = Instance.new("TextLabel")
+				local isTop3 = idx >= 1 and 3 >= idx
 				left.Size = UDim2.new(0.58, -32, 1, 0)
 				left.Position = UDim2.fromOffset(30, 0)
+				if isTop3 then
+					left.Size = UDim2.new(0.5, -108, 0, 26)
+					left.Position = UDim2.fromOffset(108, 0)
+				end
 				left.BackgroundTransparency = 1
 				left.Font = UiTheme.FONT_BOLD
+				-- FP5 item 121: Total Rocket Power badge on every Podium row.
+				local powerSuffix = ""
+				if type(entry.powerBadge) == "string" and entry.powerBadge ~= "" then
+					powerSuffix = " \u{2022} " .. (entry.powerBadge :: string)
+				end
 				left.Text = string.format(
-					"%s#%d %s - %s dmg",
+					"%s#%d %s - %s dmg%s",
 					medal,
 					entry.rank or idx,
 					displayNameFor(entry),
-					UiTheme.formatNumber(entry.score or 0)
+					UiTheme.formatNumber(entry.score or 0),
+					powerSuffix
 				)
 				left.TextColor3 = C.TEXT_WHITE
 				left.TextSize = 12
@@ -960,6 +1126,33 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				left.ZIndex = 14
 				left.Parent = rowFrame
 				UiTheme.addTextStroke(left, 1.5)
+
+				if isTop3 then
+					local skinTrailLbl = Instance.new("TextLabel")
+					skinTrailLbl.Name = "PodiumSkinTrail"
+					skinTrailLbl.Size = UDim2.new(0.5, -108, 0, 20)
+					skinTrailLbl.Position = UDim2.fromOffset(108, 28)
+					skinTrailLbl.BackgroundTransparency = 1
+					skinTrailLbl.Font = UiTheme.FONT_BOLD
+					local skinText = if skinNow ~= "" then skinNow else "stock skin"
+					local trailText = if trailNow ~= "" then trailNow else "stock trail"
+					skinTrailLbl.Text = string.format("SKIN %s - TRAIL %s", skinText, trailText)
+					local trailVis = CosmeticShop.trailVisual(trailNow)
+					if trailVis ~= nil and #trailVis.colorsRgb >= 1 then
+						local tc = trailVis.colorsRgb[1]
+						skinTrailLbl.TextColor3 =
+							Color3.fromRGB(math.floor(tc[1]), math.floor(tc[2]), math.floor(tc[3]))
+					else
+						skinTrailLbl.TextColor3 = C.TEXT_MUTED
+					end
+					skinTrailLbl.TextSize = 11
+					skinTrailLbl.TextScaled = true
+					skinTrailLbl.TextXAlignment = Enum.TextXAlignment.Left
+					skinTrailLbl.TextTruncate = Enum.TextTruncate.AtEnd
+					skinTrailLbl.ZIndex = 14
+					skinTrailLbl.Parent = rowFrame
+					UiTheme.addTextStroke(skinTrailLbl, 1.5)
+				end
 
 				local right = Instance.new("TextLabel")
 				right.Size = UDim2.new(0.42, -8, 1, 0)
@@ -1020,10 +1213,64 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		podiumFairLabel.Text = tostring(podium.fairPlayTag or "Fair Play: Equalized")
 			.. " - Emergency Refuel + 2x This Run off in races"
 
+		-- Item 140: distinct Race Superlatives so 2nd/3rd place get a shoutout.
+		if type(podium.superlatives) == "table" then
+			local supOrder = 40
+			for _, sup in podium.superlatives do
+				supOrder += 1
+				local supLbl = Instance.new("TextLabel")
+				supLbl.Name = "PodiumSuperlative_" .. tostring(sup.kind or "SUPERLATIVE")
+				supLbl.LayoutOrder = supOrder
+				supLbl.Size = UDim2.new(1, 0, 0, 20)
+				supLbl.BackgroundColor3 = Color3.fromRGB(20, 42, 64)
+				supLbl.Font = UiTheme.FONT_DISPLAY
+				supLbl.Text = string.format(
+					"★ %s: %s (%s)",
+					tostring(sup.label or sup.kind or "SUPERLATIVE"),
+					displayNameFor(sup),
+					tostring(sup.detail or "")
+				)
+				supLbl.TextColor3 = Color3.fromRGB(140, 220, 255)
+				supLbl.TextSize = 12
+				supLbl.TextScaled = true
+				supLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				supLbl.ZIndex = 13
+				supLbl.Parent = podiumRows
+				UiTheme.addCorner(supLbl, 6)
+				UiTheme.addTextStroke(supLbl, 1.5)
+			end
+		end
+
+		-- Item 144: 5-second REMATCH VOTE bar from podium consent counts.
+		local rematchNeededNow = if type(podium.rematchNeeded) == "number"
+			then math.floor(podium.rematchNeeded)
+			else 0
+		local rematchConsentNow = if type(podium.rematchConsentCount) == "number"
+			then math.floor(podium.rematchConsentCount)
+			else 0
+		rematchBarBg.Visible = rematchNeededNow > 0
+		if rematchBarBg.Visible then
+			rematchBarLabel.Text = string.format(
+				"REMATCH VOTE %d/%d READY - TAP FLY AGAIN!",
+				rematchConsentNow,
+				rematchNeededNow
+			)
+			rematchBarFill.Size = UDim2.fromScale(
+				RaceDepth.rematchBarFraction(rematchConsentNow, rematchNeededNow),
+				1
+			)
+			rematchWindowFill.Size = UDim2.fromScale(1, 0)
+			TweenService:Create(
+				rematchWindowFill,
+				TweenInfo.new(balance.RACES.REMATCH_VOTE_SECONDS, Enum.EasingStyle.Linear),
+				{ Size = UDim2.fromScale(0, 0) }
+			):Play()
+		end
+
 		-- Row 80: quick emote pings for the lobby.
 		local emoteRow = Instance.new("Frame")
 		emoteRow.Name = "PodiumEmoteRow"
-		emoteRow.LayoutOrder = 4
+		emoteRow.LayoutOrder = 5
 		emoteRow.Size = UDim2.new(1, 0, 0, 36)
 		emoteRow.BackgroundTransparency = 1
 		emoteRow.ZIndex = 13
@@ -1032,19 +1279,20 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		emoteLayout.FillDirection = Enum.FillDirection.Horizontal
 		emoteLayout.Padding = UDim.new(0, 6)
 		emoteLayout.Parent = emoteRow
-		for _, emote in { "GG!", "REMATCH!", "NICE SHOT!" } do
+		-- Item 147: 4 one-tap Quick-Chat Reactions (safe preset strings).
+		for _, qc in RaceDepth.QUICK_CHAT_LABELS do
 			local emoteBtn = Instance.new("TextButton")
-			emoteBtn.Name = "Emote_" .. emote
-			emoteBtn.Size = UDim2.new(1 / 3, -6, 1, 0)
+			emoteBtn.Name = "QuickChat_" .. qc.text
+			emoteBtn.Size = UDim2.new(1 / 4, -6, 1, 0)
 			emoteBtn.Font = UiTheme.FONT_DISPLAY
-			emoteBtn.Text = emote
+			emoteBtn.Text = qc.label
 			emoteBtn.TextColor3 = C.TEXT_WHITE
 			emoteBtn.TextSize = 13
 			emoteBtn.ZIndex = 14
 			emoteBtn.Parent = emoteRow
 			UiTheme.styleButton(emoteBtn, C.CYAN_DARK, C.CYAN, 8)
 			UiTheme.addTextStroke(emoteBtn, 1.5)
-			local emoteText = emote
+			local emoteText = qc.text
 			emoteBtn.Activated:Connect(function()
 				if callbacks.onRaceEmote ~= nil then
 					callbacks.onRaceEmote(emoteText)
@@ -1070,6 +1318,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				return
 			end
 			refuelNonce += 1
+			refuelShownAt = os.clock()
 			local myNonce = refuelNonce
 			modal.Visible = false
 			local countdown = math.max(1, balance.EMERGENCY_REFUEL.COUNTDOWN_SECONDS)
@@ -1088,8 +1337,20 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				balance.EMERGENCY_REFUEL.HULL_RESTORE_FRACTION,
 				livePrice
 			) .. " (Non-qualifying)"
-			refuelValue.Text =
-				CurrencyFormat.emergencyRefuelValueLine(curChain or 1, curDist or 0, bestDist or 0)
+			-- FP5 item 204: near-miss PB/milestone copy wins when this
+			-- run ended within 300m of a goal.
+			local nearMissLine = CurrencyFormat.nearMissRefuelLine(
+				curDist or 0,
+				bestDist or 0,
+				balance.EMERGENCY_REFUEL.NEAR_MISS_GAP_METERS
+			)
+			refuelValue.Text = if nearMissLine ~= nil
+				then nearMissLine
+				else CurrencyFormat.emergencyRefuelValueLine(
+					curChain or 1,
+					curDist or 0,
+					bestDist or 0
+				)
 			refuelBuyBtn.Text = "CONTINUE — " .. UiTheme.formatRobux(livePrice)
 			refuelOverlay.Visible = true
 			backdrop.Visible = true
@@ -1126,6 +1387,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 			-- Row 8: Activated fires reliably on both mobile touch & mouse to advance immediately
 			conn = refuelSkipBtn.Activated:Connect(function()
+				-- FP5 item 317: 0.5s anti-accidental-tap guard on SKIP.
+				if not Ftue.refuelTapAllowed(os.clock() - refuelShownAt) then
+					return
+				end
 				finish()
 			end)
 
@@ -1159,6 +1424,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 			local finalRubble = if type(summary.finalRubble) == "number"
 				then summary.finalRubble
 				else 0
+			lastFinalRubble = finalRubble
+			-- FP5 item 201: starter popup button (Run 3 settle only).
+			starterBtn.Visible = res.starterPackPopup == true
+			if res.starterPackPopup == true then
+				starterTitle.Text = "STARTER PACK "
+					.. UiTheme.formatRobux(UiTheme.getDisplayPriceRobux("prod_starter_pack"))
+					.. " — 3X VALUE!"
+			end
 
 			local racePodium = if type(res.racePodium) == "table" then res.racePodium else nil
 			-- Fix Pass 4 rows 5/6: mode pill + labeled Fly Again / Switch CTAs.
@@ -1169,36 +1442,40 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				modePill.TextColor3 = C.GOLD
 				modePillStroke.Color = C.GOLD
 				flyBtn.Size = UDim2.fromScale(0.485, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 				flySub.Text = "Race rematch - same lobby"
 				switchBtn.Visible = false
 				hubBtn.Size = UDim2.fromScale(0.485, 1)
-				hubBtn.Position = UDim2.fromScale(0.515, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			elseif lastWasCotD then
 				modePill.Text = "DAILY COURSE • LOANER — Emergency Refuel disabled"
 				modePill.BackgroundColor3 = C.ORANGE_DARK
 				modePill.TextColor3 = C.GOLD
 				modePillStroke.Color = C.GOLD
 				flyBtn.Size = UDim2.fromScale(0.32, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(0.68, 0)
 				flySub.Text = "Daily Course • Loaner"
 				switchBtn.Visible = true
 				hubBtn.Size = UDim2.fromScale(0.32, 1)
-				hubBtn.Position = UDim2.fromScale(0.68, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			else
 				modePill.Text = "NORMAL RUN"
 				modePill.BackgroundColor3 = C.CARD_DARK
 				modePill.TextColor3 = C.CYAN
 				modePillStroke.Color = C.CYAN
 				flyBtn.Size = UDim2.fromScale(0.485, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 				flySub.Text = "Normal run • fresh seed"
 				switchBtn.Visible = false
 				hubBtn.Size = UDim2.fromScale(0.485, 1)
-				hubBtn.Position = UDim2.fromScale(0.515, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			end
 
 			flyTitle.Text = "FLY AGAIN"
+			if lastWasCotD and racePodium == nil then
+				-- FP5 item 245: 1-tap Daily Course retry, explicitly labelled.
+				flyTitle.Text = "RETRY DAILY COURSE"
+			end
 			if racePodium ~= nil then
 				headerTitle.Text = "RACE COMPLETE - PODIUM RESULTS!"
 				highlightBadge.Visible = false
@@ -1275,7 +1552,16 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					and res.firstWinBonusRubble > 0
 				then " FIRST WIN 2x!"
 				else ""
-			multRight.Text = string.format("%.2fx%s%s", condMult, friendTag, firstWinTag)
+			-- FP5 item 304: name the Run 1 floor so the ledger adds up.
+			local guaranteeTag = ""
+			if
+				type(summary.firstRunGuaranteeRubble) == "number"
+				and summary.firstRunGuaranteeRubble > 0
+			then
+				guaranteeTag = string.format(" FIRST RUN +%d RBL!", summary.firstRunGuaranteeRubble)
+			end
+			multRight.Text =
+				string.format("%.2fx%s%s%s", condMult, friendTag, firstWinTag, guaranteeTag)
 
 			-- Next Milestone bar (v2.3 Row 243)
 			local bestD = if profile ~= nil and type(profile.BestDistance) == "number"
@@ -1335,24 +1621,28 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				)
 				milestoneBarFill.Size = UDim2.fromScale(1, 1)
 			else
-				local nextMs = MetaSystem.getNextDistanceMilestone(bestD)
-				if nextMs ~= nil then
+				-- FP5 item 239: always an achievable next rung on the
+				-- 500/1,000/1,750/2,500/4,000/6,000/10,000m ladder (then
+				-- +5,000m steps) — never stuck on one distant cap.
+				local rungNow = Retention.nextMilestoneRung(bestD)
+				local rewardMs = MetaSystem.getNextDistanceMilestone(bestD)
+				if rewardMs ~= nil and rewardMs.target == rungNow then
 					milestoneLbl.Text = string.format(
 						"NEXT MILESTONE: %sm / %sm — %s (+%s RBL)",
 						UiTheme.formatNumber(bestD),
-						UiTheme.formatNumber(nextMs.target),
-						nextMs.name,
-						UiTheme.formatNumber(nextMs.rewardRubble)
+						UiTheme.formatNumber(rungNow),
+						rewardMs.name,
+						UiTheme.formatNumber(rewardMs.rewardRubble)
 					)
-					milestoneBarFill.Size =
-						UDim2.fromScale(math.clamp(bestD / nextMs.target, 0, 1), 1)
 				else
 					milestoneLbl.Text = string.format(
-						"APEX LEGEND: %sm flown — 10,000m+ Club!",
-						UiTheme.formatNumber(bestD)
+						"NEXT MILESTONE: %sm / %sm",
+						UiTheme.formatNumber(bestD),
+						UiTheme.formatNumber(rungNow)
 					)
-					milestoneBarFill.Size = UDim2.fromScale(1, 1)
 				end
+				milestoneBarFill.Size =
+					UDim2.fromScale(math.clamp(bestD / math.max(1, rungNow), 0, 1), 1)
 			end
 
 			-- Fix Pass 4 rows 9/10: 2x THIS RUN shown ONLY on genuinely standout
@@ -1388,7 +1678,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					and res.hasPurchasableUpgrade ~= false
 				)
 			upgradePill.Text = if isFirstEnd then "▼ TAP TO UPGRADE!" else "● UPGRADE READY!"
-			hubSub.Text = if canUpgrade then "Upgrade Ready in Garage!" else "Rocket Garage & Hub"
+			local goalSub = Retention.sessionGoal(profile)
+			hubSub.Text = if canUpgrade
+				then "Upgrade Ready in Garage!"
+				elseif goalSub ~= nil then (goalSub :: Retention.SessionGoal).text
+				else "Rocket Garage & Hub"
 
 			refuelOverlay.Visible = false
 			-- Row 96: always open at the top stats, never auto-scrolled past them.
@@ -1439,6 +1733,42 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					end
 				end
 			end)
+		end,
+		hideEmergencyRefuel = function()
+			refuelNonce += 1
+			refuelOverlay.Visible = false
+		end,
+		-- FP5 item 203: live doubling animation on 2x purchase.
+		animateDoubleThisRun = function(bonusRubble: number)
+			odometerNonce += 1
+			local myOdo = odometerNonce
+			local fromVal = lastFinalRubble
+			local toVal = fromVal + math.max(0, math.floor(bonusRubble))
+			offerBtn.Visible = false
+			totalLeft.Text = "TOTAL RUBBLE x2!"
+			task.spawn(function()
+				local steps = 14
+				for i = 1, steps do
+					if odometerNonce ~= myOdo or not backdrop.Visible then
+						return
+					end
+					local eased = 1 - ((1 - (i / steps)) ^ 2)
+					local val = math.floor(fromVal + (toVal - fromVal) * eased + 0.5)
+					totalRight.Text = UiTheme.formatRubbleDelta(val)
+					if callbacks.onOdometerTick ~= nil and (i % 2 == 1) then
+						callbacks.onOdometerTick()
+					end
+					task.wait(0.05)
+				end
+				if odometerNonce == myOdo then
+					totalRight.Text = UiTheme.formatRubbleDelta(toVal)
+				end
+			end)
+		end,
+		flyAgain = function()
+			if backdrop.Visible then
+				doFlyAgain()
+			end
 		end,
 		hide = function()
 			odometerNonce += 1

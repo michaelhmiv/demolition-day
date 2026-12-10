@@ -31,6 +31,7 @@
 
 local balance = require("./balance")
 local CurrencyFormat = require("./CurrencyFormat")
+local TrackSystem = require("./TrackSystem")
 
 local GarageLayout = {}
 
@@ -110,7 +111,7 @@ GarageLayout.STUDIO_LIGHTS = {
 -- ahead and nozzle behind (~3.3 studs total overhang).
 function GarageLayout.rocketHeightStuds(chassisTier: number): number
 	local tier = if isFiniteNumber(chassisTier)
-		then math.clamp(math.floor(chassisTier), 0, 4)
+		then math.clamp(math.floor(chassisTier), 0, 5)
 		else 0
 	local fuseLen = 6.2 + tier * 0.55
 	return fuseLen + 3.3
@@ -164,7 +165,7 @@ end
 -- Row 162: Y center of the turntable disc under the upright rocket.
 function GarageLayout.turntableDiscY(chassisTier: number): number
 	local tier = if isFiniteNumber(chassisTier)
-		then math.clamp(math.floor(chassisTier), 0, 4)
+		then math.clamp(math.floor(chassisTier), 0, 5)
 		else 0
 	local fuseLen = 6.2 + tier * 0.55
 	local bottomY = GarageLayout.ROCKET_CENTER_Y - (fuseLen / 2 + 1.0)
@@ -380,14 +381,12 @@ function GarageLayout.tierEvolutionText(
 	local tot = if isFiniteNumber(totalLevel) then math.max(0, math.floor(totalLevel)) else 0
 	local mx = if isFiniteNumber(maxTotal) then math.max(0, math.floor(maxTotal)) else 0
 	local tier = if isFiniteNumber(chassisTier)
-		then math.clamp(math.floor(chassisTier), 0, 4)
+		then math.clamp(math.floor(chassisTier), 0, 5)
 		else 0
-	return string.format(
-		"TIER EVOLUTION T0▸T1▸T2▸T3▸T4 • TIER %d • %d/%d",
-		tier,
-		tot,
-		mx
-	)
+	-- FP5 item 114: the ladder gains its T5 rung only once a Prestige Apex
+	-- chassis exists; lower tiers keep the pinned T0..T4 string.
+	local ladder = if tier >= 5 then "T0▸T1▸T2▸T3▸T4▸T5" else "T0▸T1▸T2▸T3▸T4"
+	return string.format("TIER EVOLUTION %s • TIER %d • %d/%d", ladder, tier, tot, mx)
 end
 
 --------------------------------------------------------------------------------
@@ -580,6 +579,209 @@ function GarageLayout.animatedRubbleValue(
 	local t =
 		clamp01((if isFiniteNumber(elapsed) then elapsed else 0) / GarageLayout.RUBBLE_ANIM_SECONDS)
 	return math.floor(from + (to - from) * t + 0.5)
+end
+
+--------------------------------------------------------------------------------
+-- FP5 Section 5 (items 101-125): build identity Garage presentation rules.
+--------------------------------------------------------------------------------
+
+-- Item 110: 4-bar rocket profile (ENDURANCE / ARMOR / FIREPOWER / AGILITY)
+-- as 0..1 fractions of a maxed reference build, read off live stats.
+export type RadarProfile = {
+	endurance: number,
+	armor: number,
+	firepower: number,
+	agility: number,
+}
+
+function GarageLayout.radarProfile(stats: any): RadarProfile
+	local function num(field: string): number
+		if type(stats) ~= "table" then
+			return 0
+		end
+		local v: any = stats[field]
+		return if isFiniteNumber(v) then v :: number else 0
+	end
+	local endurance = clamp01(num("fuelCapacity") / 340)
+	local armor = clamp01((num("maxIntegrity") + num("flatArmor") * 4) / 520)
+	local firepower = clamp01(
+		(num("massClass") - 1) / 3.6 * 0.45
+			+ num("splashRadius") / 11 * 0.30
+			+ num("weakPointBonus") / 1.2 * 0.25
+	)
+	local agility = clamp01(
+		(num("turnRate") - 32) / 52 * 0.55
+			+ (num("magnetRadius") - 10.5) / 16 * 0.25
+			+ (num("throttleResponse") - 1) / 1.6 * 0.20
+			+ 0.05
+	)
+	return {
+		endurance = endurance,
+		armor = armor,
+		firepower = firepower,
+		agility = agility,
+	}
+end
+
+GarageLayout.RADAR_LABELS = { "ENDURANCE", "ARMOR", "FIREPOWER", "AGILITY" } :: { string }
+
+-- Item 112: Upgrade Recommendation for brand-new pilots (first 5 runs):
+-- the cheapest affordable high-value line, nil once tooled up or broke.
+GarageLayout.RECOMMENDED_FIRST_RUNS = balance.BUILD.TEST_FLIGHT_RECOMMEND_RUNS
+GarageLayout.HIGH_VALUE_LINE_ORDER = {
+	"tank_capacity",
+	"max_integrity",
+	"mass_class",
+	"turn_rate",
+	"fuel_efficiency",
+	"throttle_power",
+	"flat_armor",
+} :: { string }
+
+function GarageLayout.recommendedLineId(
+	levels: { [string]: number }?,
+	rubble: number,
+	lifetimeRuns: number,
+	condemnLevel: number?
+): string?
+	local runs = if isFiniteNumber(lifetimeRuns) then math.floor(lifetimeRuns) else 0
+	if runs >= GarageLayout.RECOMMENDED_FIRST_RUNS then
+		return nil
+	end
+	local funds = if isFiniteNumber(rubble) then math.max(0, math.floor(rubble)) else 0
+	local bestId: string? = nil
+	local bestCost = math.huge
+	local bestRank = math.huge
+	for _, line in balance.UPGRADE_LINES do
+		local lvl = 0
+		if type(levels) == "table" and type(levels[line.id]) == "number" then
+			lvl = math.floor(levels[line.id] :: number)
+		end
+		local cost = TrackSystem.getUpgradeCost(line.id, lvl, condemnLevel)
+		if cost ~= nil and funds >= cost then
+			local rank = 99
+			for i, id in GarageLayout.HIGH_VALUE_LINE_ORDER do
+				if id == line.id then
+					rank = i
+					break
+				end
+			end
+			if bestCost > cost or (bestCost == cost and bestRank > rank) then
+				bestId = line.id
+				bestCost = cost
+				bestRank = rank
+			end
+		end
+	end
+	return bestId
+end
+
+-- Item 118: next Qualitative Tier Behavior teaser when within 2 levels
+-- (0 means already unlocked, so no teaser shows).
+function GarageLayout.nextBehaviorTeaser(
+	trackId: string,
+	trackSum: number
+): balance.TierBehaviorDef?
+	local sum = if isFiniteNumber(trackSum) then math.floor(trackSum) else 0
+	for _, def in balance.TIER_BEHAVIORS do
+		local gap = def.requiredTrackLevelSum - sum
+		if def.trackId == trackId and gap >= 1 and 2 >= gap then
+			return def
+		end
+	end
+	return nil
+end
+
+-- Item 116: Compare Loadouts quick-view rows (active vs tapped slot).
+local function trackSumsOf(levels: { [string]: number }?): { [string]: number }
+	local sums = { engine = 0, hull = 0, warhead = 0, guidance = 0 }
+	if type(levels) == "table" then
+		for _, line in balance.UPGRADE_LINES do
+			local v: any = levels[line.id]
+			if isFiniteNumber(v) then
+				sums[line.trackId] = (sums[line.trackId] or 0) + math.floor(v :: number)
+			end
+		end
+	end
+	return sums
+end
+
+GarageLayout.trackSumsOf = trackSumsOf
+
+function GarageLayout.compareLoadoutRows(
+	activeLevels: { [string]: number }?,
+	activeSpec: string?,
+	otherLevels: { [string]: number }?,
+	otherSpec: string?
+): { string }
+	local a = trackSumsOf(activeLevels)
+	local b = trackSumsOf(otherLevels)
+	local function specName(id: string?): string
+		local norm = TrackSystem.normalizeSpecializationId(id)
+		if norm == "" then
+			return "No Core"
+		end
+		local def = balance.SPECIALIZATIONS_BY_ID[norm]
+		return if def ~= nil then def.name else "No Core"
+	end
+	local labels = {
+		{ "ENGINE", "engine" },
+		{ "HULL", "hull" },
+		{ "WARHEAD", "warhead" },
+		{ "GUIDANCE", "guidance" },
+	}
+	local rows: { string } = {}
+	local totalA = 0
+	local totalB = 0
+	for _, pair in labels do
+		local va = a[pair[2]] or 0
+		local vb = b[pair[2]] or 0
+		totalA += va
+		totalB += vb
+		table.insert(rows, string.format("%s: %d vs %d", pair[1], va, vb))
+	end
+	table.insert(rows, string.format("TOTAL: %d vs %d", totalA, totalB))
+	table.insert(rows, string.format("CORE: %s vs %s", specName(activeSpec), specName(otherSpec)))
+	table.insert(
+		rows,
+		string.format(
+			"BUILD: %s vs %s",
+			TrackSystem.buildArchetypeLabel(activeLevels or {}, activeSpec),
+			TrackSystem.buildArchetypeLabel(otherLevels or {}, otherSpec)
+		)
+	)
+	return rows
+end
+
+-- Item 123: Rocket Evolution! celebration modal budget + text.
+GarageLayout.EVOLUTION_MODAL_SECONDS = balance.BUILD.EVOLUTION_MODAL_SECONDS
+
+function GarageLayout.evolutionModalText(chassisTier: number): string
+	local tier = if isFiniteNumber(chassisTier)
+		then math.clamp(math.floor(chassisTier), 0, 5)
+		else 0
+	return string.format("ROCKET EVOLUTION!\nTIER %d", tier)
+end
+
+-- Item 125: blueprint grid behind the Garage 3D ViewportFrame. Offsets are
+-- studs from the rocket center on the back wall plane (z = -6).
+GarageLayout.BLUEPRINT_GRID_SPACING_STUDS = 2.0
+GarageLayout.BLUEPRINT_GRID_HALF_WIDTH = 6.0
+GarageLayout.BLUEPRINT_GRID_HALF_HEIGHT = 4.5
+
+function GarageLayout.blueprintGridLines(): { { axis: string, offset: number } }
+	local lines: { { axis: string, offset: number } } = {}
+	local x = -GarageLayout.BLUEPRINT_GRID_HALF_WIDTH
+	while GarageLayout.BLUEPRINT_GRID_HALF_WIDTH >= x do
+		table.insert(lines, { axis = "x", offset = x })
+		x += GarageLayout.BLUEPRINT_GRID_SPACING_STUDS
+	end
+	local y = -GarageLayout.BLUEPRINT_GRID_HALF_HEIGHT
+	while GarageLayout.BLUEPRINT_GRID_HALF_HEIGHT >= y do
+		table.insert(lines, { axis = "y", offset = y })
+		y += GarageLayout.BLUEPRINT_GRID_SPACING_STUDS
+	end
+	return lines
 end
 
 -- Aliases (naming-flexible for surfaces and specs).

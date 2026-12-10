@@ -111,13 +111,23 @@ function FlightFeel.rocketYawRad(steerX: number): number
 	return -finite(steerX, 0) * math.rad(FlightFeel.ROCKET_YAW_DEG)
 end
 
--- Row 235: exponential steering curve (slope 0.35 at center, 1.0 at edge).
+-- Row 235 + FP5 item 50: steering deadzone (0.08) and exponential curve
+-- exponent (1.6), exposed here as the single authoritative source and
+-- mirrored by the FlightController STEER_CONFIG for fast mobile tuning.
 -- RunCore applies it to authoritative intent; the client mirrors it for
 -- visuals only, never to the payload (no double curve).
+FlightFeel.STEERING_DEADZONE = 0.08
+FlightFeel.STEER_CURVE_EXPONENT = 1.6
+
 function FlightFeel.steerCurve(raw: number): number
 	local v = math.clamp(finite(raw, 0), -1, 1)
 	local mag = math.abs(v)
-	local curved = 0.35 * mag + 0.65 * mag * mag
+	local dz = FlightFeel.STEERING_DEADZONE
+	if dz >= mag then
+		return 0
+	end
+	local scaled = (mag - dz) / (1 - dz)
+	local curved = 0.35 * scaled + 0.65 * (scaled ^ FlightFeel.STEER_CURVE_EXPONENT)
 	return math.sign(v) * curved
 end
 
@@ -348,6 +358,26 @@ end
 -- Rows 227/228/236/240/241/244/245: afterburner, brake flaps, behavior
 -- pulses, sonic cone, flight camera lock, CONDEMN helix, body samples
 --------------------------------------------------------------------------------
+
+-- FP5 item 108: Guidance Vectored tier articulates the rear fins in third
+-- person. Pure deflection math: roll steers the side fins (yaw), pitch
+-- steers the top fin (pitch), each clamped to a readable +-0.6 rad swing.
+FlightFeel.VECTOR_FIN_MAX_RAD = 0.6
+
+function FlightFeel.vectorFinDeflectionRad(rollRad: number, pitchRad: number): (number, number)
+	local yaw = math.clamp(
+		finite(rollRad, 0) * 1.8,
+		-FlightFeel.VECTOR_FIN_MAX_RAD,
+		FlightFeel.VECTOR_FIN_MAX_RAD
+	)
+	local pitch = math.clamp(
+		finite(pitchRad, 0) * 1.8,
+		-FlightFeel.VECTOR_FIN_MAX_RAD,
+		FlightFeel.VECTOR_FIN_MAX_RAD
+	)
+	return yaw, pitch
+end
+
 function FlightFeel.afterburnerActive(
 	throttleNorm: number,
 	airBrake: boolean,

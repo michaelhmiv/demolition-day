@@ -20,6 +20,7 @@ local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local MetaSystem = require("./MetaSystem")
 local RunCore = require("./RunCore")
+local CosmeticShop = require("./CosmeticShop")
 
 type RunState = RunCore.RunState
 
@@ -29,6 +30,9 @@ export type ServerFrenzyState = {
 	activeUntil: number,
 	activatedByUserId: number?,
 	activatedByName: string?,
+	-- FP5 items 208/220: activation counter + per-activation thank-yous.
+	activationId: number,
+	thankedByUserIds: { [number]: boolean },
 }
 
 export type ReceiptContext = {
@@ -58,7 +62,97 @@ function Monetization.createFrenzyState(): ServerFrenzyState
 		activeUntil = 0,
 		activatedByUserId = nil,
 		activatedByName = nil,
+		activationId = 0,
+		thankedByUserIds = {},
 	}
+end
+
+-- FP5 item 214: idempotency ring buffer of processed PurchaseIds. The
+-- ordered ring (profile.ProcessedReceiptIds) is the ProfileStore-saved
+-- source of truth, capped at balance.RECEIPTS.RING_CAPACITY; the legacy
+-- ProcessedReceipts dict is rebuilt from the ring (and pruned to it) so
+-- old saves keep working while storage stays bounded.
+function Monetization.receiptRingCapacity(): number
+	return balance.RECEIPTS.RING_CAPACITY
+end
+
+function Monetization.receiptRing(profile: { [string]: any }): { string }
+	if type(profile.ProcessedReceiptIds) ~= "table" then
+		profile.ProcessedReceiptIds = {}
+	end
+	local ring: { string } = profile.ProcessedReceiptIds
+	if #ring == 0 and type(profile.ProcessedReceipts) == "table" then
+		-- One-time migration of a legacy dict save into ring order.
+		local legacy: { string } = {}
+		for receiptId in profile.ProcessedReceipts do
+			if type(receiptId) == "string" then
+				table.insert(legacy, receiptId)
+			end
+		end
+		table.sort(legacy)
+		for _, receiptId in legacy do
+			table.insert(ring, receiptId)
+		end
+	end
+	return ring
+end
+
+function Monetization.receiptSeen(profile: { [string]: any }, receiptId: string): boolean
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return false
+	end
+	local ring = Monetization.receiptRing(profile)
+	for _, seenId in ring do
+		if seenId == receiptId then
+			return true
+		end
+	end
+	if
+		type(profile.ProcessedReceipts) == "table"
+		and profile.ProcessedReceipts[receiptId] == true
+	then
+		return true
+	end
+	return false
+end
+
+function Monetization.rememberReceipt(profile: { [string]: any }, receiptId: string)
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return
+	end
+	local ring = Monetization.receiptRing(profile)
+	for _, seenId in ring do
+		if seenId == receiptId then
+			return
+		end
+	end
+	table.insert(ring, receiptId)
+	local capacity = Monetization.receiptRingCapacity()
+	while #ring > capacity do
+		table.remove(ring, 1)
+	end
+	local rebuilt: { [string]: boolean } = {}
+	for _, seenId in ring do
+		rebuilt[seenId] = true
+	end
+	profile.ProcessedReceipts = rebuilt
+end
+
+-- FP5 item 225: PurchaseGranted ONLY after the profile mutation (the
+-- receipt ring entry) is recorded; every transient failure is
+-- NotProcessedYet so Roblox retries instead of eating the payment.
+function Monetization.decidePurchase(
+	outcome: ReceiptOutcome,
+	profile: { [string]: any },
+	receiptId: string
+): string
+	if outcome.reason == "already_processed" then
+		return "PurchaseGranted"
+	end
+	if outcome.granted and Monetization.receiptSeen(profile, receiptId) then
+		return "PurchaseGranted"
+	end
+	return "NotProcessedYet"
 end
 
 function Monetization.isFrenzyActive(frenzy: ServerFrenzyState?, now: number): boolean
@@ -87,27 +181,9 @@ local function grantCosmetic(profile: { [string]: any }, slot: string?, cosmetic
 	if type(slot) ~= "string" or type(cosmeticId) ~= "string" then
 		return
 	end
-	if slot == "skin" then
-		if type(profile.OwnedSkins) ~= "table" then
-			profile.OwnedSkins = {}
-		end
-		profile.OwnedSkins[cosmeticId] = true
-	elseif slot == "trail" then
-		if type(profile.OwnedTrails) ~= "table" then
-			profile.OwnedTrails = {}
-		end
-		profile.OwnedTrails[cosmeticId] = true
-	elseif slot == "shatter_fx" then
-		if type(profile.OwnedShatterFX) ~= "table" then
-			profile.OwnedShatterFX = {}
-		end
-		profile.OwnedShatterFX[cosmeticId] = true
-	elseif slot == "audio_fx" then
-		if type(profile.OwnedAudioFX) ~= "table" then
-			profile.OwnedAudioFX = {}
-		end
-		profile.OwnedAudioFX[cosmeticId] = true
-	end
+	-- FP5 items 176-179: every slot (skin/trail/FX/audio/decal/wreck/pad/
+	-- gate) grants through the single CosmeticShop owned-key mapping.
+	CosmeticShop.grantCosmetic(profile, slot, cosmeticId)
 end
 
 -- Processes a developer product or gamepass grant with strict idempotency.
@@ -134,11 +210,8 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		}
 	end
 
-	if type(profile.ProcessedReceipts) ~= "table" then
-		profile.ProcessedReceipts = {}
-	end
-	-- Idempotency check: replayed receipt NEVER grants twice (§9B.6)
-	if profile.ProcessedReceipts[ctx.receiptId] == true then
+	-- FP5 item 214: ring-buffer idempotency (legacy dict still honored).
+	if Monetization.receiptSeen(profile, ctx.receiptId) then
 		return {
 			granted = false,
 			reason = "already_processed",
@@ -151,7 +224,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 	-- 1. Game Passes
 	if ctx.itemId == "pass_2x_rubble" then
 		profile.Owns2xRubble = true
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -161,7 +234,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		}
 	elseif ctx.itemId == "pass_vip" then
 		profile.OwnsVIP = true
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -171,7 +244,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		}
 	elseif ctx.itemId == "pass_extra_loadouts" then
 		profile.OwnsExtraLoadouts = true
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -201,7 +274,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		local bonus = balance.STARTER_PACK.STARTER_RUBBLE_BONUS
 		profile.Rubble = math.floor((profile.Rubble or 0) + bonus)
 		profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + bonus)
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -224,7 +297,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 			}
 		end
 		local runKey = "double_run_" .. tostring(ctx.lastRunId or 0)
-		if profile.ProcessedReceipts[runKey] == true then
+		if Monetization.receiptSeen(profile, runKey) then
 			return {
 				granted = false,
 				reason = "run_already_doubled",
@@ -233,8 +306,8 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 				triggeredRefuel = false,
 			}
 		end
-		profile.ProcessedReceipts[runKey] = true
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, runKey)
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		profile.Rubble = math.floor((profile.Rubble or 0) + payout)
 		profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + payout)
 		return {
@@ -253,8 +326,11 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 			ctx.frenzyState.activeUntil = base + balance.SERVER_FRENZY.DURATION_SECONDS
 			ctx.frenzyState.activatedByUserId = ctx.buyerUserId
 			ctx.frenzyState.activatedByName = ctx.buyerName
+			-- FP5 item 208: each activation re-opens the thank-you roll.
+			ctx.frenzyState.activationId = (ctx.frenzyState.activationId or 0) + 1
+			ctx.frenzyState.thankedByUserIds = {}
 		end
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -285,7 +361,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 				triggeredRefuel = false,
 			}
 		end
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -295,10 +371,83 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		}
 	end
 
-	-- 6. Cosmetics (Skins, Trails, Shatter FX, Audio FX)
+	-- FP5 item 207: 2x Rubble (30 Min) consumable boost. Stacks onto any
+	-- live temp boost so repeat buys extend instead of wasting time.
+	if ctx.itemId == "prod_2x_30min_boost" then
+		local boostBase = math.max(ctx.now, (profile.Temp2xBoostExpiresAt :: number?) or 0)
+		profile.Temp2xBoostExpiresAt = boostBase + balance.BOOST_2X_30MIN.DURATION_SECONDS
+		Monetization.rememberReceipt(profile, ctx.receiptId)
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
+	end
+
+	-- FP5 item 221: 1-time First Condemn Celebration Bundle (Prestige
+	-- Trail + 30m 2x), only after Condemn Lv1 and only once per account.
+	if ctx.itemId == "prod_first_condemn_bundle" then
+		if profile.FirstCondemnBundleClaimed == true then
+			return {
+				granted = false,
+				reason = "first_condemn_bundle_already_claimed",
+				rubbleGranted = 0,
+				triggeredFrenzy = false,
+				triggeredRefuel = false,
+			}
+		end
+		local condemnNow = math.floor((profile.CondemnLevel :: number?) or 0)
+		if condemnNow < balance.FIRST_CONDEMN_BUNDLE.MIN_CONDEMN_LEVEL then
+			return {
+				granted = false,
+				reason = "condemn_level_too_low",
+				rubbleGranted = 0,
+				triggeredFrenzy = false,
+				triggeredRefuel = false,
+			}
+		end
+		profile.FirstCondemnBundleClaimed = true
+		grantCosmetic(profile, "trail", balance.FIRST_CONDEMN_BUNDLE.TRAIL_ID)
+		local bundleBase = math.max(ctx.now, (profile.Temp2xBoostExpiresAt :: number?) or 0)
+		profile.Temp2xBoostExpiresAt = bundleBase
+			+ balance.FIRST_CONDEMN_BUNDLE.BOOST_DURATION_SECONDS
+		Monetization.rememberReceipt(profile, ctx.receiptId)
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
+	end
+	-- 6. Cosmetics (Skins, Trails, Shatter FX, Audio FX + FP5 decal /
+	-- wreck / launch-pad / gate-style slots)
 	if item.category == "cosmetic" then
 		grantCosmetic(profile, item.cosmeticSlot, item.cosmeticId)
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		CosmeticShop.evaluateCollectionMilestones(profile)
+		Monetization.rememberReceipt(profile, ctx.receiptId)
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
+	end
+
+	-- FP5 item 191: Daily Pedestal Combo Bundle (-20%): grants all three
+	-- bundled cosmetics once per receipt; replay never re-grants.
+	if ctx.itemId == CosmeticShop.COMBO_BUNDLE.id then
+		for _, bundleItemId in CosmeticShop.COMBO_BUNDLE.itemIds do
+			local bundleItem = balance.MONETIZATION[bundleItemId]
+			if bundleItem ~= nil then
+				grantCosmetic(profile, bundleItem.cosmeticSlot, bundleItem.cosmeticId)
+			end
+		end
+		CosmeticShop.evaluateCollectionMilestones(profile)
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",
@@ -313,7 +462,7 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		local amount = MetaSystem.computeScaledRubblePack(profile, ctx.itemId)
 		profile.Rubble = math.floor((profile.Rubble or 0) + amount)
 		profile.LifetimeRubbleEarned = math.floor((profile.LifetimeRubbleEarned or 0) + amount)
-		profile.ProcessedReceipts[ctx.receiptId] = true
+		Monetization.rememberReceipt(profile, ctx.receiptId)
 		return {
 			granted = true,
 			reason = "ok",

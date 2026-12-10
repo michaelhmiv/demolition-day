@@ -60,9 +60,9 @@ return {
 				end
 				laneXs[racer.run.pos[1]] = true
 			end
-			assertTrue(botNames["Bot_Apex"] == true, "Bot_Apex missing")
-			assertTrue(botNames["Bot_Viper"] == true, "Bot_Viper missing")
-			assertTrue(botNames["Bot_Blaze"] == true, "Bot_Blaze missing")
+			assertTrue(botNames["Bot_Bulldozer"] == true, "FP5 item 126 Bot_Bulldozer missing")
+			assertTrue(botNames["Bot_Ace"] == true, "FP5 item 126 Bot_Ace missing")
+			assertTrue(botNames["Bot_Ricochet"] == true, "FP5 item 126 Bot_Ricochet missing")
 			local laneCount = 0
 			for _ in laneXs do
 				laneCount += 1

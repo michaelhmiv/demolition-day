@@ -17,12 +17,13 @@ local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
+local RaceDepth = require("./RaceDepth")
 
 local RaceCore = {}
 
 export type RaceKind = "sprint" | "blitz"
 
-export type RaceMode = "ffa" | "team_2v2"
+export type RaceMode = "ffa" | "team_2v2" | "duel"
 
 export type WreckOrb = {
 	id: string,
@@ -42,6 +43,13 @@ export type RacerEntry = {
 	rubbleEarned: number,
 	isBot: boolean,
 	skill: number,
+	-- FP5 items 126/141: bot personality + loadout identity and Race Rating.
+	personality: string,
+	loadoutId: string?,
+	specializationId: string?,
+	equippedSkin: string,
+	equippedTrail: string,
+	rating: number,
 	-- FP4 rows 63/73: effective track levels this racer actually flies with
 	-- (equalized loaner preset, or open-build levels) so rival rigs and the
 	-- own-rocket morph match the stats RaceCore balanced the race on.
@@ -83,9 +91,29 @@ export type RaceMatch = {
 	wreckOrbs: { [string]: WreckOrb },
 	finishOrder: { number },
 	rematchConsent: { [number]: boolean },
+	-- FP5 items 128/129/149: first-blood + team-combo + grid-lock state.
+	gridLocked: boolean,
+	firstBloodUserId: number?,
+	coreComboClaims: { [string]: CoreComboClaim },
+	teamComboCount: number,
+	botBracketScale: number,
 	winAnnounced: boolean,
 	finished: boolean,
 	finishedAt: number?,
+}
+
+export type CoreComboClaim = {
+	userId: number,
+	teamId: string,
+	at: number,
+	points: number,
+	comboAwarded: boolean,
+}
+
+export type ClaimBonusInfo = {
+	firstBlood: boolean,
+	teamCombo: boolean,
+	teamComboBonus: number,
 }
 
 export type PartyState = {
@@ -128,6 +156,13 @@ export type PodiumEntry = {
 	forfeited: boolean,
 	fuelRatio: number,
 	trailColor: { number },
+	powerBadge: string?, -- FP5 item 121: Tier Rank badge on the Podium
+	-- FP5 items 139/140: rocket identity for the 3D podium + superlatives.
+	maxChainMult: number,
+	equippedSkin: string,
+	equippedTrail: string,
+	levels: TrackSystem.TrackLevels,
+	condemnLevel: number,
 }
 
 export type PodiumBadge = {
@@ -164,6 +199,9 @@ export type Podium = {
 	teams: { PodiumTeam },
 	winnerTeamId: string?,
 	badges: { PodiumBadge },
+	superlatives: { RaceDepth.Superlative },
+	rematchConsentCount: number,
+	rematchNeeded: number,
 	myRank: number?,
 	myPlacementBonus: number,
 }
@@ -184,8 +222,21 @@ export type RaceStepEvent =
 		-- Depot -- the 8s per-player refill orb spawned at the wreck site.
 		orbId: string?,
 		orbKind: "fuel" | "shield"?,
+		-- FP5 items 128/129/133/134: bonus flags + ghost-outline identity.
+		teamId: string?,
+		trailColor: { number }?,
+		firstBlood: boolean?,
+		teamCombo: boolean?,
+		teamComboBonus: number?,
 	}
-	| { kind: "finish", userId: number, byName: string, isBot: boolean, rank: number }
+	| {
+		kind: "finish",
+		userId: number,
+		byName: string,
+		isBot: boolean,
+		rank: number,
+		pos: { number }?,
+	}
 
 local FFA_COLORS: { { number } } = {
 	{ 246, 118, 24 }, -- Orange
@@ -267,8 +318,14 @@ function RaceCore.createMatch(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?, -- FP5 item 122: loaner Core pick
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	},
 	now: number,
@@ -300,6 +357,11 @@ function RaceCore.createMatch(
 		wreckOrbs = {},
 		finishOrder = {},
 		rematchConsent = {},
+		gridLocked = true, -- item 149: countdown starts at creation, grid locks at T-3s
+		firstBloodUserId = nil,
+		coreComboClaims = {},
+		teamComboCount = 0,
+		botBracketScale = 1,
 		winAnnounced = false,
 		finished = false,
 		finishedAt = nil,
@@ -317,29 +379,80 @@ function RaceCore.createMatch(
 	local loanerLevels = TrackSystem.getPresetBuild("cotd_loaner")
 	local medianLevels = TrackSystem.getPresetBuild("median")
 	local racerCount = #players
+	-- Item 127: bot imperfections scale gently to the humans' Race Rating
+	-- bracket (stronger brackets face sharper bots, never cheating bots).
+	local ratingSum = 0
+	local ratingCount = 0
+	for _, rp in players do
+		if rp.isBot ~= true then
+			ratingSum += if type(rp.rating) == "number" then rp.rating :: number else 1000
+			ratingCount += 1
+		end
+	end
+	match.botBracketScale =
+		RaceDepth.bracketScaleForRating(if ratingCount > 0 then ratingSum / ratingCount else 1000)
+	-- Item 143: snake-draft 2v2 teams by Rating + Rocket Tier sum, only for
+	-- true Open Builds fields (any human brought real garage levels);
+	-- equalized fields keep the classic lane-parity teams.
+	local balancedTeams: { [number]: string } = {}
+	local anyOpenLevels = false
+	for _, bp in players do
+		if bp.isBot ~= true and bp.levels ~= nil then
+			anyOpenLevels = true
+			break
+		end
+	end
+	if mode == "team_2v2" and openBuilds and anyOpenLevels then
+		local strength: { RaceDepth.BalancePlayer } = {}
+		for _, bp in players do
+			local tierScore = 0
+			if bp.levels ~= nil then
+				for _, lv in bp.levels do
+					tierScore += lv
+				end
+			end
+			table.insert(strength, {
+				userId = bp.userId,
+				rating = if type(bp.rating) == "number" then bp.rating :: number else 1000,
+				tierScore = tierScore,
+			})
+		end
+		balancedTeams = RaceDepth.balanceTeams(strength)
+	end
 	for idx, p in players do
 		local teamId = if mode == "team_2v2"
-			then (if (idx % 2) == 1 then "red" else "blue")
+			then (balancedTeams[p.userId] or (if (idx % 2) == 1 then "red" else "blue"))
 			else ("solo_" .. tostring(p.userId))
 		local trailColor = if mode == "team_2v2"
 			then TEAM_COLORS[teamId]
 			else FFA_COLORS[((idx - 1) % #FFA_COLORS) + 1]
 		local isBot = p.isBot == true
 		local useLoaner = not openBuilds or p.levels == nil
+		-- Item 126: bot loadout presets fly in Open Builds; equalized
+		-- fields keep everyone on the loaner levels (Fair Play tag holds).
+		local botPresetLevels = if isBot
+				and p.loadoutId ~= nil
+				and p.loadoutId ~= ""
+			then TrackSystem.getPresetBuild(p.loadoutId :: string)
+			else nil
 		local effectiveLevels = if isBot
-			then (if openBuilds then medianLevels else loanerLevels)
+			then (if openBuilds and botPresetLevels ~= nil
+				then botPresetLevels
+				else (if openBuilds then medianLevels else loanerLevels))
 			elseif openBuilds and p.levels ~= nil then p.levels
 			else loanerLevels
 
 		-- Race legs are never CotD runs: isRace keeps Emergency Refuel hard
 		-- disabled and lets the run end with reason "finish" at the arch.
+		-- FP5 item 122: equalized racers fly their picked Specialization
+		-- Core on the loaner build (levels stay equalized).
 		local run = RunCore.createRun(
 			idx,
 			seed,
 			effectiveLevels,
 			false,
 			false,
-			nil,
+			p.specializationId,
 			p.condemnLevel or 0,
 			true
 		)
@@ -372,6 +485,17 @@ function RaceCore.createMatch(
 			rubbleEarned = 0,
 			isBot = isBot,
 			skill = if type(p.skill) == "number" then p.skill :: number else 0,
+			personality = if p.personality ~= nil and p.personality ~= ""
+				then p.personality :: string
+				elseif isBot then RaceDepth.personalityForBotName(p.name)
+				else "",
+			loadoutId = p.loadoutId,
+			specializationId = p.specializationId,
+			equippedSkin = p.equippedSkin or "",
+			equippedTrail = p.equippedTrail or "",
+			rating = RaceDepth.clampRating(
+				if type(p.rating) == "number" then p.rating :: number else 1000
+			),
 			levels = TrackSystem.cloneLevels(effectiveLevels, p.condemnLevel or 0),
 			laneIndex = laneIndex,
 			coresStolen = 0,
@@ -387,6 +511,50 @@ function RaceCore.createMatch(
 	return match
 end
 
+-- Item 128: record a teammate CRACKING a core (damaged, not yet broken).
+-- When a teammate SMASHES that same core within the 2s window,
+-- claimPartBreak awards the TEAM ASSIST! +25% combo to both racers.
+function RaceCore.noteCoreCrack(
+	match: RaceMatch,
+	userId: number,
+	segmentIndex: number,
+	partId: string,
+	now: number
+): boolean
+	if match.mode ~= "team_2v2" then
+		return false
+	end
+	local racer = match.racers[userId]
+	if racer == nil then
+		return false
+	end
+	local seg = RaceCore.ensureMatchSegment(match, segmentIndex)
+	local spec: DamageModel.FieldPartSpec? = nil
+	for _, partSpec in seg.parts do
+		if partSpec.id == partId then
+			spec = partSpec
+			break
+		end
+	end
+	if spec == nil or not (spec.isCore or spec.kind == "core") then
+		return false
+	end
+	local structId = spec.structureId
+	local hitId = if structId ~= nil and structId ~= "" then structId else partId
+	local key = string.format("%d:%s", segmentIndex, hitId)
+	local prev = match.coreComboClaims[key]
+	if
+		prev ~= nil
+		and not prev.comboAwarded
+		and balance.RACES.TEAM_COMBO_WINDOW_SECONDS >= now - prev.at
+	then
+		return true
+	end
+	match.coreComboClaims[key] =
+		{ userId = userId, teamId = racer.teamId, at = now, points = 0, comboAwarded = false }
+	return true
+end
+
 -- First-Hit Shared Destruction Claim (Row 27):
 -- First racer to break a panel/Core claims points & Rubble; second racer gets 0.
 -- If the broken part is a Fuel Tanker or Shield Depot, spawns an 8s per-player wreck refill orb (Row 28).
@@ -396,7 +564,7 @@ function RaceCore.claimPartBreak(
 	segmentIndex: number,
 	partId: string,
 	now: number
-): (boolean, number, number, WreckOrb?)
+): (boolean, number, number, WreckOrb?, ClaimBonusInfo?)
 	local racer = match.racers[userId]
 	if racer == nil then
 		return false, 0, 0, nil
@@ -437,6 +605,56 @@ function RaceCore.claimPartBreak(
 		racer.coresStolen += 1
 	end
 
+	-- FP5 items 128/129: First-Blood (+150 to the first Landmark Core)
+	-- and 2v2 Team Combo (+25% to BOTH teammates when the second
+	-- teammate smashes the same core structure within 2s, once each).
+	local claimInfo: ClaimBonusInfo = { firstBlood = false, teamCombo = false, teamComboBonus = 0 }
+	local claimedIsCore = targetPart.isCore or targetPart.kind == "core"
+	if claimedIsCore and seg.themeId == "landmark" and match.firstBloodUserId == nil then
+		match.firstBloodUserId = userId
+		racer.score += balance.RACES.FIRST_BLOOD_BONUS_SCORE
+		claimInfo.firstBlood = true
+	end
+	if match.mode == "team_2v2" and claimedIsCore then
+		local structKey = targetPart.structureId
+		local comboHitId = if structKey ~= nil and structKey ~= "" then structKey else partId
+		local comboKey = string.format("%d:%s", segmentIndex, comboHitId)
+		local prevCombo = match.coreComboClaims[comboKey]
+		local inWindow = prevCombo ~= nil
+			and balance.RACES.TEAM_COMBO_WINDOW_SECONDS >= now - prevCombo.at
+		if
+			inWindow
+			and prevCombo ~= nil
+			and prevCombo.userId ~= userId
+			and prevCombo.teamId == racer.teamId
+			and not prevCombo.comboAwarded
+		then
+			local bonus = math.floor(basePts * balance.RACES.TEAM_COMBO_BONUS_FRACTION + 0.5)
+			local bonusRubble =
+				math.max(1, math.floor(bonus * balance.PAYOUT.DAMAGE_TO_RUBBLE_RATE + 0.5))
+			racer.score += bonus
+			racer.rubbleEarned += bonusRubble
+			rubble += bonusRubble
+			local partner = match.racers[prevCombo.userId]
+			if partner ~= nil then
+				partner.score += bonus
+				partner.rubbleEarned += bonusRubble
+			end
+			prevCombo.comboAwarded = true
+			match.teamComboCount += 1
+			claimInfo.teamCombo = true
+			claimInfo.teamComboBonus = bonus
+		elseif prevCombo == nil or not inWindow then
+			match.coreComboClaims[comboKey] = {
+				userId = userId,
+				teamId = racer.teamId,
+				at = now,
+				points = basePts,
+				comboAwarded = false,
+			}
+		end
+	end
+
 	-- Open the hitbox for every trailing racer (row 64): the part they were
 	-- about to hit is already broken in their own runtime.
 	for uid, other in match.racers do
@@ -469,7 +687,7 @@ function RaceCore.claimPartBreak(
 		spawnedOrb = orb
 	end
 
-	return true, basePts, rubble, spawnedOrb
+	return true, basePts, rubble, spawnedOrb, claimInfo
 end
 
 -- Reconciles one real RunCore break against the shared claim map. When a
@@ -482,7 +700,7 @@ function RaceCore.reconcileBreak(
 	partId: string,
 	effectiveDamage: number,
 	now: number
-): (boolean, number, number, WreckOrb?)
+): (boolean, number, number, WreckOrb?, ClaimBonusInfo?)
 	local racer = match.racers[userId]
 	if racer == nil then
 		return false, 0, 0, nil
@@ -955,6 +1173,8 @@ function RaceCore.buildRivalStates(match: RaceMatch, viewerUserId: number)
 			trailColor: { number },
 			finished: boolean,
 			levels: TrackSystem.TrackLevels,
+			isLeader: boolean,
+			personality: string,
 		}
 	} =
 		{}
@@ -977,6 +1197,8 @@ function RaceCore.buildRivalStates(match: RaceMatch, viewerUserId: number)
 					trailColor = racer.trailColor,
 					finished = racer.finished,
 					levels = racer.levels,
+					isLeader = (rankByUser[uid] or 0) == 1,
+					personality = racer.personality,
 				})
 			end
 		end
@@ -1058,6 +1280,16 @@ local function podiumEntryFor(_match: RaceMatch, racer: RacerEntry): PodiumEntry
 		forfeited = racer.forfeited,
 		fuelRatio = math.clamp(racer.run.fuel / math.max(1, racer.run.maxFuel), 0, 1),
 		trailColor = racer.trailColor,
+		powerBadge = TrackSystem.powerBadgeText(
+			racer.levels,
+			racer.run.specializationId,
+			racer.run.condemnLevel
+		),
+		maxChainMult = racer.run.maxChainMultiplier,
+		equippedSkin = racer.equippedSkin,
+		equippedTrail = racer.equippedTrail,
+		levels = racer.levels,
+		condemnLevel = racer.run.condemnLevel,
 	}
 end
 
@@ -1203,6 +1435,31 @@ function RaceCore.buildPodium(match: RaceMatch, viewerUserId: number?): Podium
 		end
 	end
 
+	-- FP5 items 140/144: superlatives + rematch vote counts for the podium.
+	local superInputs: { RaceDepth.SuperlativeInput } = {}
+	for _, e in entries do
+		table.insert(superInputs, {
+			userId = e.userId,
+			name = e.name,
+			rank = e.rank,
+			score = e.score,
+			coresStolen = e.coresStolen,
+			maxChainMult = e.maxChainMult,
+			fuelRatio = e.fuelRatio,
+		})
+	end
+	local superlatives = RaceDepth.superlativesFor(superInputs)
+	local humanCount = 0
+	local consentCount = 0
+	for _, uid in match.racerOrder do
+		local hr = match.racers[uid]
+		if hr ~= nil and not hr.isBot then
+			humanCount += 1
+			if match.rematchConsent[uid] == true then
+				consentCount += 1
+			end
+		end
+	end
 	return {
 		mode = match.mode,
 		kind = match.kind,
@@ -1217,6 +1474,9 @@ function RaceCore.buildPodium(match: RaceMatch, viewerUserId: number?): Podium
 		teams = teams,
 		winnerTeamId = winnerTeamId,
 		badges = badges,
+		superlatives = superlatives,
+		rematchConsentCount = consentCount,
+		rematchNeeded = humanCount,
 		myRank = myRank,
 		myPlacementBonus = myBonus,
 	}
@@ -1247,6 +1507,50 @@ local function botTargetAhead(run: RunCore.RunState, wantCore: boolean): { numbe
 	return bestPos
 end
 
+-- FP5 item 126: personality target lanes. Bulldozer rams the center lane,
+-- Ricochet banks through side towers, Ace threads Sky Rings and fuel.
+local function botLaneTarget(run: RunCore.RunState, side: string): { number }?
+	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local bestPos: { number }? = nil
+	local bestAhead = 240
+	for checkIdx = math.max(1, segIndex - 1), segIndex + 2 do
+		local runtime = run.runtimes[checkIdx]
+		if runtime ~= nil then
+			for _, partId in runtime.partOrder do
+				local ps = runtime.parts[partId]
+				if ps ~= nil and not ps.broken then
+					local ahead = run.pos[3] - ps.spec.position[3]
+					local lat = math.abs(ps.spec.position[1])
+					local inLane = if side == "center" then 12 >= lat else lat >= 14
+					if ahead > 8 and bestAhead > ahead and inLane then
+						bestAhead = ahead
+						bestPos = ps.spec.position
+					end
+				end
+			end
+		end
+	end
+	return bestPos
+end
+
+local function botSkyTarget(run: RunCore.RunState): { number }?
+	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local bestPos: { number }? = nil
+	local bestAhead = 260
+	for checkIdx = segIndex, segIndex + 3 do
+		local seg = run.segments[checkIdx]
+		if seg ~= nil and seg.skyBonusRing ~= nil and not run.collectedSkyRings[checkIdx] then
+			local ringPos = (seg.skyBonusRing :: any).position
+			local ahead = run.pos[3] - ringPos[3]
+			if ahead > 8 and bestAhead > ahead then
+				bestAhead = ahead
+				bestPos = ringPos
+			end
+		end
+	end
+	return bestPos
+end
+
 local function botFuelAhead(run: RunCore.RunState): { number }?
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
 	local bestPos: { number }? = nil
@@ -1268,27 +1572,65 @@ local function botFuelAhead(run: RunCore.RunState): { number }?
 	return bestPos
 end
 
--- Row 61: bot steering intent. Bots aim at the nearest core ahead, detour to
--- fuel when low, otherwise fly at the nearest structure so they post real
--- damage-claimed scores. Skill scales precision and cruising throttle.
-function RaceCore.stepBotIntent(_match: RaceMatch, racer: RacerEntry): RunCore.FlightIntent
+-- FP5 item 126: bot steering intent by personality. Bulldozer flies
+-- straight center Ram lines at full throttle, Ace chases Sky Rings and
+-- fuel early, Ricochet banks through side towers. Item 127: every bot
+-- can deterministically miss a pickup its bracket-scaled roll rejects.
+function RaceCore.stepBotIntent(match: RaceMatch, racer: RacerEntry): RunCore.FlightIntent
 	local run = racer.run
 	local skill = math.clamp(racer.skill, 0.1, 1)
 	local fuelRatio = run.fuel / math.max(1, run.maxFuel)
-	local target = botTargetAhead(run, true)
-	if target == nil and 0.55 > fuelRatio then
-		target = botFuelAhead(run)
+	local personality = racer.personality
+	if personality == "" then
+		personality = RaceDepth.personalityForBotName(racer.name)
 	end
-	if target == nil then
-		target = botTargetAhead(run, false)
+	local function missesTarget(targetPos: { number }): boolean
+		local bucket = math.floor(math.abs(targetPos[3])) + math.floor(math.abs(targetPos[1])) * 7
+		return RaceDepth.botMissesPickup(skill, match.botBracketScale, racer.userId, bucket)
+	end
+	local target: { number }? = nil
+	if personality == "ace" then
+		target = botSkyTarget(run)
+		local fuelTarget = botFuelAhead(run)
+		if fuelTarget ~= nil and 0.85 > fuelRatio and not missesTarget(fuelTarget) then
+			target = fuelTarget
+		end
+		if target == nil then
+			target = botTargetAhead(run, true)
+		end
+	elseif personality == "bulldozer" then
+		target = botLaneTarget(run, "center")
+		if target == nil then
+			target = botTargetAhead(run, false)
+		end
+	elseif personality == "ricochet" then
+		target = botLaneTarget(run, "side")
+		if target == nil then
+			target = botTargetAhead(run, true)
+		end
+	else
+		target = botTargetAhead(run, true)
+		if target == nil and 0.55 > fuelRatio then
+			local fuelTarget2 = botFuelAhead(run)
+			if fuelTarget2 ~= nil and not missesTarget(fuelTarget2) then
+				target = fuelTarget2
+			end
+		end
+		if target == nil then
+			target = botTargetAhead(run, false)
+		end
 	end
 	local steerX = 0
 	local steerY = 0
 	if target ~= nil then
 		steerX = math.clamp((target[1] - run.pos[1]) / 36, -1, 1)
 		steerY = math.clamp((target[2] - run.pos[2]) / 36, -1, 1)
-		local wobble = math.sin(run.elapsed * 0.9 + racer.userId) * 0.1 * (1 - skill)
-		steerX = math.clamp(steerX * (0.65 + 0.35 * skill) + wobble, -1, 1)
+		if personality == "bulldozer" then
+			steerX = math.clamp(steerX * 1.15, -1, 1)
+		else
+			local wobble = math.sin(run.elapsed * 0.9 + racer.userId) * 0.1 * (1 - skill)
+			steerX = math.clamp(steerX * (0.65 + 0.35 * skill) + wobble, -1, 1)
+		end
 	end
 	if 13 > run.pos[2] then
 		steerY = math.max(steerY, 0.75)
@@ -1297,8 +1639,13 @@ function RaceCore.stepBotIntent(_match: RaceMatch, racer: RacerEntry): RunCore.F
 		steerY = math.min(steerY, -0.4)
 	end
 	local throttle = 0.85 + 0.45 * skill
+	if personality == "bulldozer" then
+		throttle = 1.05 + 0.35 * skill
+	elseif personality == "ricochet" then
+		throttle = 0.9 + 0.3 * skill
+	end
 	local airBrake = false
-	if target ~= nil then
+	if personality ~= "bulldozer" and target ~= nil then
 		local ahead = run.pos[3] - target[3]
 		if 70 > ahead and math.abs(target[1] - run.pos[1]) > 16 then
 			airBrake = true
@@ -1324,10 +1671,16 @@ function RaceCore.reconcileStepImpacts(
 		return events
 	end
 	for _, impact in racer.run.stepEvents.impacts do
+		-- Item 128: a cracked (not broken) core feeds the Team Combo window.
+		if type(impact.outcome.crackedChanges) == "table" then
+			for _, crack in impact.outcome.crackedChanges do
+				RaceCore.noteCoreCrack(match, userId, impact.segmentIndex, crack.partId, now)
+			end
+		end
 		local brokenIds = impact.outcome.newlyBrokenIds
 		local share = impact.outcome.effectiveScoreDamage / math.max(1, #brokenIds)
 		for _, partId in brokenIds do
-			local claimed, points, _rubble, orb =
+			local claimed, points, _rubble, orb, bonusInfo =
 				RaceCore.reconcileBreak(match, userId, impact.segmentIndex, partId, share, now)
 			if claimed and points > 0 then
 				local seg = RaceCore.ensureMatchSegment(match, impact.segmentIndex)
@@ -1355,6 +1708,11 @@ function RaceCore.reconcileStepImpacts(
 					points = points,
 					orbId = if orb ~= nil then orb.id else nil,
 					orbKind = if orb ~= nil then orb.kind else nil,
+					teamId = racer.teamId,
+					trailColor = racer.trailColor,
+					firstBlood = if bonusInfo ~= nil then bonusInfo.firstBlood else false,
+					teamCombo = if bonusInfo ~= nil then bonusInfo.teamCombo else false,
+					teamComboBonus = if bonusInfo ~= nil then bonusInfo.teamComboBonus else 0,
 				})
 			end
 		end
@@ -1387,7 +1745,28 @@ function RaceCore.stepBots(match: RaceMatch, dt: number, now: number): { RaceSte
 			and not racer.run.ended
 		then
 			local intent = RaceCore.stepBotIntent(match, racer)
+			local fuelBeforeBot = racer.run.fuel
 			RunCore.step(racer.run, dt, intent)
+			-- Item 127: bracket-scaled wear (extra fuel drain + hull chips
+			-- on impact ticks) and item 131 drafting refund for bots too.
+			local draftBot = RaceCore.draftingStateFor(match, uid)
+			if draftBot.active and not racer.run.ended then
+				local burnedBot = math.max(0, fuelBeforeBot - racer.run.fuel)
+				racer.run.fuel = math.min(
+					racer.run.maxFuel,
+					racer.run.fuel + burnedBot * balance.RACES.DRAFTING_EFFICIENCY
+				)
+			end
+			local wear = RaceDepth.botWearRates(racer.skill, match.botBracketScale)
+			if not racer.run.ended then
+				racer.run.fuel = math.max(0, racer.run.fuel - wear.fuelPerSec * dt)
+			end
+			if
+				#racer.run.stepEvents.impacts > 0
+				and racer.run.integrity > wear.hullPerImpact + 1
+			then
+				racer.run.integrity -= wear.hullPerImpact
+			end
 			local claims = RaceCore.reconcileStepImpacts(match, uid, now)
 			for _, ev in claims do
 				table.insert(allEvents, ev)
@@ -1401,6 +1780,7 @@ function RaceCore.stepBots(match: RaceMatch, dt: number, now: number): { RaceSte
 					byName = racer.name,
 					isBot = true,
 					rank = rank,
+					pos = racer.run.pos,
 				})
 			end
 			if racer.run.ended and not racer.finished then
@@ -1430,6 +1810,68 @@ function RaceCore.markPickupClaimed(
 	if racer ~= nil then
 		racer.run.collectedPickups[pickupId] = true
 	end
+end
+
+-- FP5 item 149: grid lock. The roster is sealed the moment the countdown
+-- starts (T-3s); late joiners queue for the NEXT race and can never stall
+-- or alter the running countdown.
+function RaceCore.isGridLocked(match: RaceMatch, now: number): boolean
+	return match.gridLocked or RaceDepth.gridLocked(RaceCore.countdownRemaining(match, now))
+end
+
+function RaceCore.lockGrid(match: RaceMatch, _now: number)
+	match.gridLocked = true
+end
+
+-- FP5 items 131/132/133: live race-feel states computed from standings.
+function RaceCore.draftingStateFor(match: RaceMatch, userId: number): RaceDepth.DraftingState
+	local me = match.racers[userId]
+	if me == nil then
+		return { active = false, leaderUserId = nil, leaderName = nil, gapStuds = 0 }
+	end
+	local standings = RaceCore.getStandings(match)
+	local rivals: { RaceDepth.RivalPos } = {}
+	for _, row in standings.individual do
+		if row.userId ~= userId then
+			local other = match.racers[row.userId]
+			if other ~= nil then
+				table.insert(
+					rivals,
+					{ userId = row.userId, name = row.name, pos = other.run.pos, rank = row.rank }
+				)
+			end
+		end
+	end
+	return RaceDepth.draftingState(me.run.pos, rivals)
+end
+
+function RaceCore.rivalPipFor(match: RaceMatch, userId: number): RaceDepth.PipState
+	local me = match.racers[userId]
+	if me == nil then
+		return { visible = false, direction = "", userId = nil, name = nil, distanceStuds = 0 }
+	end
+	local standings = RaceCore.getStandings(match)
+	local rivals: { RaceDepth.RivalPos } = {}
+	for _, row in standings.individual do
+		if row.userId ~= userId then
+			local other = match.racers[row.userId]
+			if other ~= nil then
+				table.insert(
+					rivals,
+					{ userId = row.userId, name = row.name, pos = other.run.pos, rank = row.rank }
+				)
+			end
+		end
+	end
+	return RaceDepth.rivalPipState(me.run.pos, rivals)
+end
+
+function RaceCore.crownUserIdFor(match: RaceMatch): number?
+	local crownRows: { { userId: number, rank: number } } = {}
+	for _, row in RaceCore.getStandings(match).individual do
+		table.insert(crownRows, { userId = row.userId, rank = row.rank })
+	end
+	return RaceDepth.crownUserId(crownRows)
 end
 
 return RaceCore

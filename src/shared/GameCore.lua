@@ -17,9 +17,14 @@ local MetaSystem = require("./MetaSystem")
 local CosmeticShop = require("./CosmeticShop")
 local Monetization = require("./Monetization")
 local RaceCore = require("./RaceCore")
+local RaceDepth = require("./RaceDepth")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
 local TextSafety = require("./TextSafety")
+local Retention = require("./Retention")
+local LiveEvents = require("./LiveEvents")
+local MobilePerf = require("./MobilePerf")
+local SecurityGuards = require("./SecurityGuards") -- FP5 Section 14 anti-exploit guards
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -58,6 +63,8 @@ export type PlayerSession = {
 	lastRaceOpenBuilds: boolean,
 	alive: boolean,
 	notifiedContracts: { [string]: boolean },
+	-- FP5 item 332: per-player economy/social token buckets.
+	tokenBuckets: { [string]: SecurityGuards.TokenBucket },
 }
 
 export type ServerCallout = {
@@ -82,12 +89,14 @@ export type GhostWaypoint = {
 
 export type RaceQueueEntry = {
 	userId: number,
+	loanerSpecializationId: string?, -- FP5 item 122: Core pick for equalized races
 	mode: RaceCore.RaceMode,
 	openBuilds: boolean,
 	autoBackfill: boolean,
 	raceKind: RaceCore.RaceKind,
 	ready: boolean,
 	queuedAt: number,
+	wantsBots: boolean,
 }
 
 export type RacePendingEvent = {
@@ -109,11 +118,18 @@ export type CoreState = {
 	cotdGhostWaypoints: { GhostWaypoint },
 	nextSeedCounter: number,
 	pendingCallouts: { ServerCallout },
+	recentBigRuns: { { name: string, distance: number, coresDestroyed: number } },
 	raceMatches: { [string]: RaceCore.RaceMatch },
 	raceQueues: { [string]: { RaceQueueEntry } },
 	rematchConsents: { [string]: { [number]: boolean } },
 	nextRaceRunId: number,
 	nextRaceMatchSeq: number,
+	-- FP5 Section 10 core state: global redeem-code counters (item 248),
+	-- today's Daily Course pilots + best distances (item 230).
+	redeemGlobalCounts: { [string]: number },
+	cotdPilotsDate: string,
+	cotdPilotsToday: { [number]: boolean },
+	cotdTodayDistances: { [number]: number },
 }
 
 local MIN_COOLDOWNS: { [string]: number } = {
@@ -140,6 +156,37 @@ local MIN_COOLDOWNS: { [string]: number } = {
 	SpectateTarget = 0.2,
 	SettleRun = 0.15,
 	StartCosmeticTrial = 0.8,
+	TogglePBGhost = 0.1,
+}
+
+-- FP5 item 332: economy & social remotes draw from a per-player token
+-- bucket on top of the cooldown above. Hot-path flight remotes
+-- (FlightIntent/ReportImpact/CollectPickup/SettleRun) keep only their
+-- cooldowns + RunCore guards. BUY MAX is one atomic remote, so it
+-- costs exactly 1 token however many levels it buys.
+local TOKEN_BUCKET_ACTIONS: { [string]: boolean } = {
+	StartRun = true,
+	UpgradeLine = true,
+	SelectLoadout = true,
+	SelectSpecialization = true,
+	RaceQueue = true,
+	RaceReady = true,
+	RaceRematch = true,
+	RaceEmote = true,
+	RaceInvite = true,
+	BuyRubbleSink = true,
+	SaveLoadout = true,
+	RenameLoadout = true,
+	RespecTracks = true,
+	Condemn = true,
+	RedeemCode = true,
+	EquipCosmetic = true,
+	SpectateTarget = true,
+	StartCosmeticTrial = true,
+	TogglePBGhost = true,
+	ToggleRandomizeCosmetics = true,
+	SetWishlist = true,
+	ClaimVipDailyBonus = true,
 }
 
 function GameCore.create(): CoreState
@@ -156,11 +203,16 @@ function GameCore.create(): CoreState
 		cotdGhostWaypoints = {},
 		nextSeedCounter = 1000,
 		pendingCallouts = {},
+		recentBigRuns = {},
 		raceMatches = {},
 		raceQueues = {},
 		rematchConsents = {},
 		nextRaceRunId = 100000,
 		nextRaceMatchSeq = 0,
+		redeemGlobalCounts = {},
+		cotdPilotsDate = "",
+		cotdPilotsToday = {},
+		cotdTodayDistances = {},
 	}
 end
 
@@ -175,6 +227,20 @@ local function checkBurst(session: PlayerSession, action: string, now: number): 
 		return false
 	end
 	session.lastActionAt[action] = now
+	-- FP5 item 332: token bucket layer for economy/social actions.
+	if TOKEN_BUCKET_ACTIONS[action] == true then
+		if session.tokenBuckets == nil then
+			session.tokenBuckets = {}
+		end
+		local bucket = session.tokenBuckets[action]
+		if bucket == nil then
+			bucket = SecurityGuards.newTokenBucket(now)
+			session.tokenBuckets[action] = bucket
+		end
+		if not SecurityGuards.tryTakeToken(bucket, now, 1) then
+			return false
+		end
+	end
 	return true
 end
 
@@ -226,6 +292,7 @@ function GameCore.addPlayer(
 		lastRaceOpenBuilds = false,
 		alive = true,
 		notifiedContracts = {},
+		tokenBuckets = {},
 	}
 	core.sessions[userId] = session
 	local pb = (profile.BestDistance :: number?) or 0
@@ -266,6 +333,9 @@ local function pruneStaleRaceQueue(core: CoreState, mode: string)
 end
 
 local function raceTargetCount(mode: string): number
+	if mode == "duel" then
+		return balance.RACES.DUEL_RACERS
+	end
 	if mode == "team_2v2" then
 		return balance.RACES.TEAM_TARGET_RACERS
 	end
@@ -290,6 +360,8 @@ local function buildRaceStartInfo(
 			teamId: string,
 			laneIndex: number,
 			trailColor: { number },
+			personality: string,
+			rating: number,
 		}
 	} =
 		{}
@@ -303,6 +375,8 @@ local function buildRaceStartInfo(
 				teamId = racer.teamId,
 				laneIndex = racer.laneIndex,
 				trailColor = racer.trailColor,
+				personality = racer.personality,
+				rating = racer.rating,
 			})
 		end
 	end
@@ -331,6 +405,8 @@ local function buildRaceStartInfo(
 		fairPlayTag = raceFairPlayTag(match.openBuilds),
 		modePill = "MULTIPLAYER RACE",
 		matchId = match.matchId,
+		gridLocked = true, -- item 149: roster sealed at T-3s countdown start
+		gridFlyoverSeconds = balance.RACES.GRID_FLYOVER_SECONDS,
 		racers = racerList,
 		trackLevels = myLevels,
 		equippedSkin = (session.profile.EquippedSkin :: string?) or "",
@@ -352,8 +428,14 @@ local function startRaceMatch(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	},
 	now: number
@@ -411,8 +493,14 @@ local function appendBotRoster(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	},
 	count: number
@@ -436,6 +524,9 @@ local function appendBotRoster(
 				name = def.name,
 				isBot = true,
 				skill = def.skill,
+				personality = def.personality,
+				loadoutId = def.loadoutId,
+				specializationId = def.specializationId,
 			})
 			added += 1
 		end
@@ -457,7 +548,23 @@ local function tryStartRaceLobby(
 	local first = queue[1]
 	local humansToTake = math.min(#queue, balance.RACES.MAX_RACERS)
 	local botCount = 0
-	if humansToTake >= target then
+	-- Item 137: 1v1 Head-to-Head Duel. Two queued humans with bots OFF
+	-- start instantly as a 2-racer duel; nobody waits for backfill.
+	if mode == "duel" and RaceDepth.duelReady(#queue, first.wantsBots) then
+		humansToTake = balance.RACES.DUEL_RACERS
+		botCount = 0
+	elseif mode == "duel" then
+		if
+			allowBackfillNow
+			and first.autoBackfill
+			and now - first.queuedAt >= balance.RACES.LOBBY_BACKFILL_SECONDS
+		then
+			humansToTake = math.min(#queue, balance.RACES.DUEL_RACERS)
+			botCount = math.max(0, balance.RACES.DUEL_RACERS - humansToTake)
+		else
+			return nil
+		end
+	elseif humansToTake >= target then
 		humansToTake = if mode == "team_2v2" then target else math.min(humansToTake, target + 2)
 	elseif allowBackfillNow and first.autoBackfill then
 		local elapsed = now - first.queuedAt
@@ -478,8 +585,14 @@ local function tryStartRaceLobby(
 			name: string,
 			levels: TrackSystem.TrackLevels?,
 			condemnLevel: number?,
+			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	} =
 		{}
@@ -492,13 +605,21 @@ local function tryStartRaceLobby(
 				name = sess.name,
 				levels = sess.profile.TrackLevels,
 				condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
+				specializationId = entry.loanerSpecializationId
+					or sess.profile.ActiveSpecialization :: string?,
+				equippedSkin = (sess.profile.EquippedSkin :: string?) or "",
+				equippedTrail = (sess.profile.EquippedTrail :: string?) or "",
+				rating = math.floor((sess.profile.RaceRating :: number?) or 1000),
 			})
 		end
 	end
 	if botCount > 0 then
 		appendBotRoster(roster, botCount)
 	end
-	local raceMode: RaceCore.RaceMode = if mode == "team_2v2" then "team_2v2" else "ffa"
+	local raceMode: RaceCore.RaceMode = if mode == "team_2v2"
+		then "team_2v2"
+		elseif mode == "duel" then "duel"
+		else "ffa"
 	local started = startRaceMatch(core, raceMode, first.raceKind, first.openBuilds, roster, now)
 	local remaining: { RaceQueueEntry } = {}
 	for i = humansToTake + 1, #queue do
@@ -527,6 +648,8 @@ function GameCore.getRaceLobbySnapshot(
 		anyQueuedCount += #queueAny
 	end
 	snap.anyQueuedCount = anyQueuedCount
+	-- Item 142: shareable party code for the Race Lobby modal.
+	snap.partyCode = RaceDepth.partyCodeFor(snap.mode or "ffa", userId)
 	if session.raceInviteFromUserId ~= nil then
 		snap.pendingInvite = {
 			fromUserId = session.raceInviteFromUserId,
@@ -571,6 +694,9 @@ function GameCore.getRaceLobbySnapshot(
 				snap.raceKind = entry.raceKind
 				snap.position = idx
 				snap.queuedCount = #queue
+				snap.partyCode = RaceDepth.partyCodeFor(mode, queue[1].userId)
+				snap.wantsBots = entry.wantsBots
+				snap.duelReady = RaceDepth.duelReady(#queue, entry.wantsBots)
 				snap.targetCount = raceTargetCount(mode)
 				snap.startsInSeconds = startsIn
 				snap.members = members
@@ -639,7 +765,36 @@ function GameCore.getRaceSpectateState(core: CoreState, userId: number): { [stri
 	local leaderPos: { number } = { 0, 22, 0 }
 	local leaderName = "Leader"
 	local leaderSpeed = 56
-	if leader ~= nil then
+	-- Item 146: a crashed 2v2 racer spectates their TEAMMATE (auto-camera)
+	-- instead of the overall leader, so they can cheer the partner home.
+	local spectateUserId: number? = nil
+	local spectateName: string? = nil
+	local isTeammateSpectate = false
+	local myRacerSpec = match.racers[userId]
+	if match.mode == "team_2v2" and myRacerSpec ~= nil and myRacerSpec.finished then
+		for _, uidSpec in match.racerOrder do
+			local mate = match.racers[uidSpec]
+			if
+				mate ~= nil
+				and uidSpec ~= userId
+				and mate.teamId == myRacerSpec.teamId
+				and not mate.finished
+			then
+				spectateUserId = uidSpec
+				spectateName = mate.name
+				isTeammateSpectate = true
+				break
+			end
+		end
+	end
+	local targetRacer = if spectateUserId ~= nil
+		then match.racers[spectateUserId :: number]
+		else nil
+	if targetRacer ~= nil then
+		leaderName = targetRacer.name
+		leaderPos = targetRacer.run.pos
+		leaderSpeed = targetRacer.run.speed
+	elseif leader ~= nil then
 		local lr = match.racers[leader.userId]
 		leaderName = leader.name
 		if lr ~= nil then
@@ -649,6 +804,9 @@ function GameCore.getRaceSpectateState(core: CoreState, userId: number): { [stri
 	end
 	return {
 		matchId = match.matchId,
+		isTeammateSpectate = isTeammateSpectate,
+		spectateUserId = spectateUserId,
+		spectateName = spectateName,
 		leaderName = leaderName,
 		leaderPos = leaderPos,
 		leaderSpeed = leaderSpeed,
@@ -704,15 +862,32 @@ function GameCore.handleQueueRace(
 	local mode: RaceCore.RaceMode
 	if modeRaw == "team_2v2" then
 		mode = "team_2v2"
+	elseif modeRaw == "duel" then
+		mode = "duel"
 	elseif modeRaw == "ffa" or botPractice then
 		mode = "ffa"
 	else
 		return false, "invalid_mode", nil
 	end
+	local loanerSpecPick: string? = nil
+	if payload.loanerSpecializationId ~= nil then
+		if type(payload.loanerSpecializationId) ~= "string" then
+			return false, "wrong_type", nil
+		end
+		local normLoaner =
+			TrackSystem.normalizeSpecializationId(payload.loanerSpecializationId :: string)
+		if normLoaner == "" and payload.loanerSpecializationId ~= "" then
+			return false, "invalid_specialization", nil
+		end
+		loanerSpecPick = normLoaner
+	end
 	if payload.openBuilds ~= nil and type(payload.openBuilds) ~= "boolean" then
 		return false, "wrong_type", nil
 	end
 	if payload.autoBackfill ~= nil and type(payload.autoBackfill) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
+	if payload.wantsBots ~= nil and type(payload.wantsBots) ~= "boolean" then
 		return false, "wrong_type", nil
 	end
 	local raceKind: RaceCore.RaceKind = "sprint"
@@ -727,6 +902,8 @@ function GameCore.handleQueueRace(
 	local autoBackfill = if payload.autoBackfill ~= nil
 		then payload.autoBackfill == true
 		else botPractice
+	-- Item 137: duel hosts who do not want bots queue with wantsBots=false.
+	local wantsBots = if payload.wantsBots ~= nil then payload.wantsBots == true else autoBackfill
 	if session.raceMatchId ~= nil then
 		local existing = core.raceMatches[session.raceMatchId]
 		if existing ~= nil and not existing.finished then
@@ -744,8 +921,14 @@ function GameCore.handleQueueRace(
 				name: string,
 				levels: TrackSystem.TrackLevels?,
 				condemnLevel: number?,
+				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
+				personality: string?,
+				loadoutId: string?,
+				equippedSkin: string?,
+				equippedTrail: string?,
+				rating: number?,
 			}
 		} =
 			{
@@ -754,9 +937,15 @@ function GameCore.handleQueueRace(
 					name = session.name,
 					levels = session.profile.TrackLevels,
 					condemnLevel = math.floor((session.profile.CondemnLevel :: number?) or 0),
+					specializationId = loanerSpecPick
+						or session.profile.ActiveSpecialization :: string?,
+					equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+					equippedTrail = (session.profile.EquippedTrail :: string?) or "",
+					rating = math.floor((session.profile.RaceRating :: number?) or 1000),
 				},
 			}
 		appendBotRoster(roster, 3)
+		session.profile.TriedRace = true
 		local started = startRaceMatch(core, "ffa", raceKind, openBuilds, roster, now)
 		return true,
 			"ok",
@@ -767,6 +956,7 @@ function GameCore.handleQueueRace(
 			}
 	end
 	local queue = raceQueueFor(core, mode)
+	session.profile.TriedRace = true
 	table.insert(
 		queue,
 		{
@@ -777,6 +967,8 @@ function GameCore.handleQueueRace(
 			raceKind = raceKind,
 			ready = false,
 			queuedAt = now,
+			wantsBots = wantsBots,
+			loanerSpecializationId = loanerSpecPick,
 		} :: RaceQueueEntry
 	)
 	table.insert(core.pendingCallouts, {
@@ -848,6 +1040,8 @@ function GameCore.handleInviteRacer(
 	local mode = "ffa"
 	if payload.mode == "team_2v2" then
 		mode = "team_2v2"
+	elseif payload.mode == "duel" then
+		mode = "duel"
 	end
 	target.raceInviteFromUserId = userId
 	target.raceInviteFromName = session.name
@@ -879,6 +1073,14 @@ function GameCore.handleRaceEmote(
 		end
 	end
 	if not valid then
+		for _, emote in balance.RACES.QUICK_CHAT do
+			if emote == payload.emote then
+				valid = true
+				break
+			end
+		end
+	end
+	if not valid then
 		return false, "invalid_emote", nil
 	end
 	if GameCore.getRaceMatchForUser(core, userId) == nil and session.lastRaceMatchId == nil then
@@ -897,7 +1099,7 @@ function GameCore.tickRaceLobbies(
 	now: number
 ): { { userId: number, info: { [string]: any } } }
 	local startedAll: { { userId: number, info: { [string]: any } } } = {}
-	for _, mode in { "ffa", "team_2v2" } do
+	for _, mode in { "ffa", "team_2v2", "duel" } do
 		local started = tryStartRaceLobby(core, mode, now, true)
 		if started ~= nil then
 			for _, entry in started do
@@ -973,8 +1175,14 @@ function GameCore.handleRaceRematch(
 				name: string,
 				levels: TrackSystem.TrackLevels?,
 				condemnLevel: number?,
+				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
+				personality: string?,
+				loadoutId: string?,
+				equippedSkin: string?,
+				equippedTrail: string?,
+				rating: number?,
 			}
 		} =
 			{}
@@ -986,6 +1194,10 @@ function GameCore.handleRaceRematch(
 					name = other.name,
 					levels = other.profile.TrackLevels,
 					condemnLevel = math.floor((other.profile.CondemnLevel :: number?) or 0),
+					specializationId = other.profile.ActiveSpecialization :: string?,
+					equippedSkin = (other.profile.EquippedSkin :: string?) or "",
+					equippedTrail = (other.profile.EquippedTrail :: string?) or "",
+					rating = math.floor((other.profile.RaceRating :: number?) or 1000),
 				})
 			end
 		end
@@ -994,6 +1206,7 @@ function GameCore.handleRaceRematch(
 		end
 		local mode: RaceCore.RaceMode = if session.lastRaceMode == "team_2v2"
 			then "team_2v2"
+			elseif session.lastRaceMode == "duel" then "duel"
 			else "ffa"
 		local kind: RaceCore.RaceKind = if session.lastRaceKind == "blitz"
 			then "blitz"
@@ -1129,16 +1342,25 @@ end
 function GameCore.getHubLeaders(
 	core: CoreState,
 	excludeUserId: number
-): { { userId: number, name: string, bestDistance: number } }
-	local list: { { userId: number, name: string, bestDistance: number } } = {}
+): { MetaSystem.HubLeaderEntry }
+	local list: { MetaSystem.HubLeaderEntry } = {}
 	for uid, sess in core.sessions do
 		if uid ~= excludeUserId then
 			local pb = (sess.profile.BestDistance :: number?) or 0
 			if pb >= 100 then
+				-- FP5 item 179: carry the leader's equipped gate style so
+				-- their gate wears their theme in your canyon.
+				local styleId = if type(sess.profile.EquippedGateStyle) == "string"
+					then sess.profile.EquippedGateStyle :: string
+					else ""
 				table.insert(list, {
 					userId = uid,
 					name = sess.name,
 					bestDistance = pb,
+					gateStyleId = if styleId ~= ""
+							and CosmeticShop.isOwned(sess.profile, "gate_style", styleId)
+						then styleId
+						else nil,
 				})
 			end
 		end
@@ -1147,6 +1369,43 @@ function GameCore.getHubLeaders(
 		return a.bestDistance > b.bestDistance
 	end)
 	return list
+end
+
+-- FP5 item 230: today's distinct Daily Course pilots + percentile text,
+-- tracked per core (server-session scope; names/seeds are global).
+function GameCore.cotdPilotsTodayCount(core: CoreState, utcDate: string): number
+	if core.cotdPilotsDate ~= utcDate then
+		return 0
+	end
+	local n = 0
+	for _ in core.cotdPilotsToday do
+		n += 1
+	end
+	return n
+end
+
+function GameCore.cotdPercentileTextFor(core: CoreState, userId: number, utcDate: string): string
+	if core.cotdPilotsDate ~= utcDate then
+		return "Fly today to set your rank!"
+	end
+	local distances: { number } = {}
+	for _, d in core.cotdTodayDistances do
+		table.insert(distances, d)
+	end
+	local mine = core.cotdTodayDistances[userId] or 0
+	return Retention.percentileText(mine, distances)
+end
+
+local function noteCotdPilot(core: CoreState, userId: number, utcDate: string)
+	if core.cotdPilotsDate ~= utcDate then
+		core.cotdPilotsDate = utcDate
+		core.cotdPilotsToday = {}
+		core.cotdTodayDistances = {}
+	end
+	core.cotdPilotsToday[userId] = true
+	if core.cotdTodayDistances[userId] == nil then
+		core.cotdTodayDistances[userId] = 0
+	end
 end
 
 -- Starts a new normal or Course of the Day run (also backs instant Fly Again).
@@ -1191,10 +1450,33 @@ function GameCore.handleStartRun(
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
 
-	-- FP4 rows 39/40: the profile's active Specialization Core applies to
-	-- normal runs (ignored inside createRun for the CotD loaner).
+	-- FP5 item 186: Randomize-equipped toggle deals a fresh cosmetic look
+	-- for this run (owned picks only; zero stat effect by construction).
+	if session.profile.RandomizeCosmetics == true then
+		CosmeticShop.applyRandomizedEquipped(session.profile, seed)
+	end
+
+	-- FP5 item 122: loaner builds (CotD) let the pilot pick which of the 4
+	-- Specialization Cores to fly right before launching; the pick rides
+	-- payload.loanerSpecializationId and defaults to the active Garage Core.
 	local activeSpec =
 		TrackSystem.normalizeSpecializationId(session.profile.ActiveSpecialization :: string?)
+	if isCotD and payload.loanerSpecializationId ~= nil then
+		if type(payload.loanerSpecializationId) ~= "string" then
+			return false, "wrong_type", nil
+		end
+		local wantedLoaner =
+			TrackSystem.normalizeSpecializationId(payload.loanerSpecializationId :: string)
+		if wantedLoaner == "" and payload.loanerSpecializationId ~= "" then
+			return false, "invalid_specialization", nil
+		end
+		activeSpec = wantedLoaner
+	end
+	-- FP5 items 230/249: cohort flag + today's pilot seat for the Daily Course.
+	if isCotD then
+		session.profile.TriedDailyCourse = true
+		noteCotdPilot(core, userId, utcDate)
+	end
 	local run = RunCore.createRun(
 		session.runNonce,
 		seed,
@@ -1202,7 +1484,9 @@ function GameCore.handleStartRun(
 		isFirstRun,
 		isCotD,
 		activeSpec,
-		math.floor((session.profile.CondemnLevel :: number?) or 0) -- FP4 row 41: CONDEMN track caps
+		math.floor((session.profile.CondemnLevel :: number?) or 0), -- FP4 row 41: CONDEMN track caps
+		false,
+		payload.testFlight == true -- FP5 item 111: Garage TEST FLIGHT flag
 	)
 	session.activeRun = run
 	session.notifiedContracts = {}
@@ -1220,9 +1504,19 @@ function GameCore.handleStartRun(
 		if isCotD then 4800 else nil
 	)
 
-	local activeGhost = if isCotD and #core.cotdGhostWaypoints > 0
-		then core.cotdGhostWaypoints
-		else nil
+	-- FP5 item 232: CotD flies the golden #1 ghost; normal runs fly your
+	-- own saved Personal Best ghost while the SHOW PB GHOST toggle is on.
+	local activeGhost: { GhostWaypoint }? = nil
+	if isCotD and #core.cotdGhostWaypoints > 0 then
+		activeGhost = core.cotdGhostWaypoints
+	elseif
+		not isCotD
+		and session.profile.ShowPBGhost == true
+		and type(session.profile.PBGhostWaypoints) == "table"
+		and #(session.profile.PBGhostWaypoints :: { any }) >= 2
+	then
+		activeGhost = session.profile.PBGhostWaypoints :: { GhostWaypoint }
+	end
 
 	return true,
 		"ok",
@@ -1244,6 +1538,12 @@ function GameCore.handleStartRun(
 			equippedTrail = (session.profile.EquippedTrail :: string?) or "",
 			equippedShatterFX = (session.profile.EquippedShatterFX :: string?) or "",
 			equippedAudioFX = (session.profile.EquippedAudioFX :: string?) or "",
+			-- FP5 items 176/177/179: decal, wreck style and gate style ride
+			-- the run-start payload so client + gates render the loadout.
+			equippedDecal = (session.profile.EquippedDecal :: string?) or "",
+			equippedWreckStyle = (session.profile.EquippedWreckStyle :: string?) or "",
+			equippedGateStyle = (session.profile.EquippedGateStyle :: string?) or "",
+			equippedLaunchPad = (session.profile.EquippedLaunchPad :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
 			condemnAuraId = MetaSystem.getCondemnAuraId(
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
@@ -1252,7 +1552,18 @@ function GameCore.handleStartRun(
 				"tank_capacity",
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
 			),
-			morph = TrackSystem.computeMorph(session.profile.TrackLevels),
+			morph = TrackSystem.computeMorph(
+				session.profile.TrackLevels,
+				math.floor((session.profile.CondemnLevel :: number?) or 0)
+			),
+			isTestFlight = run.isTestFlight == true,
+			-- FP5 item 230: Daily Course event presentation.
+			cotdEventName = if isCotD then Retention.dailyCourseName(utcDate, seed) else "",
+			cotdPilotsToday = if isCotD then GameCore.cotdPilotsTodayCount(core, utcDate) else 0,
+			cotdPercentileText = if isCotD
+				then GameCore.cotdPercentileTextFor(core, userId, utcDate)
+				else "",
+			showPBGhost = session.profile.ShowPBGhost == true,
 		}
 end
 
@@ -1267,6 +1578,15 @@ function GameCore.handleFlightIntent(
 	local session = core.sessions[userId]
 	if session == nil or not session.alive then
 		return false, "no_session", nil
+	end
+	-- FP5 item 254: quantized buffer packets (18 Hz int8) decode here;
+	-- legacy table payloads stay accepted for abuse-matrix calls.
+	if type(payload) == "buffer" then
+		local decoded = MobilePerf.decodeIntent(payload)
+		if decoded == nil then
+			return false, "wrong_type", nil
+		end
+		payload = decoded
 	end
 	if type(payload) ~= "table" then
 		return false, "wrong_type", nil
@@ -1333,6 +1653,7 @@ function GameCore.handleFlightIntent(
 	end
 
 	local inRaceCountdown = raceMatch ~= nil and not RaceCore.isLive(raceMatch, now)
+	local fuelBeforeStep = run.fuel
 	if isTerminalRedelivery or inRaceCountdown then
 		run.stepEvents = {
 			impacts = {},
@@ -1342,12 +1663,9 @@ function GameCore.handleFlightIntent(
 			chainDropped = false,
 		}
 	else
-		RunCore.step(run, dt, {
-			steerX = payload.steerX,
-			steerY = payload.steerY,
-			throttle = payload.throttle,
-			airBrake = payload.airBrake == true,
-		})
+		-- FP5 item 331: clamp every client vector before RunCore sees it
+		-- (NaN/Inf already rejected above; this bounds finite extremes).
+		RunCore.step(run, dt, SecurityGuards.clampIntent(payload))
 	end
 	if run.ended then
 		run.terminalTickDelivered = true
@@ -1409,6 +1727,24 @@ function GameCore.handleFlightIntent(
 					delta = if run.maxChainMultiplier >= target then target else 0
 				elseif metric == "collect_pickups" then
 					delta = run.pickupsCollected
+				elseif metric == "steel_broken" then
+					delta = run.steelBroken
+				elseif metric == "parts_broken" then
+					delta = run.partsBroken
+				elseif metric == "depots_destroyed" then
+					delta = run.depotsDestroyed
+				elseif metric == "water_towers_destroyed" then
+					delta = run.waterTowersDestroyed
+				elseif metric == "domino_collapses" then
+					delta = run.dominoes
+				elseif metric == "ricochets_performed" then
+					delta = run.ricochetsPerformed
+				elseif metric == "sky_rings_flown" then
+					delta = run.skyBonusesCollected
+				elseif metric == "fuel_cells_grabbed" then
+					delta = run.fuelCellsGrabbed
+				elseif metric == "shield_cells_grabbed" then
+					delta = run.shieldCellsGrabbed
 				end
 				if target > 0 and (baseProg + delta) >= target then
 					session.notifiedContracts[c.id] = true
@@ -1448,12 +1784,14 @@ function GameCore.handleFlightIntent(
 			+ 0.5
 	)
 
-	-- Record lightweight (~2.5 samples/sec) CotD ghost waypoints (Row 22)
-	if run.isCotD then
+	-- Record lightweight (~2.5 samples/sec) ghost waypoints: CotD golden
+	-- ghost (Row 22) and, with SHOW PB GHOST on, your PB ghost (item 232).
+	if run.isCotD or (not run.isRace and session.profile.ShowPBGhost == true) then
 		local pts = (run :: any).ghostRecording :: { GhostWaypoint }?
 		if pts == nil then
-			pts = {}
-			(run :: any).ghostRecording = pts
+			pts = table.create(600)
+			local ghostHost = run :: any
+			ghostHost.ghostRecording = pts
 		end
 		local list = pts :: { GhostWaypoint }
 		local lastT = if #list > 0 then list[#list].t else -1
@@ -1527,6 +1865,12 @@ function GameCore.handleFlightIntent(
 	local raceCountdownNow = 0
 	local raceLiveNow = true
 	local raceSpectateNow = false
+	-- FP5 items 130/131/132/133: drafting, rival pip, leader crown, blitz clock.
+	local raceDraftingNow: any = nil
+	local racePipNow: any = nil
+	local raceCrownNow: any = nil
+	local raceBlitzLeftNow: any = nil
+	local raceHeartbeatNow = false
 	if raceMatch ~= nil then
 		local rmNow = raceMatch :: RaceCore.RaceMatch
 		local standingsNow = RaceCore.getStandings(rmNow)
@@ -1542,12 +1886,47 @@ function GameCore.handleFlightIntent(
 		fairPlayNow = raceFairPlayTag(rmNow.openBuilds)
 		raceCountdownNow = RaceCore.countdownRemaining(rmNow, now)
 		raceLiveNow = RaceCore.isLive(rmNow, now)
+		raceDraftingNow = RaceCore.draftingStateFor(rmNow, userId)
+		-- Item 131: drafting refunds 5% of this tick's fuel burn.
+		local draftNow = raceDraftingNow
+		if draftNow ~= nil and draftNow.active and not run.ended and not inRaceCountdown then
+			local burnedNow = math.max(0, fuelBeforeStep - run.fuel)
+			run.fuel =
+				math.min(run.maxFuel, run.fuel + burnedNow * balance.RACES.DRAFTING_EFFICIENCY)
+		end
+		racePipNow = RaceCore.rivalPipFor(rmNow, userId)
+		raceCrownNow = RaceCore.crownUserIdFor(rmNow)
+		if rmNow.kind == "blitz" then
+			raceBlitzLeftNow = math.max(0, rmNow.blitzSeconds - (now - rmNow.startedAt))
+			raceHeartbeatNow = RaceDepth.blitzHeartbeatActive(rmNow.kind, raceBlitzLeftNow)
+		end
 		raceSpectateNow = run.ended and not rmNow.finished
 		local myRacerNow = rmNow.racers[userId]
 		if myRacerNow ~= nil then
 			myTeamNow = myRacerNow.teamId
 		end
 	end
+
+	-- FP5 items 17/20/21/22/24: reticle HUD telemetry (PB score, next
+	-- gate distance, core-lock range, updraft + ablative flags).
+	local pbScoreNow = if type(session.profile.BestScore) == "number"
+		then session.profile.BestScore
+		else 0
+	local pbDistNow = if type(session.profile.BestDistance) == "number"
+		then session.profile.BestDistance
+		else 0
+	local nextGateMetersNow = 0
+	if pbDistNow > run.distance then
+		nextGateMetersNow = pbDistNow - run.distance
+	end
+	if nextRivalAhead ~= nil and (nextGateMetersNow == 0 or nextGateMetersNow > nextRivalAhead) then
+		nextGateMetersNow = nextRivalAhead
+	end
+	local coreLockDistanceNow = 0
+	if run.coreLockTargetPos ~= nil then
+		coreLockDistanceNow = math.abs(run.pos[3] - run.coreLockTargetPos[3])
+	end
+	local liveScoreNow = math.floor(run.damageDealt + run.distance * 2 + 0.5)
 
 	return true,
 		"ok",
@@ -1576,11 +1955,42 @@ function GameCore.handleFlightIntent(
 			themeId = themeId,
 			nearestFuelAhead = nearestFuelAhead,
 			coreLockTargetPos = run.coreLockTargetPos,
+			-- FP5 item 205: bubble telemetry for the client shield ring.
+			invulnerableSecondsLeft = math.max(0, run.postRefuelInvulnerableUntil - run.elapsed),
+			refuelSweepsCleared = run.refuelSweepsCleared,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
+			ablativeEquipped = run.stats.behaviors.hull_ablative == true,
+			coreLockUnlocked = run.stats.behaviors.guidance_core_lock == true,
+			coreLockDistance = coreLockDistanceNow,
+			inUpdraft = run.inUpdraft == true,
+			personalBestScore = pbScoreNow,
+			liveScore = liveScoreNow,
+			nextGateMeters = nextGateMetersNow,
 			-- FP4 Section 8 rows 227/228/240: client audio/camera feel telemetry.
 			throttle = run.throttleCurrent or 1.0,
 			airBrakeActive = run.airBrakeActive == true,
+			-- FP5 Section 2 flight-mechanics telemetry for client feel.
+			airBrakeCharge = run.airBrakeCharge,
+			airBrakeChargeRatio = run.airBrakeCharge
+				/ balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
+			airBrakeOverheatedRemaining = run.airBrakeOverheatedRemaining,
+			-- FP5 item 326: authoritative capacitor telemetry for the HUD.
+			airBrakeRechargeRate = run.airBrakeRechargeRate,
+			airBrakeOverheatUntil = run.airBrakeOverheatUntil,
+			airBrakeUsageSeconds = run.airBrakeUsageSeconds,
+			airBrakeOverheatCount = run.overheatCount,
+			bankingActive = run.bankingUntil > run.elapsed,
+			launchBoostActive = run.launchBoostRemaining > 0,
+			slingshotActive = run.slingshotRemaining > 0,
+			groundEffectActive = run.groundEffectActive == true,
+			stallBuffetActive = run.stallBuffetActive == true,
+			diveMomentumActive = run.diveMomentumActive == true,
 			afterburnerUnlocked = run.stats.behaviors.engine_afterburner == true,
+			-- FP5 items 104/108: Thermal Surge ribbons + Vectored fin telemetry.
+			thermalSurgeActive = run.thermalSurgeRemaining > 0,
+			thermalSurgeRemaining = run.thermalSurgeRemaining,
+			thermalSurgeUnlocked = run.stats.behaviors.engine_thermal_surge == true,
+			vectoredUnlocked = run.stats.behaviors.guidance_vectored == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
 			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is
 			-- epoch-based (os.time at purchase/co-op), so derive from os.time.
@@ -1614,6 +2024,20 @@ function GameCore.handleFlightIntent(
 			raceProgress = raceProgressNow,
 			raceClaimEvents = raceClaimEvents,
 			raceOrbClaims = raceOrbClaims,
+			draftingActive = if raceDraftingNow ~= nil then raceDraftingNow.active else false,
+			draftingLeaderName = if raceDraftingNow ~= nil then raceDraftingNow.leaderName else nil,
+			draftingLeaderUserId = if raceDraftingNow ~= nil
+				then raceDraftingNow.leaderUserId
+				else nil,
+			draftingGapStuds = if raceDraftingNow ~= nil then raceDraftingNow.gapStuds else 0,
+			draftingEfficiency = balance.RACES.DRAFTING_EFFICIENCY,
+			raceRivalPip = racePipNow,
+			raceLeaderUserId = raceCrownNow,
+			raceBlitzSecondsLeft = raceBlitzLeftNow,
+			raceHeartbeatActive = raceHeartbeatNow,
+			raceGridLocked = if raceMatch ~= nil
+				then RaceCore.isGridLocked(raceMatch, now)
+				else false,
 			spectateRemaining = raceSpectateNow,
 		}
 end
@@ -1649,6 +2073,18 @@ function GameCore.handleReportImpact(
 	if run == nil or run.ended then
 		return false, "no_active_run", nil
 	end
+	-- FP5 item 329: segment/part claim shape + range vs the deterministic
+	-- segment table window (RunCore re-checks duplicates and hit rate).
+	local curSegImp329 = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+	local rangeOk329, rangeReason329 = SecurityGuards.validateImpactClaim(
+		math.floor(payload.segmentIndex :: number),
+		payload.partId :: string,
+		curSegImp329,
+		run.highestSegmentGenerated
+	)
+	if not rangeOk329 then
+		return false, rangeReason329, nil
+	end
 
 	local outcome = RunCore.reportImpact(
 		run,
@@ -1669,11 +2105,24 @@ function GameCore.handleReportImpact(
 	end
 	if raceMatchImp ~= nil then
 		local rmImp = raceMatchImp :: RaceCore.RaceMatch
+		-- Item 128: explicit-impact core cracks feed the Team Combo window.
+		if type(outcome.crackedChanges) == "table" then
+			for _, crackImp in outcome.crackedChanges do
+				RaceCore.noteCoreCrack(
+					rmImp,
+					userId,
+					math.floor(payload.segmentIndex),
+					crackImp.partId,
+					now
+				)
+			end
+		end
 		local brokenIds = outcome.newlyBrokenIds
 		local shareImp = outcome.effectiveScoreDamage / math.max(1, #brokenIds)
 		local segIdxImp = math.floor(payload.segmentIndex)
+		local claimRacerImp = rmImp.racers[userId]
 		for _, partId in brokenIds do
-			local claimedImp, pointsImp, _rubbleImp, orbImp =
+			local claimedImp, pointsImp, _rubbleImp, orbImp, bonusImp =
 				RaceCore.reconcileBreak(rmImp, userId, segIdxImp, partId, shareImp, now)
 			if claimedImp and pointsImp > 0 then
 				local segImp = RaceCore.ensureMatchSegment(rmImp, segIdxImp)
@@ -1701,6 +2150,11 @@ function GameCore.handleReportImpact(
 					points = pointsImp,
 					orbId = if orbImp ~= nil then orbImp.id else nil,
 					orbKind = if orbImp ~= nil then orbImp.kind else nil,
+					teamId = if claimRacerImp ~= nil then claimRacerImp.teamId else nil,
+					trailColor = if claimRacerImp ~= nil then claimRacerImp.trailColor else nil,
+					firstBlood = if bonusImp ~= nil then bonusImp.firstBlood else false,
+					teamCombo = if bonusImp ~= nil then bonusImp.teamCombo else false,
+					teamComboBonus = if bonusImp ~= nil then bonusImp.teamComboBonus else 0,
 				})
 			end
 		end
@@ -1777,6 +2231,32 @@ function GameCore.handleCollectPickup(
 				end
 			end
 			if segIdxPk ~= nil then
+				-- FP5 item 328: race pickup claims validate against the
+				-- server-known rocket position + magnet window too.
+				local raceSegPk = rmPk.segments[segIdxPk :: number]
+				local raceSlotPosPk: { number }? = nil
+				if raceSegPk ~= nil then
+					for _, slotRacePk in raceSegPk.pickups do
+						if slotRacePk.id == payload.pickupId then
+							raceSlotPosPk = slotRacePk.position
+							break
+						end
+					end
+				end
+				if raceSlotPosPk ~= nil then
+					local curSegPk =
+						math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+					local claimOkPk, claimReasonPk = SecurityGuards.validatePickupClaim(
+						run.pos,
+						raceSlotPosPk :: { number },
+						run.stats.magnetRadius,
+						segIdxPk :: number,
+						curSegPk
+					)
+					if not claimOkPk then
+						return false, claimReasonPk, nil
+					end
+				end
 				local okPk, kindPk, appliedPk =
 					RaceCore.claimPickup(rmPk, userId, segIdxPk :: number, payload.pickupId)
 				return okPk,
@@ -1788,6 +2268,50 @@ function GameCore.handleCollectPickup(
 						integrity = run.integrity,
 						isRace = true,
 					}
+			end
+		end
+	end
+	-- FP5 item 328: validate every client pickup claim against the
+	-- server-known rocket position, magnet radius + tolerance (hard cap
+	-- 40 studs), and the despawn plane before RunCore.collectPickup.
+	do
+		local foundPos328: { number }? = nil
+		local foundSeg328: number? = nil
+		local function scanSeg328(segIdx328: number)
+			local seg328 = run.segments[segIdx328]
+			if seg328 ~= nil then
+				for _, slot328 in seg328.pickups do
+					if slot328.id == payload.pickupId then
+						foundPos328 = slot328.position
+						foundSeg328 = segIdx328
+						break
+					end
+				end
+			end
+		end
+		if segHint ~= nil then
+			scanSeg328(segHint :: number)
+		end
+		if foundPos328 == nil then
+			for segIdxAll328, _segAll328 in run.segments do
+				scanSeg328(segIdxAll328)
+				if foundPos328 ~= nil then
+					break
+				end
+			end
+		end
+		if foundPos328 ~= nil and foundSeg328 ~= nil then
+			local curSeg328 =
+				math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
+			local claimOk328, claimReason328 = SecurityGuards.validatePickupClaim(
+				run.pos,
+				foundPos328 :: { number },
+				run.stats.magnetRadius,
+				foundSeg328 :: number,
+				curSeg328
+			)
+			if not claimOk328 then
+				return false, claimReason328, nil
 			end
 		end
 	end
@@ -1870,9 +2394,26 @@ function GameCore.handleSettleRun(
 	local has2x = Monetization.hasActive2xRubble(session.profile, now)
 	local hasFrenzy = Monetization.isFrenzyActive(core.frenzy, now)
 	local hasFriendBonus = payload.hasFriendBonus == true
-	local summary = RunCore.settleRun(run, condemnMult, has2x, hasFrenzy, hasFriendBonus)
+	-- FP5 item 347: verified group members (GroupPerkClaimed is only set
+	-- through the server-verified claim path) bank +10% Rubble.
+	local hasGroupBonus = session.profile.GroupPerkClaimed == true
+	local summary =
+		RunCore.settleRun(run, condemnMult, has2x, hasFrenzy, hasFriendBonus, hasGroupBonus)
 	if summary == nil then
 		return false, "already_settled", nil
+	end
+	-- FP5 item 232: pre-settle PB anchors the PB-ghost save below.
+	local prevBestBeforeSettle = math.floor((session.profile.BestDistance :: number?) or 0)
+	-- FP5 item 241: an enabled live event (e.g. Weekend 2x Rubble) scales
+	-- the settled payout once, before MetaSystem credits the ledger.
+	local liveEventMult = LiveEvents.rubbleMultiplierForDate(utcDate)
+	if liveEventMult > 1 then
+		summary.finalRubble = math.floor(summary.finalRubble * liveEventMult + 0.5)
+		summary.liveEventMultiplier = liveEventMult
+	end
+	-- FP5 item 236: flying a settle during a Server Frenzy earns the hero flag.
+	if hasFrenzy then
+		session.profile.FrenzyHeroEarned = true
 	end
 
 	if raceMatchSettle ~= nil then
@@ -1891,13 +2432,60 @@ function GameCore.handleSettleRun(
 		summary.finalRubble += racePlacementBonusSettle + raceStreakBonusSettle
 		summary.racePlacementBonus = racePlacementBonusSettle
 		summary.raceStreakBonus = raceStreakBonusSettle
-		if RaceCore.isRaceWin(rmSettle, userId) then
+		local raceWonSettle = RaceCore.isRaceWin(rmSettle, userId)
+		if raceWonSettle then
 			session.profile.RacesWon = math.floor((session.profile.RacesWon :: number?) or 0) + 1
+			-- FP5 item 187: Race Ace mastery grants the moment wins land.
+			CosmeticShop.evaluateMasterySkins(session.profile)
+			-- Item 148: Weekly Race Wins board counter (Monday week key).
+			local winWeek = RaceDepth.weekKeyForDate(utcDate)
+			if session.profile.WeeklyRaceWinsWeek ~= winWeek then
+				session.profile.WeeklyRaceWinsWeek = winWeek
+				session.profile.WeeklyRaceWins = 0
+			end
+			session.profile.WeeklyRaceWins = math.floor(
+				(session.profile.WeeklyRaceWins :: number?) or 0
+			) + 1
 		end
+		-- Item 141: Race Rating moves on every race finish (podium bonus).
+		local myRankSettle = racePodiumSettle.myRank or 0
+		session.profile.RaceRating = RaceDepth.clampRating(
+			math.floor((session.profile.RaceRating :: number?) or 1000)
+				+ RaceDepth.ratingDeltaForRank(myRankSettle, #rmSettle.racerOrder, raceWonSettle)
+		)
+		summary.raceRating = session.profile.RaceRating
 		session.profile.RacesFinished = math.floor((session.profile.RacesFinished :: number?) or 0)
 			+ 1
 	end
 	local metaResult = MetaSystem.applyRunSummary(session.profile, summary, utcDate)
+	-- FP5 item 232: a new-PB normal run with a recording saves it as the
+	-- Personal Best ghost for the next SHOW PB GHOST run.
+	if
+		not summary.isCotD
+		and summary.isRace ~= true
+		and not summary.nonQualifying
+		and summary.distance > prevBestBeforeSettle
+		and session.profile.ShowPBGhost == true
+	then
+		local recordedGhost = (run :: any).ghostRecording :: { GhostWaypoint }?
+		if recordedGhost ~= nil and #recordedGhost >= 2 then
+			local copyGhost: { GhostWaypoint } = {}
+			for _, wp in recordedGhost do
+				table.insert(copyGhost, { t = wp.t, x = wp.x, y = wp.y, z = wp.z })
+			end
+			session.profile.PBGhostWaypoints = copyGhost
+			session.profile.PBGhostBestDistance = math.floor(summary.distance)
+		end
+	end
+	-- FP5 item 230: feed today's percentile table with the CotD settle.
+	if summary.isCotD then
+		if core.cotdPilotsDate ~= utcDate then
+			core.cotdPilotsDate = utcDate
+			core.cotdPilotsToday = {}
+			core.cotdTodayDistances = {}
+		end
+		core.cotdTodayDistances[userId] = metaResult.cotdBestDistanceToday
+	end
 	-- FP4 row 211: a claimed cosmetic trial covers exactly this one settled
 	-- run; consume it (restoring the pre-trial equip) exactly once here.
 	local cosmeticTrialConsumed = CosmeticShop.consumeTrialAfterRun(session.profile)
@@ -1922,6 +2510,18 @@ function GameCore.handleSettleRun(
 	end
 	session.lastRunSummary = summary
 	session.lastRunId = summary.runId
+
+	-- FP5 item 170: Recent Big Runs ticker fed by notable settled runs.
+	if (not summary.nonQualifying) and summary.distance >= 1000 then
+		table.insert(core.recentBigRuns, {
+			name = session.name,
+			distance = math.floor(summary.distance),
+			coresDestroyed = math.floor(summary.coresDestroyed or 0),
+		})
+		while #core.recentBigRuns > 8 do
+			table.remove(core.recentBigRuns, 1)
+		end
+	end
 
 	-- Co-op Server Demolition Meter (Row 23): all players' runs feed 50,000 -> FREE 5-min 2x Frenzy
 	if summary.damageDealt > 0 then
@@ -1969,6 +2569,9 @@ function GameCore.handleSettleRun(
 			isNewPB = metaResult.isNewPB,
 			pbDistanceDelta = metaResult.pbDistanceDelta,
 			offer2xThisRun = if raceMatchSettle ~= nil then false else metaResult.offer2xThisRun,
+			-- FP5 item 201: Run Complete surfaces the Starter Pack popup
+			-- exactly once, on the Run 3 settle.
+			starterPackPopup = metaResult.starterPackPopup == true and raceMatchSettle == nil,
 			-- Fix Pass 4 rows 9/10: bonus locked to the final post-multiplier
 			-- total so the button and the TOTAL RUBBLE line always agree.
 			doubleThisRunBonusRubble = CurrencyFormat.computeDoubleThisRunBonus(
@@ -1997,11 +2600,28 @@ function GameCore.handleSettleRun(
 			hasAffordableUpgrade = MetaSystem.hasAffordableUpgrade(session.profile),
 			rubbleBalance = session.profile.Rubble,
 			friendBonusActive = hasFriendBonus,
+			groupBonusMult = if hasGroupBonus then balance.PAYOUT.GROUP_BONUS_MULT else 1.0,
+			groupBonusPercent = if hasGroupBonus
+				then math.floor((balance.PAYOUT.GROUP_BONUS_MULT - 1.0) * 100 + 0.5)
+				else 0,
+			groupBonusActive = hasGroupBonus,
 			cosmeticTrialConsumed = cosmeticTrialConsumed,
 			isRace = summary.isRace == true,
 			racePodium = racePodiumSettle,
 			racePlacementBonus = racePlacementBonusSettle,
 			raceStreakBonus = raceStreakBonusSettle,
+			raceRating = summary.raceRating,
+			-- FP5 Section 10 settle extras (items 228/231/236/241/246).
+			cotdMedalReward = metaResult.cotdMedalReward,
+			cotdStreakDays = metaResult.cotdStreakDays,
+			cotdEventName = if summary.isCotD
+				then Retention.dailyCourseName(utcDate, summary.seed)
+				else "",
+			weeklyMegaCompleted = metaResult.weeklyMegaCompleted == true,
+			weeklyMegaReward = metaResult.weeklyMegaReward or 0,
+			weeklyMegaCosmeticId = metaResult.weeklyMegaCosmeticId,
+			newBadges = metaResult.newBadges,
+			liveEventMultiplier = summary.liveEventMultiplier or 1.0,
 		}
 end
 
@@ -2057,6 +2677,9 @@ function GameCore.handleUpgradeLine(
 	if not ok then
 		return false, reason, { cost = cost }
 	end
+	-- FP5 items 236/249: first-upgrade cohort flag + badge sweep.
+	session.profile.FirstUpgradeBought = true
+	local upgradeBadges = MetaSystem.evaluateRetentionBadges(session.profile)
 	return true,
 		"ok",
 		{
@@ -2074,6 +2697,7 @@ function GameCore.handleUpgradeLine(
 			specializationId = TrackSystem.normalizeSpecializationId(
 				session.profile.ActiveSpecialization :: string?
 			),
+			newBadges = upgradeBadges,
 		}
 end
 
@@ -2403,8 +3027,10 @@ function GameCore.handleSelectSpecialization(
 	if not checkBurst(session, "SelectSpecialization", now) then
 		return false, "rate_limited", nil
 	end
-	local wanted = payload.specializationId :: string
-	if wanted ~= "" and balance.SPECIALIZATIONS_BY_ID[wanted] == nil then
+	local rawWanted = payload.specializationId :: string
+	-- FP5 item 101: Battering/Interceptor aliases normalize to canonical ids.
+	local wanted = TrackSystem.normalizeSpecializationId(rawWanted)
+	if rawWanted ~= "" and wanted == "" then
 		return false, "invalid_specialization", nil
 	end
 	session.profile.ActiveSpecialization = wanted
@@ -2470,7 +3096,12 @@ function GameCore.handleCondemn(
 			condemnLevel = newLevel,
 			condemnMultiplier = session.profile.CondemnMultiplier,
 			condemnAuraId = MetaSystem.getCondemnAuraId(newLevel),
+			-- FP5 item 221: offer the 1-time celebration bundle at Lv1 only.
+			offerFirstCondemnBundle = newLevel >= 1
+				and session.profile.FirstCondemnBundleClaimed ~= true,
+			firstCondemnBundlePriceRobux = balance.MONETIZATION.prod_first_condemn_bundle.priceRobux,
 			effectiveTrackCap = TrackSystem.getEffectiveLineMaxLevel("tank_capacity", newLevel),
+			newBadges = if ok then MetaSystem.evaluateRetentionBadges(session.profile) else {},
 		}
 end
 
@@ -2478,7 +3109,8 @@ function GameCore.handleRedeemCode(
 	core: CoreState,
 	userId: number,
 	payload: any,
-	now: number
+	now: number,
+	utcDate: string?
 ): (boolean, string, any)
 	local session = core.sessions[userId]
 	if session == nil or not session.alive then
@@ -2490,8 +3122,22 @@ function GameCore.handleRedeemCode(
 	if not checkBurst(session, "RedeemCode", now) then
 		return false, "rate_limited", nil
 	end
-	local ok, reason, rubble = MetaSystem.tryRedeemCode(session.profile, payload.code)
-	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
+	local ok, reason, rubble =
+		MetaSystem.tryRedeemCode(session.profile, payload.code, utcDate, core.redeemGlobalCounts)
+	-- FP5 item 248 guard: a wrong-type code must never crash the handler.
+	local codeDef: any = nil
+	if type(payload.code) == "string" then
+		codeDef =
+			balance.REDEEM_CODES[string.upper((string.gsub(payload.code :: string, "%s+", "")))]
+	end
+	return ok,
+		reason,
+		{
+			rubbleGranted = rubble,
+			rubble = session.profile.Rubble,
+			cosmeticSlot = if codeDef ~= nil then codeDef.cosmeticSlot else nil,
+			cosmeticId = if codeDef ~= nil then codeDef.cosmeticId else nil,
+		}
 end
 
 -- Free 1x Daily Contract Reroll (v2.3 Row 87)
@@ -2546,18 +3192,10 @@ function GameCore.handleEquipCosmetic(
 	if not checkBurst(session, "EquipCosmetic", now) then
 		return false, "rate_limited", nil
 	end
-	local ownedKey = if slot == "skin"
-		then "OwnedSkins"
-		elseif slot == "trail" then "OwnedTrails"
-		elseif slot == "shatter_fx" then "OwnedShatterFX"
-		elseif slot == "audio_fx" then "OwnedAudioFX"
-		else nil
-	local equipKey = if slot == "skin"
-		then "EquippedSkin"
-		elseif slot == "trail" then "EquippedTrail"
-		elseif slot == "shatter_fx" then "EquippedShatterFX"
-		elseif slot == "audio_fx" then "EquippedAudioFX"
-		else nil
+	-- FP5 items 176-179: all eight cosmetic slots equip through the one
+	-- CosmeticShop owned/equipped key mapping (style only, never stats).
+	local ownedKey = CosmeticShop.ownedKeyForSlot(slot)
+	local equipKey = CosmeticShop.equipKeyForSlot(slot)
 	if ownedKey == nil or equipKey == nil then
 		return false, "invalid_slot", nil
 	end
@@ -2582,6 +3220,82 @@ function GameCore.handleEquipCosmetic(
 		end
 	end
 	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
+end
+
+-- FP5 item 186: Randomize-equipped toggle (needs 5+ owned skins/trails
+-- to enable; disabling is always allowed).
+function GameCore.handleToggleRandomizeCosmetics(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "ToggleRandomizeCosmetics", now) then
+		return false, "rate_limited", nil
+	end
+	local enabled = session.profile.RandomizeCosmetics == true
+	if payload.enabled ~= nil then
+		if type(payload.enabled) ~= "boolean" then
+			return false, "wrong_type", nil
+		end
+		enabled = payload.enabled :: boolean
+	else
+		enabled = not enabled
+	end
+	if enabled and not CosmeticShop.canRandomizeCosmetics(session.profile) then
+		return false, "need_5_skins_or_trails", nil
+	end
+	session.profile.RandomizeCosmetics = enabled
+	return true, "ok", { randomizeCosmetics = enabled }
+end
+
+-- FP5 item 199: Wishlist pin (catalog cosmetic or mastery skin id).
+function GameCore.handleSetWishlist(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.itemId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SetWishlist", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason = CosmeticShop.setWishlistItem(session.profile, payload.itemId :: string)
+	if not ok then
+		return false, reason, nil
+	end
+	return true, "ok", { wishlistItemId = session.profile.WishlistItemId }
+end
+
+-- FP5 item 194: VIP daily bonus chest (once per UTC day, VIP owners).
+function GameCore.handleClaimVipDailyBonus(
+	core: CoreState,
+	userId: number,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "ClaimVipDailyBonus", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, amount = CosmeticShop.claimVipDailyBonus(session.profile, utcDate)
+	return ok, reason, { rubbleGranted = amount }
 end
 
 -- FP4 row 211: TRY BEFORE YOU BUY. Claims the once-per-day free trial of a
@@ -2719,6 +3433,85 @@ function GameCore.handleBuyRubbleSink(
 		}
 end
 
+-- FP5 item 213: apply a Marketplace-verified Game Pass to the live
+-- session profile. The caller (GameServer) only invokes this after
+-- UserOwnsGamePassAsync confirms ownership, so a client claim alone can
+-- never mint a pass. Returns whether the flag was newly applied.
+function GameCore.applyOwnedGamePass(
+	core: CoreState,
+	userId: number,
+	itemId: string
+): (boolean, string)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session"
+	end
+	local item = balance.MONETIZATION[itemId]
+	if item == nil or item.kind ~= "gamepass" then
+		return false, "not_a_gamepass"
+	end
+	local field: string? = nil
+	if itemId == "pass_2x_rubble" then
+		field = "Owns2xRubble"
+	elseif itemId == "pass_vip" then
+		field = "OwnsVIP"
+	elseif itemId == "pass_extra_loadouts" then
+		field = "OwnsExtraLoadouts"
+	end
+	if field == nil then
+		return false, "unknown_pass"
+	end
+	local profileField = field :: string
+	if session.profile[profileField] == true then
+		return false, "already_owned"
+	end
+	session.profile[profileField] = true
+	return true, "ok"
+end
+
+-- FP5 item 208: hub thank-you for the Frenzy buyer. Once per thanker per
+-- activation; pays the buyer balance.SERVER_FRENZY.THANK_RUBBLE (+10 RBL).
+function GameCore.handleThankFrenzyBuyer(
+	core: CoreState,
+	thankerUserId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[thankerUserId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not Monetization.isFrenzyActive(core.frenzy, now) then
+		return false, "frenzy_not_active", nil
+	end
+	local buyerUserId = core.frenzy.activatedByUserId
+	if buyerUserId == nil or buyerUserId == thankerUserId then
+		return false, "no_buyer_to_thank", nil
+	end
+	local buyerSession = core.sessions[buyerUserId]
+	if buyerSession == nil then
+		return false, "buyer_offline", nil
+	end
+	if type(core.frenzy.thankedByUserIds) ~= "table" then
+		core.frenzy.thankedByUserIds = {}
+	end
+	if core.frenzy.thankedByUserIds[thankerUserId] == true then
+		return false, "already_thanked", nil
+	end
+	core.frenzy.thankedByUserIds[thankerUserId] = true
+	local amount = balance.SERVER_FRENZY.THANK_RUBBLE
+	buyerSession.profile.Rubble = math.floor((buyerSession.profile.Rubble or 0) + amount)
+	buyerSession.profile.LifetimeRubbleEarned =
+		math.floor((buyerSession.profile.LifetimeRubbleEarned or 0) + amount)
+	return true,
+		"ok",
+		{
+			buyerUserId = buyerUserId,
+			buyerName = buyerSession.name,
+			thankerName = session.name,
+			rubbleGranted = amount,
+		}
+end
+
 function GameCore.handleProcessReceipt(
 	core: CoreState,
 	userId: number,
@@ -2766,6 +3559,81 @@ function GameCore.handleProcessReceipt(
 		})
 	end
 	return outcome
+end
+
+-- FP5 item 232: SHOW PB GHOST toggle (Settings). Both directions are
+-- always allowed; with no saved ghost yet, enabling simply shows nothing
+-- until the next new-PB run records one.
+function GameCore.handleTogglePBGhost(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local _ = core
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "TogglePBGhost", now) then
+		return false, "rate_limited", nil
+	end
+	local enabled = session.profile.ShowPBGhost == true
+	if payload.enabled ~= nil then
+		if type(payload.enabled) ~= "boolean" then
+			return false, "wrong_type", nil
+		end
+		enabled = payload.enabled :: boolean
+	else
+		enabled = not enabled
+	end
+	session.profile.ShowPBGhost = enabled
+	return true, "ok", { showPBGhost = enabled }
+end
+
+-- FP5 item 235: What's New gift claim (once per version bump).
+function GameCore.handleClaimWhatsNewGift(
+	core: CoreState,
+	userId: number,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, rubble = MetaSystem.claimWhatsNewGift(session.profile)
+	return ok, reason, { rubbleGranted = rubble, rubble = session.profile.Rubble }
+end
+
+-- FP5 item 237: Group Member Perk claim. GameServer verifies membership
+-- with GetRankInGroup and passes the verdict in payload.isGroupMember;
+-- the raw client payload never reaches this handler.
+function GameCore.handleClaimGroupPerk(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "RedeemCode", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason = MetaSystem.claimGroupPerk(session.profile, payload.isGroupMember == true)
+	return ok,
+		reason,
+		{ decalId = balance.RETENTION_FP5.GROUP_PERK.DECAL_ID, rubble = session.profile.Rubble }
 end
 
 return GameCore

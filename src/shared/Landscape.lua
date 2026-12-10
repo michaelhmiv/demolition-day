@@ -498,6 +498,12 @@ export type PartLike = {
 	debrisLifetime: number,
 	unanchorBatch: number,
 	coreValueMult: number?,
+	-- FP5 Section 3 authored tags mirrored from FieldPartSpec.
+	variant: string?,
+	isKeystone: boolean?,
+	floorIndex: number?,
+	structureId: string?,
+	isPreCracked: boolean?,
 }
 
 export type PickupLike = {
@@ -714,32 +720,55 @@ end
 Landscape.TEACHING_SEGMENTS = 3 -- 3 x 68-stud segments cover the first 150m+ (row 267)
 
 -- Row 267: the teaching stretch is glass-only (the one designed soft wood
--- frame excepted), wide, with a fuel cell on the centre line.
+-- frame excepted), wide. FP5 item 302 choreography: arch 0-60m, fuel
+-- slightly right 60-140m, soft wood 140-220m, normal from segment 4.
 function Landscape.teachingPlanOk(plan: PlanLike): boolean
 	if not plan.isTeaching then
 		return false
 	end
-	local hasFuel = false
-	for _, slot in plan.pickups do
-		if slot.kind == "fuel" and math.abs(slot.position[1]) <= 1 then
-			hasFuel = true
+	local seg = plan.segmentIndex
+	local hasArch = false
+	local hasFuelRight = false
+	local hasWood = false
+	local hasGlassAny = false
+	for _, pk in plan.pickups do
+		local dist = math.abs(pk.position[3])
+		local x = pk.position[1]
+		if pk.kind == "fuel" and dist >= 60 and 140 >= dist and x >= 2 and 12 >= x then
+			hasFuelRight = true
 		end
 	end
-	if not hasFuel then
-		return false
-	end
 	for _, p in plan.parts do
+		local dist = math.abs(p.position[3])
+		if p.materialId == "glass" then
+			hasGlassAny = true
+		end
+		if p.materialId == "glass" and 60 >= dist then
+			hasArch = true
+		end
+		if p.materialId == "wood" and dist >= 140 and 220 >= dist then
+			hasWood = true
+		end
 		if p.materialId ~= "glass" and string.find(p.id, "wood_frame", 1, true) == nil then
 			return false
 		end
-		-- Row 267: no lethal low geometry on the centre line; tall side
-		-- support posts (row 258 grounding) may reach the ground off-line.
-		if Landscape.partBottom(p) < 5 then
+		if 5 > Landscape.partBottom(p) then
 			local offCentreSupport = p.kind == "support" and math.abs(p.position[1]) >= 9
 			if not offCentreSupport then
 				return false
 			end
 		end
+	end
+	if seg == 1 then
+		return hasArch
+	end
+	if seg == 2 then
+		-- Beat 2 lands at 64m on segment 1; segment 2 bridges with the
+		-- second wide glass arch for players who bounced over beat 1.
+		return hasGlassAny or hasFuelRight
+	end
+	if seg == 3 then
+		return hasWood
 	end
 	return true
 end
@@ -801,6 +830,417 @@ function Landscape.planIssues(plan: PlanLike): { string }
 		table.insert(issues, "clip:" .. pair.a .. "/" .. pair.b)
 	end
 	return issues
+end
+
+--------------------------------------------------------------------------------
+-- FP5 Section 4 (items 76-100): canyon design, set-pieces & pacing grammar.
+-- Pure rules the CanyonGenerator authors, FieldBuilder renders and the
+-- client lights from. Numbers live in balance.CANYON_FP5.
+--------------------------------------------------------------------------------
+-- Item 85: Distance-Band Visual Escalation (independent of the economy
+-- bands): bright morning -> crisp midday -> golden afternoon -> amber
+-- sunset -> twilight neon city as the run deepens.
+export type VisualBandDef = {
+	id: string,
+	label: string,
+	minDistance: number,
+	clockTime: number,
+	ambientRgb: { number },
+	outdoorRgb: { number },
+	atmosphereRgb: { number },
+	atmosphereDecayRgb: { number },
+	haze: number,
+	glare: number,
+	fogStart: number,
+	fogEnd: number,
+}
+
+Landscape.VISUAL_BANDS = {
+	{
+		id = "visual_1_morning",
+		label = "Bright Morning",
+		minDistance = 0,
+		clockTime = 9.8,
+		ambientRgb = { 104, 116, 136 },
+		outdoorRgb = { 144, 162, 186 },
+		atmosphereRgb = { 192, 224, 252 },
+		atmosphereDecayRgb = { 150, 178, 214 },
+		haze = 1.8,
+		glare = 0.28,
+		fogStart = 280,
+		fogEnd = 780,
+	},
+	{
+		id = "visual_2_midday",
+		label = "Crisp Midday",
+		minDistance = 750,
+		clockTime = 12.8,
+		ambientRgb = { 114, 118, 130 },
+		outdoorRgb = { 154, 164, 182 },
+		atmosphereRgb = { 208, 230, 250 },
+		atmosphereDecayRgb = { 154, 182, 218 },
+		haze = 1.6,
+		glare = 0.30,
+		fogStart = 300,
+		fogEnd = 800,
+	},
+	{
+		id = "visual_3_golden",
+		label = "Golden Afternoon",
+		minDistance = 1500,
+		clockTime = 16.2,
+		ambientRgb = { 126, 110, 100 },
+		outdoorRgb = { 162, 144, 126 },
+		atmosphereRgb = { 240, 200, 166 },
+		atmosphereDecayRgb = { 176, 152, 144 },
+		haze = 2.2,
+		glare = 0.38,
+		fogStart = 250,
+		fogEnd = 700,
+	},
+	{
+		id = "visual_4_sunset",
+		label = "Amber Sunset",
+		minDistance = 2500,
+		clockTime = 17.8,
+		ambientRgb = { 124, 96, 100 },
+		outdoorRgb = { 166, 130, 118 },
+		atmosphereRgb = { 244, 172, 140 },
+		atmosphereDecayRgb = { 184, 126, 126 },
+		haze = 2.8,
+		glare = 0.44,
+		fogStart = 220,
+		fogEnd = 640,
+	},
+	{
+		id = "visual_5_twilight",
+		label = "Twilight Neon City",
+		minDistance = 4000,
+		clockTime = 19.2,
+		ambientRgb = { 84, 76, 118 },
+		outdoorRgb = { 116, 104, 150 },
+		atmosphereRgb = { 150, 104, 178 },
+		atmosphereDecayRgb = { 96, 78, 138 },
+		haze = 3.4,
+		glare = 0.52,
+		fogStart = 170,
+		fogEnd = 540,
+	},
+} :: { VisualBandDef }
+
+function Landscape.visualBandForDistance(distance: number): VisualBandDef
+	local d = math.max(0, finite(distance, 0))
+	local chosen: VisualBandDef = Landscape.VISUAL_BANDS[1]
+	for _, band in Landscape.VISUAL_BANDS do
+		if d >= band.minDistance then
+			chosen = band
+		end
+	end
+	return chosen
+end
+
+function Landscape.visualLightingForDistance(distance: number): VisualBandDef
+	return Landscape.visualBandForDistance(distance)
+end
+
+-- Item 87: corridor width varies by theme -- Suburbia wide and forgiving,
+-- Downtown tighter and taller-feeling. The placement half width bounds
+-- where authored units may sit; the road slab half width is what the
+-- pilot reads as the corridor.
+Landscape.CORRIDOR_PLACEMENT_HALF_WIDTH = {
+	suburbia = 36,
+	main_street = 34,
+	construction = 34,
+	downtown = 28,
+	landmark = 32,
+} :: { [string]: number }
+
+Landscape.ROAD_HALF_WIDTH_FOR_THEME = {
+	suburbia = 32,
+	main_street = 28,
+	construction = 28,
+	downtown = 24,
+	landmark = 28,
+} :: { [string]: number }
+
+function Landscape.corridorPlacementHalfWidthForTheme(themeId: string): number
+	return Landscape.CORRIDOR_PLACEMENT_HALF_WIDTH[themeId] or 34
+end
+
+function Landscape.roadHalfWidthForTheme(themeId: string): number
+	return Landscape.ROAD_HALF_WIDTH_FOR_THEME[themeId] or 28
+end
+
+-- Item 88: gentle vertical undulation of the canyon road. The offset only
+-- ever raises the road dressing (0..1.2 studs), so grounded structures are
+-- never left floating and the logical flight plane stays honest.
+Landscape.ROAD_ELEVATION_MAX = 1.2
+
+function Landscape.roadElevationForSegment(segmentIndex: number): number
+	local idx = math.max(1, math.floor(finite(segmentIndex, 1)))
+	return Landscape.ROAD_ELEVATION_MAX * 0.5 * (1 + math.sin(idx * 0.55))
+end
+
+-- Item 94: Rubble Mileposts every 250m (the 250m multiple inside the segment).
+function Landscape.milepostForSegment(distanceStart: number, distanceEnd: number): number?
+	local step = balance.CANYON_FP5.MILEPOST_EVERY_METERS
+	local mark = math.floor(finite(distanceEnd, 0) / step) * step
+	if mark >= step and distanceStart < mark and mark <= finite(distanceEnd, 0) then
+		return mark
+	end
+	return nil
+end
+
+-- Item 93: painted chevrons lead into the next landmark segment.
+function Landscape.chevronForSegment(segmentIndex: number): boolean
+	local idx = math.floor(finite(segmentIndex, 1))
+	return idx >= 1 and (idx + 1) % Landscape.LANDMARK_CADENCE_SEGMENTS == 0
+end
+
+-- Item 100: distant landmark silhouette ~400 studs before its stretch
+-- (6 segments = 408 studs before a cadence landmark).
+function Landscape.distantSilhouetteKindForSegment(segmentIndex: number): string?
+	local target = math.floor(finite(segmentIndex, 1))
+		+ balance.CANYON_FP5.SILHOUETTE_AHEAD_SEGMENTS
+	if target % Landscape.LANDMARK_CADENCE_SEGMENTS == 0 then
+		return Landscape.landmarkVariantFor(target)
+	end
+	return nil
+end
+
+-- Item 95: distinct roadside foliage/props per theme stretch.
+Landscape.ROADSIDE_PROPS_FOR_THEME = {
+	suburbia = { "pine", "mailbox", "picket_fence" },
+	main_street = { "lamppost", "bench", "parked_sedan" },
+	construction = { "barricade", "dumpster", "girder" },
+	downtown = { "bus_stop", "billboard", "subway_entrance" },
+	landmark = { "banner_pole", "lamppost", "bench" },
+} :: { [string]: { string } }
+
+function Landscape.roadsidePropsForTheme(themeId: string): { string }
+	return Landscape.ROADSIDE_PROPS_FOR_THEME[themeId]
+		or Landscape.ROADSIDE_PROPS_FOR_THEME.landmark
+end
+
+-- Item 76: Split-Lane Fork cadence (every ~340m, off the landmark cadence).
+function Landscape.isForkSegment(segmentIndex: number): boolean
+	local idx = math.floor(finite(segmentIndex, 1))
+	return idx % balance.CANYON_FP5.FORK_EVERY_N_SEGMENTS == balance.CANYON_FP5.FORK_RESIDUE
+end
+
+-- Item 86: Breather Valley -- the segments right after a landmark segment.
+function Landscape.isBreatherValleySegment(segmentIndex: number): boolean
+	local idx = math.floor(finite(segmentIndex, 1))
+	for back = 1, balance.CANYON_FP5.VALLEY_SEGMENTS_AFTER_LANDMARK do
+		local prev = idx - back
+		if prev >= 1 and prev % Landscape.LANDMARK_CADENCE_SEGMENTS == 0 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Items 79-82: signature set-piece per theme stretch slot. The suspension
+-- bridge signature (item 83) rides the rotating landmark variant instead.
+function Landscape.signatureForSegment(segmentIndex: number, themeId: string): string?
+	local offset = (math.max(1, math.floor(finite(segmentIndex, 1))) - 1) % 6
+	if themeId == "suburbia" and offset == 3 then
+		return "cul_de_sac"
+	elseif themeId == "main_street" and offset == 2 then
+		return "clocktower_square"
+	elseif themeId == "construction" and offset == 1 then
+		return "refinery"
+	elseif themeId == "downtown" and offset == 5 then
+		return "twin_skybridge"
+	end
+	return nil
+end
+
+-- Item 84: Sightline Rule. A tall opaque unit (spanning at least
+-- SIGHTLINE_TALL_MIN_HEIGHT, with any non-glass part) blocks a Fuel Cell
+-- or Updraft when one of its parts covers the target lane (span widened
+-- by SIGHTLINE_CENTRE_TOLERANCE) inside the approach window ahead of it:
+-- the player then has under a second to read the pickup and react.
+local function tallOpaqueUnits(plan: PlanLike): { [string]: boolean }
+	local bottoms: { [string]: number } = {}
+	local tops: { [string]: number } = {}
+	local opaque: { [string]: boolean } = {}
+	for _, q in plan.parts do
+		local key = Landscape.unitKeyOf(q.id)
+		local b = Landscape.partBottom(q)
+		local t = Landscape.partTop(q)
+		if bottoms[key] == nil or b < (bottoms[key] :: number) then
+			bottoms[key] = b
+		end
+		if tops[key] == nil or t > (tops[key] :: number) then
+			tops[key] = t
+		end
+		if q.materialId ~= "glass" then
+			opaque[key] = true
+		end
+	end
+	local tall: { [string]: boolean } = {}
+	for key, top in tops do
+		local bottom = bottoms[key]
+		if bottom ~= nil and opaque[key] == true then
+			tall[key] = (top - bottom) >= balance.CANYON_FP5.SIGHTLINE_TALL_MIN_HEIGHT
+		end
+	end
+	return tall
+end
+
+function Landscape.sightlineViolations(plan: PlanLike): { string }
+	local tall = tallOpaqueUnits(plan)
+	local tol = balance.CANYON_FP5.SIGHTLINE_CENTRE_TOLERANCE
+	local ahead = balance.CANYON_FP5.SIGHTLINE_AHEAD_STUDS
+	local violations: { string } = {}
+	local function checkTarget(id: string, tx: number, ty: number, tz: number)
+		for _, q in plan.parts do
+			if tall[Landscape.unitKeyOf(q.id)] == true then
+				local zNear = q.position[3] + q.size[3] * 0.5
+				local zFar = q.position[3] - q.size[3] * 0.5
+				if
+					zNear > tz + 8
+					and zFar < tz + ahead
+					and math.abs(q.position[1] - tx) <= q.size[1] * 0.5 + tol
+					and math.abs(q.position[2] - ty) <= q.size[2] * 0.5 + 6
+				then
+					table.insert(violations, id)
+					return
+				end
+			end
+		end
+	end
+	for _, slot in plan.pickups do
+		if slot.kind == "fuel" then
+			checkTarget(slot.id, slot.position[1], slot.position[2], slot.position[3])
+		end
+	end
+	for _, u in plan.updrafts do
+		checkTarget(u.id, u.position[1], u.position[2], u.position[3])
+	end
+	return violations
+end
+
+-- Item 99: every segment keeps at least one collision-free "safe flight
+-- tube" of SAFE_TUBE_DIAMETER_STUDS. A tube may weave gently between
+-- unit rows: discs are sampled every 12 studs along the segment on a
+-- 3-stud lateral grid and a disc stays reachable when a clear disc
+-- sits within one steering step on the previous slice (generous
+-- under air-brake, honest at cruise). Glass parts never block the tube:
+-- they are the near-free smash-through material (BRIEF §6.5), so a
+-- weaving line through a glass skybridge is a legal flight tube,
+-- while solid (non-glass) geometry must always leave a weave open.
+function Landscape.hasSafeFlightTube(plan: PlanLike): boolean
+	local radius = balance.CANYON_FP5.SAFE_TUBE_DIAMETER_STUDS * 0.5
+	local zStart = -finite(plan.distanceStart, 0)
+	local zEnd = -finite(plan.distanceEnd, 0)
+	local sliceStep = 12
+	local xs: { number } = {}
+	for x = -30, 30, 3 do
+		table.insert(xs, x)
+	end
+	local ys: { number } = { 14, 20, 26, 32, 38, 44, 50, 56, 62 }
+	local nx = #xs
+	local ny = #ys
+	local prevReachable: { boolean } = {}
+	local firstSlice = true
+	local slice = 0
+	while slice < 12 do
+		local zc = zStart - (slice + 0.5) * sliceStep
+		if zc < zEnd then
+			break
+		end
+		local sliceParts: { PartLike } = {}
+		for _, q in plan.parts do
+			local zNear = q.position[3] + q.size[3] * 0.5
+			local zFar = q.position[3] - q.size[3] * 0.5
+			if
+				q.materialId ~= "glass"
+				and zNear > zc - sliceStep * 0.5
+				and zFar < zc + sliceStep * 0.5
+			then
+				table.insert(sliceParts, q)
+			end
+		end
+		local reachable: { boolean } = {}
+		for cyi = 1, ny do
+			for cxi = 1, nx do
+				local cx = xs[cxi]
+				local cy = ys[cyi]
+				local clear = true
+				for _, q in sliceParts do
+					local dx = math.max(math.abs(cx - q.position[1]) - q.size[1] * 0.5, 0)
+					local dy = math.max(math.abs(cy - q.position[2]) - q.size[2] * 0.5, 0)
+					if dx * dx + dy * dy < radius * radius then
+						clear = false
+						break
+					end
+				end
+				local idx = (cyi - 1) * nx + cxi
+				if clear then
+					if firstSlice then
+						reachable[idx] = true
+					else
+						for dcy = -1, 1 do
+							for dcx = -3, 3 do
+								local pci = cxi + dcx
+								local pcj = cyi + dcy
+								if pci >= 1 and pci <= nx and pcj >= 1 and pcj <= ny then
+									if prevReachable[(pcj - 1) * nx + pci] == true then
+										reachable[idx] = true
+										break
+									end
+								end
+							end
+							if reachable[idx] == true then
+								break
+							end
+						end
+					end
+				end
+			end
+		end
+		prevReachable = reachable
+		firstSlice = false
+		slice += 1
+	end
+	for _, v in prevReachable do
+		if v == true then
+			return true
+		end
+	end
+	return false
+end
+
+-- Item 91: Moving Props -- deterministic swing/drift math, zero physics.
+-- Wrecking-ball offsets hang `radius` studs from the pivot and swing on
+-- a sine arc; drone offsets circle the drift centre with a gentle bob.
+function Landscape.movingPropSwingAngle(t: number, phase: number, swingSpeed: number): number
+	return math.sin(finite(t, 0) * finite(swingSpeed, 0.8) + finite(phase, 0)) * 0.55
+end
+
+function Landscape.movingPropOffset(
+	kind: string,
+	t: number,
+	phase: number,
+	radius: number,
+	swingSpeed: number
+): { number }
+	if kind == "wrecking_ball" then
+		local angle = Landscape.movingPropSwingAngle(t, phase, swingSpeed)
+		local r = math.max(0, finite(radius, 0))
+		return { math.sin(angle) * r, -math.cos(angle) * r, 0 }
+	end
+	local tt = finite(t, 0)
+	local sp = finite(swingSpeed, 0.5)
+	local r = math.max(0, finite(radius, 0))
+	local ph = finite(phase, 0)
+	return {
+		math.cos(tt * sp + ph) * r,
+		math.sin(tt * sp * 1.7 + ph) * 1.5,
+		math.sin(tt * sp + ph) * r,
+	}
 end
 
 return Landscape

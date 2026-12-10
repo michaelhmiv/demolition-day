@@ -21,8 +21,24 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UiTheme = require(script.Parent.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 
 local RunHudSurface = {}
+
+-- FP5 item 261: every HUD tween destroys itself on Completed (the
+-- brake-flap loop tween is cancelled through the same path).
+local function createTween(target: Instance, info: TweenInfo, goal: { [string]: any }): Tween
+	local tween = TweenService:Create(target, info, goal)
+	tween.Completed:Connect(function()
+		task.defer(function()
+			tween:Destroy()
+		end)
+	end)
+	return tween
+end
 
 export type RunHudCallbacks = {
 	onTouchSteer: (number, number) -> (),
@@ -43,6 +59,11 @@ export type RunHudHandle = {
 	triggerDamageFlash: () -> (),
 	triggerPickupFlash: (string, number?) -> (),
 	triggerChainDrop: () -> (),
+	triggerHitmarker: (string, boolean, any?) -> (),
+	triggerStatusStamp: (string) -> (),
+	triggerShieldPop: () -> (),
+	triggerDirectionalImpact: (any?) -> (),
+	setFlightDimmed: (boolean) -> (),
 	showContractToast: (string, number) -> (),
 	showMilestoneToast: (string) -> (),
 	showGateToast: (string) -> (),
@@ -57,6 +78,9 @@ export type RunHudHandle = {
 	resetForLaunch: () -> (),
 	showRaceSpectate: (string) -> (),
 	hideRaceSpectate: () -> (),
+	-- FP5 items 307/309: accessibility toggles.
+	setLeftHandedMode: (boolean) -> (),
+	setReduceFlashes: (boolean) -> (),
 }
 
 local function setDefaultMobileControlsVisible(visible: boolean)
@@ -65,6 +89,13 @@ end
 
 function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): RunHudHandle
 	local C = UiTheme.COLORS
+	-- FP5 items 263/264: rounded-value text cache + Color3 constants
+	-- allocated once here instead of every tick.
+	local textCache = MobilePerf.newTextCache()
+	local CROSS_WHITE = Color3.fromRGB(255, 255, 255)
+	local PB_GLOW_BG = Color3.fromRGB(122, 94, 18)
+	local PB_GLOW_STROKE = Color3.fromRGB(255, 240, 170)
+	local FUEL_PULSE_ORANGE = Color3.fromRGB(255, 140, 70)
 	local topY = UiTheme.getSafeTopInset() + 6
 
 	local root = Instance.new("Frame")
@@ -84,6 +115,366 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	vignette.Parent = root
 	local vigStroke = UiTheme.addStroke(vignette, C.CRIMSON, 18)
 	vigStroke.Transparency = 1
+	-- FP5 Section 1: center-screen reticle arcs + heat shimmer (items 1-3, 9).
+	local heatShimmer = Instance.new("Frame")
+	heatShimmer.Name = "HeatShimmerVignette"
+	heatShimmer.Size = UDim2.fromScale(1, 0.18)
+	heatShimmer.Position = UDim2.fromScale(0, 0)
+	heatShimmer.BackgroundColor3 = Color3.fromRGB(255, 190, 120)
+	heatShimmer.BackgroundTransparency = 1
+	heatShimmer.BorderSizePixel = 0
+	heatShimmer.ZIndex = 2
+	heatShimmer.Parent = root
+
+	local reticleRoot = Instance.new("Frame")
+	reticleRoot.Name = "CenterReticle"
+	reticleRoot.Size = UDim2.fromOffset(220, 220)
+	reticleRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+	reticleRoot.Position = UDim2.fromScale(0.5, 0.44)
+	reticleRoot.BackgroundTransparency = 1
+	reticleRoot.ZIndex = 8
+	reticleRoot.Parent = root
+
+	local function reticleRgb(rgb: { number }): Color3
+		return Color3.fromRGB(
+			math.floor(rgb[1] or 255),
+			math.floor(rgb[2] or 255),
+			math.floor(rgb[3] or 255)
+		)
+	end
+
+	local RETICLE_RADIUS = 62
+	local function makeArcSegment(
+		arcParent: Instance,
+		deg: number,
+		width: number,
+		height: number,
+		color: Color3,
+		name: string
+	): Frame
+		local rad = math.rad(deg)
+		local seg = Instance.new("Frame")
+		seg.Name = name
+		seg.Size = UDim2.fromOffset(width, height)
+		seg.AnchorPoint = Vector2.new(0.5, 0.5)
+		seg.Position =
+			UDim2.new(0.5, math.cos(rad) * RETICLE_RADIUS, 0.5, math.sin(rad) * RETICLE_RADIUS)
+		seg.BackgroundColor3 = color
+		seg.BackgroundTransparency = 0.86
+		seg.BorderSizePixel = 0
+		seg.Rotation = deg + 90
+		seg.ZIndex = 8
+		seg.Parent = arcParent
+		UiTheme.addCorner(seg, 3)
+		return seg
+	end
+
+	local fuelArcFrame = Instance.new("Frame")
+	fuelArcFrame.Name = "FuelArc"
+	fuelArcFrame.Size = UDim2.fromOffset(220, 220)
+	fuelArcFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	fuelArcFrame.Position = UDim2.fromScale(0.5, 0.5)
+	fuelArcFrame.BackgroundTransparency = 1
+	fuelArcFrame.ZIndex = 8
+	fuelArcFrame.Parent = reticleRoot
+	local fuelArcScale = Instance.new("UIScale")
+	fuelArcScale.Parent = fuelArcFrame
+
+	local fuelArcSegs: { Frame } = {}
+	for idx = 0, ReticleHud.FUEL_ARC_SEGMENTS - 1 do
+		local frac = idx / (ReticleHud.FUEL_ARC_SEGMENTS - 1)
+		local seg = makeArcSegment(
+			fuelArcFrame,
+			-90 - frac * 180,
+			6,
+			20,
+			reticleRgb(ReticleHud.FUEL_BRIGHT_RGB),
+			"FuelArcSeg_" .. tostring(idx)
+		)
+		table.insert(fuelArcSegs, seg)
+	end
+
+	local hullArcSegs: { Frame } = {}
+	for idx = 0, ReticleHud.HULL_ARC_SEGMENTS - 1 do
+		local frac = idx / (ReticleHud.HULL_ARC_SEGMENTS - 1)
+		local seg = makeArcSegment(
+			reticleRoot,
+			-90 + frac * 180,
+			6,
+			20,
+			reticleRgb(ReticleHud.HULL_RGB),
+			"HullArcSeg_" .. tostring(idx)
+		)
+		table.insert(hullArcSegs, seg)
+	end
+
+	for notchIdx, notchFrac in ReticleHud.hullNotchFractions() do
+		local notch = makeArcSegment(
+			reticleRoot,
+			-90 + notchFrac * 180,
+			5,
+			28,
+			Color3.fromRGB(255, 255, 255),
+			"HullNotch_" .. tostring(notchIdx)
+		)
+		notch.BackgroundTransparency = 0.15
+	end
+
+	local capArcFrame = Instance.new("Frame")
+	capArcFrame.Name = "AirBrakeCapacitorArc"
+	capArcFrame.Size = UDim2.fromOffset(220, 220)
+	capArcFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	capArcFrame.Position = UDim2.fromScale(0.5, 0.5)
+	capArcFrame.BackgroundTransparency = 1
+	capArcFrame.Visible = false
+	capArcFrame.ZIndex = 8
+	capArcFrame.Parent = reticleRoot
+
+	local capArcSegs: { Frame } = {}
+	for idx = 0, 6 do
+		local frac = idx / 6
+		local seg = makeArcSegment(
+			capArcFrame,
+			35 + frac * 110,
+			6,
+			16,
+			C.CYAN,
+			"CapacitorArcSeg_" .. tostring(idx)
+		)
+		table.insert(capArcSegs, seg)
+	end
+
+	-- Crosshair ticks + center dot (items 4/5 color the ticks).
+	local crossTicks: { Frame } = {}
+	local crossDefs = {
+		{ x = 0, y = -19, w = 3, h = 14 },
+		{ x = 0, y = 19, w = 3, h = 14 },
+		{ x = -19, y = 0, w = 14, h = 3 },
+		{ x = 19, y = 0, w = 14, h = 3 },
+	}
+	for tickIdx, def in crossDefs do
+		local tick = Instance.new("Frame")
+		tick.Name = "CrosshairTick_" .. tostring(tickIdx)
+		tick.Size = UDim2.fromOffset(def.w, def.h)
+		tick.AnchorPoint = Vector2.new(0.5, 0.5)
+		tick.Position = UDim2.new(0.5, def.x, 0.5, def.y)
+		tick.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		tick.BorderSizePixel = 0
+		tick.ZIndex = 9
+		tick.Parent = reticleRoot
+		UiTheme.addCorner(tick, 2)
+		table.insert(crossTicks, tick)
+	end
+	local centerDot = Instance.new("Frame")
+	centerDot.Name = "CrosshairDot"
+	centerDot.Size = UDim2.fromOffset(4, 4)
+	centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	centerDot.Position = UDim2.fromScale(0.5, 0.5)
+	centerDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	centerDot.BorderSizePixel = 0
+	centerDot.ZIndex = 9
+	centerDot.Parent = reticleRoot
+	UiTheme.addCorner(centerDot, 2)
+
+	-- Hitmarker diagonal ticks (animate inward per ReticleHud).
+	type HitmarkTick = { frame: Frame, dx: number, dy: number }
+	local hitmarkTicks: { HitmarkTick } = {}
+	for _, dir in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		local tick = Instance.new("Frame")
+		tick.Name = "HitmarkerTick"
+		tick.Size = UDim2.fromOffset(12, 3)
+		tick.AnchorPoint = Vector2.new(0.5, 0.5)
+		tick.Position = UDim2.new(0.5, dir[1] * 16, 0.5, dir[2] * 16)
+		tick.Rotation = math.deg(math.atan2(dir[2], dir[1]))
+		tick.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		tick.BorderSizePixel = 0
+		tick.Visible = false
+		tick.ZIndex = 10
+		tick.Parent = reticleRoot
+		UiTheme.addCorner(tick, 2)
+		table.insert(hitmarkTicks, { frame = tick, dx = dir[1], dy = dir[2] })
+	end
+
+	-- Speed-chevron ring (item 6): UIScale expands/contracts the ring.
+	local chevronRing = Instance.new("Frame")
+	chevronRing.Name = "SpeedChevronRing"
+	chevronRing.Size = UDim2.fromOffset(120, 120)
+	chevronRing.AnchorPoint = Vector2.new(0.5, 0.5)
+	chevronRing.Position = UDim2.fromScale(0.5, 0.5)
+	chevronRing.BackgroundTransparency = 1
+	chevronRing.ZIndex = 8
+	chevronRing.Parent = reticleRoot
+	local chevronScale = Instance.new("UIScale")
+	chevronScale.Parent = chevronRing
+	local chevronDefs = {
+		{ x = 0, y = -36, glyph = "▲" },
+		{ x = 0, y = 36, glyph = "▼" },
+		{ x = 36, y = 0, glyph = "▶" },
+		{ x = -36, y = 0, glyph = "◀" },
+	}
+	for _, def in chevronDefs do
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromOffset(24, 24)
+		lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+		lbl.Position = UDim2.new(0.5, def.x, 0.5, def.y)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = UiTheme.FONT_DISPLAY
+		lbl.Text = def.glyph
+		lbl.TextColor3 = Color3.fromRGB(200, 240, 255)
+		lbl.TextTransparency = 0.45
+		lbl.TextSize = 15
+		lbl.ZIndex = 8
+		lbl.Parent = chevronRing
+	end
+
+	-- Directional impact wedges (item 10).
+	local wedgeLabels: { [string]: TextLabel } = {}
+	local wedgeDefs = {
+		{ side = "top", x = 0, y = -56 },
+		{ side = "bottom", x = 0, y = 56 },
+		{ side = "left", x = -56, y = 0 },
+		{ side = "right", x = 56, y = 0 },
+	}
+	for _, def in wedgeDefs do
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "ImpactWedge_" .. def.side
+		lbl.Size = UDim2.fromOffset(30, 30)
+		lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+		lbl.Position = UDim2.new(0.5, def.x, 0.5, def.y)
+		lbl.Rotation = ReticleHud.directionalWedgeRotation(def.side)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = UiTheme.FONT_DISPLAY
+		lbl.Text = "▲"
+		lbl.TextColor3 = C.CRIMSON
+		lbl.TextTransparency = 1
+		lbl.TextSize = 22
+		lbl.ZIndex = 10
+		lbl.Parent = reticleRoot
+		UiTheme.addTextStroke(lbl, 2)
+		wedgeLabels[def.side] = lbl
+	end
+
+	-- Status stamp (item 14), CORE LOCK diamond (item 20), NEXT GATE (24),
+	-- shield icon (item 22), ground ladder (item 15).
+	local statusStampLabel = Instance.new("TextLabel")
+	statusStampLabel.Name = "ReticleStatusStamp"
+	statusStampLabel.Size = UDim2.fromOffset(240, 30)
+	statusStampLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	statusStampLabel.Position = UDim2.new(0.5, 0, 0.5, 86)
+	statusStampLabel.BackgroundTransparency = 1
+	statusStampLabel.Font = UiTheme.FONT_ARCADE
+	statusStampLabel.Text = ""
+	statusStampLabel.TextColor3 = C.GOLD
+	statusStampLabel.TextSize = 20
+	statusStampLabel.TextTransparency = 1
+	statusStampLabel.Visible = false
+	statusStampLabel.ZIndex = 11
+	statusStampLabel.Parent = reticleRoot
+	UiTheme.addTextStroke(statusStampLabel, 3)
+
+	local coreLockDiamond = Instance.new("TextLabel")
+	coreLockDiamond.Name = "CoreLockDiamond"
+	coreLockDiamond.Size = UDim2.fromOffset(170, 22)
+	coreLockDiamond.AnchorPoint = Vector2.new(0.5, 0.5)
+	coreLockDiamond.Position = UDim2.new(0.5, 0, 0.5, -90)
+	coreLockDiamond.BackgroundTransparency = 1
+	coreLockDiamond.Font = UiTheme.FONT_DISPLAY
+	coreLockDiamond.Text = "◆ CORE LOCK"
+	coreLockDiamond.TextColor3 = Color3.fromRGB(80, 255, 170)
+	coreLockDiamond.TextSize = 13
+	coreLockDiamond.Visible = false
+	coreLockDiamond.ZIndex = 9
+	coreLockDiamond.Parent = reticleRoot
+	UiTheme.addTextStroke(coreLockDiamond, 2)
+
+	local nextGateLabel = Instance.new("TextLabel")
+	nextGateLabel.Name = "NextGateCounter"
+	nextGateLabel.Size = UDim2.fromOffset(190, 20)
+	nextGateLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	nextGateLabel.Position = UDim2.new(0.5, 0, 0.5, 140)
+	nextGateLabel.BackgroundTransparency = 1
+	nextGateLabel.Font = UiTheme.FONT_DISPLAY
+	nextGateLabel.Text = ""
+	nextGateLabel.TextColor3 = Color3.fromRGB(170, 230, 255)
+	nextGateLabel.TextTransparency = 0.45
+	nextGateLabel.TextSize = 12
+	nextGateLabel.Visible = false
+	nextGateLabel.ZIndex = 9
+	nextGateLabel.Parent = reticleRoot
+	UiTheme.addTextStroke(nextGateLabel, 2)
+
+	local shieldIconLabel = Instance.new("TextLabel")
+	shieldIconLabel.Name = "ShieldReadyIcon"
+	shieldIconLabel.Size = UDim2.fromOffset(120, 18)
+	shieldIconLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	shieldIconLabel.Position = UDim2.new(0.5, 104, 0.5, 34)
+	shieldIconLabel.BackgroundTransparency = 1
+	shieldIconLabel.Font = UiTheme.FONT_DISPLAY
+	shieldIconLabel.Text = ""
+	shieldIconLabel.TextColor3 = C.CYAN
+	shieldIconLabel.TextSize = 11
+	shieldIconLabel.TextXAlignment = Enum.TextXAlignment.Left
+	shieldIconLabel.Visible = false
+	shieldIconLabel.ZIndex = 9
+	shieldIconLabel.Parent = reticleRoot
+	UiTheme.addTextStroke(shieldIconLabel, 2)
+
+	local groundLadderFrame = Instance.new("Frame")
+	groundLadderFrame.Name = "GroundProximityLadder"
+	groundLadderFrame.Size = UDim2.fromOffset(40, 34)
+	groundLadderFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	groundLadderFrame.Position = UDim2.new(0.5, 0, 0.5, 116)
+	groundLadderFrame.BackgroundTransparency = 1
+	groundLadderFrame.Visible = false
+	groundLadderFrame.ZIndex = 9
+	groundLadderFrame.Parent = reticleRoot
+	local ladderTicks: { Frame } = {}
+	for tickIdx = 1, 3 do
+		local tick = Instance.new("Frame")
+		tick.Name = "GroundLadderTick_" .. tostring(tickIdx)
+		tick.Size = UDim2.fromOffset(26, 4)
+		tick.AnchorPoint = Vector2.new(0.5, 0.5)
+		tick.Position = UDim2.new(0.5, 0, 0.5, (tickIdx - 2) * 10)
+		tick.BackgroundColor3 = C.ORANGE
+		tick.BorderSizePixel = 0
+		tick.ZIndex = 9
+		tick.Parent = groundLadderFrame
+		UiTheme.addCorner(tick, 2)
+		table.insert(ladderTicks, tick)
+	end
+
+	-- Reticle-side pickup pops (items 7/8), parented to root for tweens.
+	local reticleFuelPop = Instance.new("TextLabel")
+	reticleFuelPop.Name = "ReticleFuelPop"
+	reticleFuelPop.Size = UDim2.fromOffset(90, 22)
+	reticleFuelPop.AnchorPoint = Vector2.new(0.5, 0.5)
+	reticleFuelPop.Position = UDim2.new(0.5, -136, 0.44, -14)
+	reticleFuelPop.BackgroundTransparency = 1
+	reticleFuelPop.Font = UiTheme.FONT_DISPLAY
+	reticleFuelPop.Text = ""
+	reticleFuelPop.TextColor3 = C.GREEN
+	reticleFuelPop.TextSize = 15
+	reticleFuelPop.TextTransparency = 1
+	reticleFuelPop.Visible = false
+	reticleFuelPop.ZIndex = 10
+	reticleFuelPop.Parent = root
+	UiTheme.addTextStroke(reticleFuelPop, 2)
+
+	local reticleShieldPop = Instance.new("TextLabel")
+	reticleShieldPop.Name = "ReticleShieldPop"
+	reticleShieldPop.Size = UDim2.fromOffset(110, 22)
+	reticleShieldPop.AnchorPoint = Vector2.new(0.5, 0.5)
+	reticleShieldPop.Position = UDim2.new(0.5, 136, 0.44, -14)
+	reticleShieldPop.BackgroundTransparency = 1
+	reticleShieldPop.Font = UiTheme.FONT_DISPLAY
+	reticleShieldPop.Text = ReticleHud.SHIELD_POP_TEXT
+	reticleShieldPop.TextColor3 = C.CYAN
+	reticleShieldPop.TextSize = 15
+	reticleShieldPop.TextTransparency = 1
+	reticleShieldPop.Visible = false
+	reticleShieldPop.ZIndex = 10
+	reticleShieldPop.Parent = root
+	UiTheme.addTextStroke(reticleShieldPop, 2)
 
 	-- 1) Top-Left: Slim FUEL capsule (v2.3 Row 102/103: 38px slim profile, crisp gas-can icon)
 	local fuelCard = Instance.new("Frame")
@@ -136,7 +527,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	fuelPctLabel.Font = UiTheme.FONT_DISPLAY
 	fuelPctLabel.Text = "100%"
 	fuelPctLabel.TextColor3 = C.TEXT_WHITE
-	fuelPctLabel.TextSize = 14
+	fuelPctLabel.TextSize = 18 -- FP5 item 323: primary HUD values at the 18px floor
 	fuelPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	fuelPctLabel.ZIndex = 6
 	fuelPctLabel.Parent = fuelCard
@@ -225,7 +616,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	hullPctLabel.Font = UiTheme.FONT_DISPLAY
 	hullPctLabel.Text = "100%"
 	hullPctLabel.TextColor3 = C.TEXT_WHITE
-	hullPctLabel.TextSize = 14
+	hullPctLabel.TextSize = 18 -- FP5 item 323: primary HUD values at the 18px floor
 	hullPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	hullPctLabel.ZIndex = 6
 	hullPctLabel.Parent = hullCard
@@ -304,7 +695,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	rubblePill.Font = UiTheme.FONT_DISPLAY
 	rubblePill.Text = "+0 RBL"
 	rubblePill.TextColor3 = C.GOLD
-	rubblePill.TextSize = 13
+	rubblePill.TextSize = 14 -- FP5 item 323: body floor
 	rubblePill.TextScaled = true
 	rubblePill.ZIndex = 6
 	rubblePill.Parent = scoreCard
@@ -338,7 +729,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	distPill.Font = UiTheme.FONT_DISPLAY
 	distPill.Text = "0m • 56 m/s"
 	distPill.TextColor3 = C.TEXT_WHITE
-	distPill.TextSize = 13
+	distPill.TextSize = 14 -- FP5 item 323: body floor
 	distPill.ZIndex = 5
 	distPill.Parent = root
 	UiTheme.addCorner(distPill, 8)
@@ -395,6 +786,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	standingsCard.ZIndex = 6
 	standingsCard.Parent = root
 	UiTheme.styleCard(standingsCard, C.GOLD, 8, 1.5)
+	local standingsStroke = standingsCard:FindFirstChildOfClass("UIStroke")
 
 	local standingsHeader = Instance.new("TextLabel")
 	standingsHeader.Name = "Header"
@@ -444,6 +836,52 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	gapLabel.ZIndex = 7
 	gapLabel.Parent = standingsCard
 	UiTheme.addTextStroke(gapLabel, 1.5)
+
+	-- FP5 items 131/132: drafting label under the standings card and the
+	-- Rival Ahead/Behind directional pips on the top/bottom screen edges.
+	local draftingLabel = Instance.new("TextLabel")
+	draftingLabel.Name = "DraftingLabel"
+	draftingLabel.Size = UDim2.new(0.32, 0, 0, 20)
+	draftingLabel.Position = UDim2.new(0.66, 0, 0, topY + 184)
+	draftingLabel.BackgroundColor3 = Color3.fromRGB(14, 48, 64)
+	draftingLabel.BackgroundTransparency = 0.15
+	draftingLabel.Font = UiTheme.FONT_DISPLAY
+	draftingLabel.Text = "DRAFTING! SLIPSTREAM -5% FUEL"
+	draftingLabel.TextColor3 = Color3.fromRGB(140, 230, 255)
+	draftingLabel.TextSize = 11
+	draftingLabel.TextScaled = true
+	draftingLabel.Visible = false
+	draftingLabel.ZIndex = 6
+	draftingLabel.Parent = root
+	UiTheme.addCorner(draftingLabel, 8)
+	UiTheme.addStroke(draftingLabel, Color3.fromRGB(90, 200, 255), 1.5)
+	UiTheme.addTextStroke(draftingLabel, 1.5)
+
+	local function makeRivalPip(name: string, atBottom: boolean): TextLabel
+		local pip = Instance.new("TextLabel")
+		pip.Name = name
+		pip.Size = UDim2.fromOffset(230, 24)
+		pip.AnchorPoint = Vector2.new(0.5, if atBottom then 1 else 0)
+		pip.Position = if atBottom
+			then UDim2.new(0.5, 0, 1, -38)
+			else UDim2.new(0.5, 0, 0, topY + 2)
+		pip.BackgroundColor3 = Color3.fromRGB(46, 24, 8)
+		pip.BackgroundTransparency = 0.18
+		pip.Font = UiTheme.FONT_DISPLAY
+		pip.Text = ""
+		pip.TextColor3 = C.GOLD
+		pip.TextSize = 12
+		pip.TextScaled = true
+		pip.Visible = false
+		pip.ZIndex = 6
+		pip.Parent = root
+		UiTheme.addCorner(pip, 8)
+		UiTheme.addStroke(pip, C.GOLD, 1.5)
+		UiTheme.addTextStroke(pip, 1.5)
+		return pip
+	end
+	local rivalPipTop = makeRivalPip("RivalPipTop", false)
+	local rivalPipBottom = makeRivalPip("RivalPipBottom", true)
 
 	-- Row 81: Red/Blue team badge beside the Score pill (2v2 only).
 	local teamBadge = Instance.new("TextLabel")
@@ -789,6 +1227,24 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	ignitionBanner.Parent = root
 	UiTheme.addTextStroke(ignitionBanner, 4)
 
+	-- FP5 item 316: rotating TIP line on the 1s launch transition.
+	local launchTipLabel = Instance.new("TextLabel")
+	launchTipLabel.Name = "LaunchTipLabel"
+	launchTipLabel.Size = UDim2.fromOffset(460, 22)
+	launchTipLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	launchTipLabel.Position = UDim2.new(0.5, 0, 0.42, 46)
+	launchTipLabel.BackgroundTransparency = 1
+	launchTipLabel.Font = UiTheme.FONT_BOLD
+	launchTipLabel.Text = "TIP: Feather Air-Brake to snipe Cores!"
+	launchTipLabel.TextColor3 = Color3.fromRGB(210, 246, 255)
+	launchTipLabel.TextSize = 14
+	launchTipLabel.Visible = false
+	launchTipLabel.ZIndex = 16
+	launchTipLabel.Parent = root
+	UiTheme.addTextStroke(launchTipLabel, 2)
+	local launchTipCounter = 0
+	local launchTipNonce = 0
+
 	local onboardingHint = Instance.new("TextLabel")
 	onboardingHint.Name = "OnboardingHint"
 	onboardingHint.Size = UDim2.new(0.52, 0, 0, 32)
@@ -829,6 +1285,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	stickBase.Parent = root
 	UiTheme.addCorner(stickBase, 60)
 	UiTheme.addStroke(stickBase, Color3.fromRGB(204, 218, 238), 2)
+	-- FP5 item 312: tablet cap so the stick never bloats on iPad.
+	local stickCap = Instance.new("UISizeConstraint")
+	local stickCapW, stickCapH = Ftue.cappedButtonSize("steer_stick", 120, 120)
+	stickCap.MaxSize = Vector2.new(stickCapW, stickCapH)
+	stickCap.Parent = stickBase
 
 	local stickKnob = Instance.new("Frame")
 	stickKnob.Name = "Knob"
@@ -855,6 +1316,85 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	stickLabel.Parent = stickBase
 	UiTheme.addTextStroke(stickLabel, 2)
 
+	-- FP5 item 303: translucent thumb-drag ghost (Run 1 only, 2s window).
+	local thumbGhost = Instance.new("Frame")
+	thumbGhost.Name = "ThumbDragGhost"
+	thumbGhost.Size = UDim2.fromOffset(64, 64)
+	thumbGhost.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhost.Position = stickHomePos
+	thumbGhost.BackgroundColor3 = Color3.fromRGB(32, 42, 58)
+	thumbGhost.BackgroundTransparency = 0.65
+	thumbGhost.Visible = false
+	thumbGhost.ZIndex = 6
+	thumbGhost.Parent = root
+	UiTheme.addCorner(thumbGhost, 32)
+	UiTheme.addStroke(thumbGhost, Color3.fromRGB(204, 218, 238), 2)
+	local thumbGhostIcon = Instance.new("TextLabel")
+	thumbGhostIcon.Name = "GhostIcon"
+	thumbGhostIcon.Size = UDim2.fromOffset(40, 36)
+	thumbGhostIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhostIcon.Position = UDim2.fromScale(0.5, 0.40)
+	thumbGhostIcon.BackgroundTransparency = 1
+	thumbGhostIcon.Font = UiTheme.FONT_DISPLAY
+	thumbGhostIcon.Text = "☝"
+	thumbGhostIcon.TextColor3 = C.TEXT_WHITE
+	thumbGhostIcon.TextSize = 28
+	thumbGhostIcon.TextTransparency = 0.25
+	thumbGhostIcon.ZIndex = 7
+	thumbGhostIcon.Parent = thumbGhost
+	local thumbGhostLabel = Instance.new("TextLabel")
+	thumbGhostLabel.Name = "GhostLabel"
+	thumbGhostLabel.Size = UDim2.fromOffset(56, 16)
+	thumbGhostLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhostLabel.Position = UDim2.fromScale(0.5, 0.74)
+	thumbGhostLabel.BackgroundTransparency = 1
+	thumbGhostLabel.Font = UiTheme.FONT_DISPLAY
+	thumbGhostLabel.Text = "DRAG"
+	thumbGhostLabel.TextColor3 = C.TEXT_WHITE
+	thumbGhostLabel.TextSize = 12
+	thumbGhostLabel.TextTransparency = 0.25
+	thumbGhostLabel.ZIndex = 7
+	thumbGhostLabel.Parent = thumbGhost
+	local ghostNonce = 0
+	local ghostTween: Tween? = nil
+	local function hideThumbGhost()
+		ghostNonce += 1
+		thumbGhost.Visible = false
+		if ghostTween ~= nil then
+			ghostTween:Cancel() -- createTween destroys it on completion
+			ghostTween = nil
+		end
+	end
+	local function showThumbGhost()
+		ghostNonce += 1
+		local myGhost = ghostNonce
+		thumbGhost.Visible = true
+		if ghostTween ~= nil then
+			ghostTween:Cancel()
+			ghostTween = nil
+		end
+		local homePos = thumbGhost.Position
+		local dragTween = createTween(
+			thumbGhost,
+			TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{
+				Position = UDim2.new(
+					homePos.X.Scale,
+					homePos.X.Offset + Ftue.GHOST_RADIUS_PX,
+					homePos.Y.Scale,
+					homePos.Y.Offset
+				),
+			}
+		)
+		ghostTween = dragTween
+		dragTween:Play()
+		task.delay(Ftue.GHOST_SECONDS, function()
+			if ghostNonce == myGhost then
+				hideThumbGhost()
+			end
+		end)
+	end
+
 	local activeStickInput: InputObject? = nil
 	local stickOrigin = Vector2.zero
 	local function updateStickFromPos(pos: Vector3)
@@ -880,6 +1420,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		then
 			activeStickInput = input
 			stickLabel.Visible = false
+			hideThumbGhost() -- FP5 item 303: gone the instant they touch
 			stickOrigin = Vector2.new(input.Position.X, input.Position.Y)
 			stickBase.Position =
 				UDim2.fromOffset(math.floor(stickOrigin.X), math.floor(stickOrigin.Y))
@@ -916,6 +1457,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local throttleScale =
 		UiTheme.styleButton(throttleBtn, C.ORANGE, Color3.fromRGB(255, 224, 180), 16)
 	local throttleStroke = throttleBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
+	-- FP5 item 312: tablet cap for THROTTLE.
+	local throttleCap = Instance.new("UISizeConstraint")
+	local throttleCapW, throttleCapH = Ftue.cappedButtonSize("throttle", 152, 74)
+	throttleCap.MaxSize = Vector2.new(throttleCapW, throttleCapH)
+	throttleCap.Parent = throttleBtn
 
 	local throttleIcon = UiTheme.createIcon(throttleBtn, "throttle", 26)
 	throttleIcon.Position = UDim2.fromOffset(12, 14)
@@ -960,7 +1506,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if active then
 			throttlePressClock = os.clock()
 		end
-		TweenService:Create(
+		createTween(
 			throttleScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Scale = if active then 0.94 else 1.0 }
@@ -1003,6 +1549,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local brakeScale =
 		UiTheme.styleButton(brakeBtn, C.BLUE_BRAKE, Color3.fromRGB(168, 224, 255), 16)
 	local brakeStroke = brakeBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
+	-- FP5 item 312: tablet cap for AIR-BRAKE.
+	local brakeCap = Instance.new("UISizeConstraint")
+	local brakeCapW, brakeCapH = Ftue.cappedButtonSize("air_brake", 152, 64)
+	brakeCap.MaxSize = Vector2.new(brakeCapW, brakeCapH)
+	brakeCap.Parent = brakeBtn
 
 	local brakeIcon = UiTheme.createIcon(brakeBtn, "air_brake", 24)
 	brakeIcon.Position = UDim2.fromOffset(12, 20)
@@ -1019,6 +1570,21 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	brakeLbl.ZIndex = 7
 	brakeLbl.Parent = brakeBtn
 	UiTheme.addTextStroke(brakeLbl, 2.5)
+
+	local overheatedLabel = Instance.new("TextLabel")
+	overheatedLabel.Name = "OverheatedFlash"
+	overheatedLabel.Size = UDim2.fromOffset(140, 24)
+	overheatedLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	overheatedLabel.Position = UDim2.fromScale(0.5, 0.5)
+	overheatedLabel.BackgroundTransparency = 1
+	overheatedLabel.Font = UiTheme.FONT_DISPLAY
+	overheatedLabel.Text = "OVERHEATED!"
+	overheatedLabel.TextColor3 = C.CRIMSON
+	overheatedLabel.TextSize = 16
+	overheatedLabel.Visible = false
+	overheatedLabel.ZIndex = 9
+	overheatedLabel.Parent = brakeBtn
+	UiTheme.addTextStroke(overheatedLabel, 2.5)
 
 	local brakeFlaps = Instance.new("TextLabel")
 	brakeFlaps.Name = "AirBrakeFlaps"
@@ -1043,7 +1609,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 		if active then
 			brakeFlaps.Position = UDim2.new(0.5, -22, 1, -18)
-			local flapTween = TweenService:Create(
+			local flapTween = createTween(
 				brakeFlaps,
 				TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 				{ Position = UDim2.new(0.5, -15, 1, -18) }
@@ -1051,7 +1617,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			brakeFlapTween = flapTween
 			flapTween:Play()
 		end
-		TweenService:Create(
+		createTween(
 			brakeScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Scale = if active then 0.94 else 1.0 }
@@ -1067,6 +1633,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if
 			input.UserInputType == Enum.UserInputType.Touch
 			or input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
 		then
 			setBrakeVisual(true)
 			callbacks.onTouchAirBrake(true)
@@ -1076,6 +1643,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if
 			input.UserInputType == Enum.UserInputType.Touch
 			or input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
 		then
 			setBrakeVisual(false)
 			callbacks.onTouchAirBrake(false)
@@ -1190,6 +1758,19 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local minimalHudMode = false
 	local milestonePriorityUntil = 0
 	local milestoneNonce = 0
+	local capacitorState = ReticleHud.newCapacitorState()
+	local lastReticleTickClock = 0
+	local hitmarkerStartClock = -10
+	local hitmarkerKindNow = "hit"
+	local hitmarkerIsCoreNow = false
+	local wedgeSideNow = ""
+	local wedgeUntilClock = 0
+	local stampUntilClock = 0
+	local pbWasAbove = false
+	local pbGlowUntilClock = 0
+	local flightDimmedNow = false
+	local reticleLastMaxFuel = 100
+	local activeCallouts: { [string]: number } = {}
 
 	local THEME_DISPLAY_NAMES: { [string]: string } = {
 		suburbia = "ENTERING SUBURBIA",
@@ -1199,9 +1780,88 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		landmark = "ENTERING LANDMARK DISTRICT",
 	}
 
+	-- FP5 Section 1 helpers: flight dimming (item 12), callout budget
+	-- (item 25), status stamps (item 14) and reticle pickup pops (7/8).
+	local function applyFlightDim()
+		local op = ReticleHud.nonEssentialOpacity(flightDimmedNow)
+		local distBase = if minimalHudMode then 0.72 else 0.28
+		distPill.BackgroundTransparency = 1 - (1 - distBase) * op
+		distPill.TextTransparency = 1 - op
+		modePill.BackgroundTransparency = 1 - (1 - 0.22) * op
+		modePill.TextTransparency = 1 - op
+	end
+
+	local function claimCallout(kind: string, duration: number): boolean
+		local now = os.clock()
+		for activeKind, expiry in activeCallouts do
+			if now >= expiry then
+				activeCallouts[activeKind] = nil
+			end
+		end
+		local kinds: { string } = {}
+		for activeKind in activeCallouts do
+			table.insert(kinds, activeKind)
+		end
+		local resolution = ReticleHud.resolveCalloutBudget(kinds, kind)
+		if resolution.allow == false then
+			return false
+		end
+		if resolution.evict ~= nil then
+			local evicted = resolution.evict :: string
+			activeCallouts[evicted] = nil
+			if evicted == "contract" or evicted == "gate" then
+				contractToast.Visible = false
+				toastNonce += 1
+			elseif evicted == "district" or evicted == "theme" then
+				themeSubtitle.Visible = false
+				themeNonce += 1
+			end
+		end
+		activeCallouts[kind] = now + duration
+		return true
+	end
+
+	local function releaseCallout(kind: string)
+		activeCallouts[kind] = nil
+	end
+
+	local function showStatusStamp(text: string)
+		if ReticleHud.isStatusStamp(text) == false then
+			return
+		end
+		statusStampLabel.Text = text
+		statusStampLabel.TextTransparency = 0
+		statusStampLabel.Visible = true
+		stampUntilClock = os.clock() + ReticleHud.STATUS_STAMP_SECONDS
+	end
+
+	local function showReticleFuelPop(text: string)
+		reticleFuelPop.Text = text
+		reticleFuelPop.TextTransparency = 0
+		reticleFuelPop.Visible = true
+		reticleFuelPop.Position = UDim2.new(0.5, -136, 0.44, -14)
+		createTween(
+			reticleFuelPop,
+			TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Position = UDim2.new(0.5, -136, 0.44, -36), TextTransparency = 1 }
+		):Play()
+	end
+
+	local function showReticleShieldPop()
+		reticleShieldPop.TextTransparency = 0
+		reticleShieldPop.Visible = true
+		reticleShieldPop.Position = UDim2.new(0.5, 136, 0.44, -14)
+		createTween(
+			reticleShieldPop,
+			TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Position = UDim2.new(0.5, 136, 0.44, -36), TextTransparency = 1 }
+		):Play()
+	end
+
 	-- Row 60: wipe every HUD value back to launch defaults so a fresh run can
 	-- never flash the previous run's stale meters for a frame.
 	local function resetHudForLaunch()
+		textCache = MobilePerf.newTextCache()
 		fuelFill.Size = UDim2.fromScale(1, 1)
 		fuelPctLabel.Text = "100%"
 		fuelFill.BackgroundColor3 = C.ORANGE
@@ -1239,8 +1899,40 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		hullDeltaLbl.Visible = false
 		themeSubtitle.Visible = false
 		onboardingHint.Visible = false
+		thumbGhost.Visible = false
+		launchTipLabel.Visible = false
 		vigStroke.Transparency = 1
 		vignette.BackgroundTransparency = 1
+		capacitorState = ReticleHud.newCapacitorState()
+		lastReticleTickClock = 0
+		hitmarkerStartClock = -10
+		hitmarkerKindNow = "hit"
+		wedgeSideNow = ""
+		wedgeUntilClock = 0
+		stampUntilClock = 0
+		statusStampLabel.Visible = false
+		statusStampLabel.TextTransparency = 1
+		pbWasAbove = false
+		pbGlowUntilClock = 0
+		table.clear(activeCallouts)
+		heatShimmer.BackgroundTransparency = 1
+		capArcFrame.Visible = false
+		coreLockDiamond.Visible = false
+		nextGateLabel.Visible = false
+		shieldIconLabel.Visible = false
+		groundLadderFrame.Visible = false
+		reticleFuelPop.Visible = false
+		reticleShieldPop.Visible = false
+		overheatedLabel.Visible = false
+		chainText.TextTransparency = 0
+		chainBadge.BackgroundTransparency = 0
+		for _, wedgeLbl in wedgeLabels do
+			wedgeLbl.TextTransparency = 1
+		end
+		for _, hitTick in hitmarkTicks do
+			hitTick.frame.Visible = false
+		end
+		applyFlightDim()
 		for _, rowLbl in standingRowLabels do
 			rowLbl.Visible = false
 			rowLbl.Text = ""
@@ -1251,17 +1943,39 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 	end
 
+	-- FP5 items 307/309: accessibility state owned by this surface.
+	local leftHandedNow = false
+	local reduceFlashesNow = false
+	local function applyControlSides()
+		local sides = Ftue.controlSides(leftHandedNow)
+		steerZone.Position = UDim2.fromScale(Ftue.steerZoneXScale(leftHandedNow), 0.20)
+		stickHomePos = if sides.steer == "right"
+			then UDim2.new(1, -88, 1, -94)
+			else UDim2.new(0, 88, 1, -94)
+		stickBase.Position = stickHomePos
+		thumbGhost.Position = stickHomePos
+		throttleBtn.Position = if sides.throttle == "left"
+			then UDim2.new(0, 96, 1, -152)
+			else UDim2.new(1, -96, 1, -152)
+		brakeBtn.Position = if sides.brake == "left"
+			then UDim2.new(0, 112, 1, -56)
+			else UDim2.new(1, -112, 1, -56)
+	end
+
 	local function flashVignette(color: Color3, peakAlpha: number, dur: number)
+		if reduceFlashesNow then
+			return -- FP5 item 309: bright flashes off for sensitive players
+		end
 		vigStroke.Color = color
 		vigStroke.Transparency = 1 - peakAlpha
 		vignette.BackgroundColor3 = color
 		vignette.BackgroundTransparency = 1 - (peakAlpha * 0.25)
-		TweenService:Create(
+		createTween(
 			vigStroke,
 			TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Transparency = 1 }
 		):Play()
-		TweenService:Create(
+		createTween(
 			vignette,
 			TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ BackgroundTransparency = 1 }
@@ -1322,21 +2036,15 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				fuelDeltaLbl.Position =
 					UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				fuelDeltaLbl.Visible = true
-				TweenService
-					:Create(
-						fuelDeltaLbl,
-						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-						{
-							Position = UDim2.new(
-								0.02,
-								8,
-								0,
-								topY + UiLayout.DELTA_POPUP_END_OFFSET
-							),
-							TextTransparency = 1,
-						}
-					)
-					:Play()
+				showReticleFuelPop(ReticleHud.fuelPopText(amount or 6, reticleLastMaxFuel))
+				createTween(
+					fuelDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{
+						Position = UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_END_OFFSET),
+						TextTransparency = 1,
+					}
+				):Play()
 			elseif kind == "shield" then
 				flashVignette(C.CYAN, 0.55, 0.25)
 				local pct = math.max(1, math.floor((amount or 7) + 0.5))
@@ -1345,21 +2053,15 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				hullDeltaLbl.Position =
 					UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				hullDeltaLbl.Visible = true
-				TweenService
-					:Create(
-						hullDeltaLbl,
-						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-						{
-							Position = UDim2.new(
-								0.30,
-								8,
-								0,
-								topY + UiLayout.DELTA_POPUP_END_OFFSET
-							),
-							TextTransparency = 1,
-						}
-					)
-					:Play()
+				showReticleShieldPop()
+				createTween(
+					hullDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{
+						Position = UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_END_OFFSET),
+						TextTransparency = 1,
+					}
+				):Play()
 			else
 				flashVignette(C.GOLD, 0.50, 0.25)
 			end
@@ -1368,7 +2070,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			lastChainHits = 0
 			lastChainMult = 1
 			if chainBadge.Visible then
-				TweenService:Create(
+				createTween(
 					chainScale,
 					TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.In),
 					{ Scale = 0.2 }
@@ -1383,6 +2085,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			if label == "" or reward <= 0 or not UiLayout.toastVisibleInMode(minimalHudMode) then
 				return
 			end
+			if claimCallout("contract", 2.0) == false then
+				return
+			end
 			toastNonce += 1
 			local myNonce = toastNonce
 			contractToastText.Text = string.format(
@@ -1392,7 +2097,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			)
 			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
-			TweenService:Create(
+			createTween(
 				contractToast,
 				TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
@@ -1400,11 +2105,15 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			task.delay(2.0, function()
 				if toastNonce == myNonce then
 					contractToast.Visible = false
+					releaseCallout("contract")
 				end
 			end)
 		end,
 		showGateToast = function(gateText: string)
 			if not UiLayout.toastVisibleInMode(minimalHudMode) then
+				return
+			end
+			if claimCallout("contract", 2.0) == false then
 				return
 			end
 			toastNonce += 1
@@ -1413,7 +2122,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			contractToast.BackgroundColor3 = Color3.fromRGB(116, 82, 12)
 			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
-			TweenService:Create(
+			createTween(
 				contractToast,
 				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
@@ -1421,12 +2130,16 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			task.delay(2.0, function()
 				if toastNonce == myNonce then
 					contractToast.Visible = false
+					releaseCallout("contract")
 					contractToast.BackgroundColor3 = C.GREEN_DARK
 				end
 			end)
 		end,
 		showMilestoneToast = function(text: string)
 			if text == "" or not UiLayout.toastVisibleInMode(minimalHudMode) then
+				return
+			end
+			if claimCallout("milestone", 2.0) == false then
 				return
 			end
 			milestonePriorityUntil = os.clock() + 2.0
@@ -1439,6 +2152,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			task.delay(1.8, function()
 				if milestoneNonce == myMilestone then
 					themeSubtitle.Visible = false
+					releaseCallout("milestone")
 				end
 			end)
 		end,
@@ -1455,7 +2169,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			task.delay(UiLayout.IGNITION_FADE_START_SECONDS, function()
 				local fadeSpan = UiLayout.IGNITION_TOTAL_SECONDS
 					- UiLayout.IGNITION_FADE_START_SECONDS
-				TweenService:Create(
+				createTween(
 					ignitionBanner,
 					TweenInfo.new(fadeSpan, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 					{ TextTransparency = 1 }
@@ -1471,6 +2185,21 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				end)
 			else
 				onboardingHint.Visible = false
+			end
+			-- FP5 item 316: rotating tip rides the 1-second launch beat.
+			launchTipCounter += 1
+			launchTipNonce += 1
+			local myTipNonce = launchTipNonce
+			launchTipLabel.Text = Ftue.launchTip(launchTipCounter)
+			launchTipLabel.Visible = true
+			task.delay(1.0, function()
+				if launchTipNonce == myTipNonce then
+					launchTipLabel.Visible = false
+				end
+			end)
+			-- FP5 item 303: thumb-drag ghost shows on Run 1 only.
+			if Ftue.ghostVisible(isFirstRun == true, 0, false) then
+				showThumbGhost()
 			end
 		end,
 		setMinimalMode = function(minimal: boolean)
@@ -1488,6 +2217,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				themeSubtitle.Visible = false
 				sonicLabel.Visible = false
 			end
+			applyFlightDim()
 		end,
 		showLaunchReady = function(show: boolean)
 			launchOverlay.Visible = show
@@ -1507,6 +2237,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				standingsCard.Visible = false
 				teamBadge.Visible = false
 				raceKindLabel.Visible = false
+				draftingLabel.Visible = false
+				rivalPipTop.Visible = false
+				rivalPipBottom.Visible = false
 				minimap.Visible = false
 				return
 			end
@@ -1604,6 +2337,46 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				gapLabel.Text = ""
 			end
 
+			-- Item 150: thin 2px team-colored border accent on the
+			-- Standings Pill during 2v2 (gold in FFA/duels).
+			if standingsStroke ~= nil then
+				local border = RaceDepth.teamBorderRgb(info.myTeamId, info.raceMode)
+				if border ~= nil then
+					standingsStroke.Color = Color3.fromRGB(
+						math.floor(border.rgb[1]),
+						math.floor(border.rgb[2]),
+						math.floor(border.rgb[3])
+					)
+					standingsStroke.Thickness = border.thickness
+				else
+					standingsStroke.Color = C.GOLD
+					standingsStroke.Thickness = 1.5
+				end
+			end
+
+			-- Items 131/132: drafting label + rival directional pips.
+			draftingLabel.Visible = info.draftingActive == true
+			rivalPipTop.Visible = false
+			rivalPipBottom.Visible = false
+			local pip = info.raceRivalPip
+			if
+				type(pip) == "table"
+				and pip.visible == true
+				and type(pip.distanceStuds) == "number"
+			then
+				local pipName = tostring(pip.name or "Rival")
+				local pipText = string.format("%dm", math.floor(pip.distanceStuds))
+				if pip.direction == "ahead" then
+					rivalPipTop.Text =
+						string.format("\u{25B2} RIVAL AHEAD - %s %s", pipName, pipText)
+					rivalPipTop.Visible = true
+				elseif pip.direction == "behind" then
+					rivalPipBottom.Text =
+						string.format("\u{25BC} RIVAL BEHIND - %s %s", pipName, pipText)
+					rivalPipBottom.Visible = true
+				end
+			end
+
 			-- Row 81: team badge beside the Score pill.
 			local myTeam = info.myTeamId
 			if myTeam == "red" then
@@ -1662,24 +2435,76 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				minimap.Visible = false
 			end
 		end,
+		triggerHitmarker = function(kind: string, isCore: boolean, normal: any?)
+			hitmarkerKindNow = kind
+			hitmarkerIsCoreNow = isCore
+			hitmarkerStartClock = os.clock()
+			if
+				type(normal) == "table"
+				and type(normal[1]) == "number"
+				and type(normal[2]) == "number"
+			then
+				wedgeSideNow = ReticleHud.directionalImpactSide(normal[1], normal[2])
+				wedgeUntilClock = os.clock() + ReticleHud.DIRECTIONAL_WEDGE_SECONDS
+			end
+			local stamp = ""
+			if kind == "core" then
+				stamp = "CORE BREAK!"
+			elseif kind == "ricochet" then
+				stamp = "RICOCHET!"
+			end
+			if stamp ~= "" then
+				showStatusStamp(stamp)
+			end
+		end,
+		triggerStatusStamp = function(text: string)
+			showStatusStamp(text)
+		end,
+		triggerShieldPop = function()
+			showReticleShieldPop()
+		end,
+		triggerDirectionalImpact = function(normal: any?)
+			if
+				type(normal) == "table"
+				and type(normal[1]) == "number"
+				and type(normal[2]) == "number"
+			then
+				wedgeSideNow = ReticleHud.directionalImpactSide(normal[1], normal[2])
+				wedgeUntilClock = os.clock() + ReticleHud.DIRECTIONAL_WEDGE_SECONDS
+			end
+		end,
+		setFlightDimmed = function(dimmed: boolean)
+			flightDimmedNow = dimmed
+			applyFlightDim()
+		end,
 		updateTick = function(state: { [string]: any })
 			local fuel = if type(state.fuel) == "number" then state.fuel else 0
 			local maxFuel =
 				math.max(1, if type(state.maxFuel) == "number" then state.maxFuel else 100)
 			local fRatio = math.clamp(fuel / maxFuel, 0, 1)
 			fuelFill.Size = UDim2.fromScale(fRatio, 1)
-			fuelPctLabel.Text = string.format("%d%%", math.floor(fRatio * 100 + 0.5))
-
-			if fRatio <= 0.20 then
-				local pulse = (math.sin(os.clock() * 14) + 1) * 0.5
-				fuelWarn.Visible = true
-				fuelFill.BackgroundColor3 = C.CRIMSON:Lerp(Color3.fromRGB(255, 130, 60), pulse)
-				fuelStroke.Color = C.CRIMSON
-			else
-				fuelWarn.Visible = false
-				fuelFill.BackgroundColor3 = C.ORANGE
-				fuelStroke.Color = C.ORANGE
+			local fuelPctText = string.format("%d%%", math.floor(fRatio * 100 + 0.5))
+			if MobilePerf.setCachedText(textCache, "fuelPct", fuelPctText) then
+				fuelPctLabel.Text = fuelPctText
 			end
+
+			local fuelBand = ReticleHud.fuelArcBand(fRatio)
+			local fuelPulseNow = ReticleHud.fuelArcPulse(fRatio, os.clock())
+			local fuelArcColor = reticleRgb(ReticleHud.fuelArcColorRgb(fRatio))
+			if fuelBand == "bright" then
+				fuelWarn.Visible = false
+				fuelFill.BackgroundColor3 = fuelArcColor
+				fuelStroke.Color = fuelArcColor
+			elseif fuelBand == "amber" then
+				fuelWarn.Visible = false
+				fuelFill.BackgroundColor3 = fuelArcColor:Lerp(C.ORANGE, fuelPulseNow * 0.45)
+				fuelStroke.Color = C.ORANGE
+			else
+				fuelWarn.Visible = true
+				fuelFill.BackgroundColor3 = fuelArcColor:Lerp(FUEL_PULSE_ORANGE, fuelPulseNow)
+				fuelStroke.Color = C.CRIMSON
+			end
+			reticleLastMaxFuel = maxFuel
 
 			local hull = if type(state.integrity) == "number" then state.integrity else 0
 			local maxHull = math.max(
@@ -1688,8 +2513,147 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			)
 			local hRatio = math.clamp(hull / maxHull, 0, 1)
 			hullFill.Size = UDim2.fromScale(hRatio, 1)
-			hullPctLabel.Text = string.format("%d%%", math.floor(hRatio * 100 + 0.5))
+			local hullPctText = string.format("%d%%", math.floor(hRatio * 100 + 0.5))
+			if MobilePerf.setCachedText(textCache, "hullPct", hullPctText) then
+				hullPctLabel.Text = hullPctText
+			end
 			hullFill.BackgroundColor3 = if hRatio <= 0.30 then C.CRIMSON else C.CYAN
+
+			-- FP5 reticle per-tick: arcs (1/2), capacitor (3/23), chevrons
+			-- (6), heat shimmer (9), hitmarker (4/5), wedges (10),
+			-- heartbeat (13), stamp (14), ladder (15), core lock (20),
+			-- shield icon (22), next gate (24).
+			local nowClock = os.clock()
+			local tickDt = math.clamp(nowClock - lastReticleTickClock, 0, 0.25)
+			if lastReticleTickClock == 0 then
+				tickDt = 0
+			end
+			lastReticleTickClock = nowClock
+			local fuelCol = reticleRgb(ReticleHud.fuelArcColorRgb(fRatio))
+			local fuelPulseTick = ReticleHud.fuelArcPulse(fRatio, nowClock)
+			for idx, seg in fuelArcSegs do
+				local litSeg =
+					ReticleHud.arcSegmentLit(fRatio, idx - 1, ReticleHud.FUEL_ARC_SEGMENTS)
+				seg.BackgroundColor3 = fuelCol
+				seg.BackgroundTransparency = if litSeg then fuelPulseTick * 0.35 else 0.86
+			end
+			fuelArcScale.Scale = ReticleHud.heartbeatScale(fRatio, nowClock)
+			local hullCol = reticleRgb(ReticleHud.hullArcColorRgb(hRatio))
+			for idx, seg in hullArcSegs do
+				local litSeg =
+					ReticleHud.arcSegmentLit(hRatio, idx - 1, ReticleHud.HULL_ARC_SEGMENTS)
+				seg.BackgroundColor3 = hullCol
+				seg.BackgroundTransparency = if litSeg then 0.05 else 0.86
+			end
+			local brakeHeldNow = state.airBrakeActive == true
+			local chargeSeconds = capacitorState.charge
+			local overRemaining = capacitorState.overheatedRemaining
+			if type(state.airBrakeChargeRatio) == "number" then
+				chargeSeconds = math.clamp(state.airBrakeChargeRatio, 0, 1)
+					* ReticleHud.CAPACITOR_MAX_SECONDS
+				local overState = state.airBrakeOverheatedRemaining
+				overRemaining = if type(overState) == "number" then overState else 0
+			else
+				capacitorState = ReticleHud.stepCapacitor(capacitorState, brakeHeldNow, tickDt)
+				chargeSeconds = capacitorState.charge
+				overRemaining = capacitorState.overheatedRemaining
+			end
+			local capVisible = ReticleHud.capacitorVisible(brakeHeldNow, overRemaining)
+			capArcFrame.Visible = capVisible
+			if capVisible then
+				local capLit =
+					ReticleHud.arcLitCount(ReticleHud.capacitorFillFraction(chargeSeconds), 7)
+				for idx, seg in capArcSegs do
+					seg.BackgroundColor3 = if overRemaining > 0 then C.CRIMSON else C.CYAN
+					seg.BackgroundTransparency = if capLit >= idx then 0.1 else 0.75
+				end
+			end
+			overheatedLabel.Visible = overRemaining > 0
+			local throttleNow = if type(state.throttle) == "number" then state.throttle else 1
+			chevronScale.Scale = ReticleHud.chevronRingScale(throttleNow, brakeHeldNow)
+			local speedNow = if type(state.speed) == "number" then state.speed else 0
+			heatShimmer.BackgroundTransparency = 1
+				- ReticleHud.heatShimmerIntensity(speedNow) * 0.42
+			local hitElapsed = nowClock - hitmarkerStartClock
+			local hitActive = ReticleHud.hitmarkerVisible(hitElapsed, hitmarkerKindNow)
+			local hitCol = reticleRgb(ReticleHud.hitmarkerColorRgb(hitmarkerKindNow))
+			local hitOff = ReticleHud.hitmarkerOffsetPx(hitElapsed, hitmarkerKindNow)
+			for _, entry in hitmarkTicks do
+				entry.frame.Visible = hitActive
+				if hitActive then
+					entry.frame.Position = UDim2.new(0.5, entry.dx * hitOff, 0.5, entry.dy * hitOff)
+					entry.frame.BackgroundColor3 = hitCol
+				end
+			end
+			local crossCol = CROSS_WHITE
+			if hitmarkerIsCoreNow then
+				crossCol = hitCol
+			end
+			if hitActive and ReticleHud.HITMARKER_GOLD_SECONDS > hitElapsed then
+				crossCol = hitCol
+			end
+			for _, tick in crossTicks do
+				tick.BackgroundColor3 = crossCol
+			end
+			centerDot.BackgroundColor3 = crossCol
+			local wedgeFade = 1.0
+			if wedgeUntilClock > nowClock then
+				wedgeFade = math.clamp(
+					(wedgeUntilClock - nowClock) / ReticleHud.DIRECTIONAL_WEDGE_SECONDS,
+					0,
+					1
+				)
+			end
+			for sideName, wedgeLbl in wedgeLabels do
+				if sideName == wedgeSideNow and wedgeUntilClock > nowClock then
+					wedgeLbl.TextTransparency = 1 - wedgeFade * 0.85
+				else
+					wedgeLbl.TextTransparency = 1
+				end
+			end
+			statusStampLabel.Visible = stampUntilClock > nowClock
+			local altitudeNow = 999
+			if type(state.pos) == "table" and type(state.pos[2]) == "number" then
+				altitudeNow = state.pos[2]
+			end
+			local ladder = ReticleHud.groundLadderState(altitudeNow)
+			groundLadderFrame.Visible = ladder.visible
+			if ladder.visible then
+				for idx, tick in ladderTicks do
+					local isLit = ladder.litTicks >= (4 - idx)
+					tick.BackgroundColor3 = if ladder.isRed then C.CRIMSON else C.ORANGE
+					tick.BackgroundTransparency = if isLit then 0.1 else 0.8
+				end
+			end
+			local coreDistNow = if type(state.coreLockDistance) == "number"
+				then state.coreLockDistance
+				else 0
+			coreLockDiamond.Visible = ReticleHud.coreLockDiamondVisible(
+				state.coreLockUnlocked == true,
+				brakeHeldNow,
+				coreDistNow
+			)
+			local shieldState = ReticleHud.shieldIconState(
+				state.ablativeEquipped == true,
+				state.ablativeAvailable == true
+			)
+			shieldIconLabel.Visible = shieldState.visible
+			if shieldState.visible then
+				if MobilePerf.setCachedText(textCache, "shieldIcon", shieldState.text) then
+					shieldIconLabel.Text = shieldState.text
+				end
+				shieldIconLabel.TextColor3 = if shieldState.ready then C.CYAN else C.CRIMSON
+			end
+			local gateMetersNow = if type(state.nextGateMeters) == "number"
+				then state.nextGateMeters
+				else 0
+			local gateState = ReticleHud.nextGateState(gateMetersNow)
+			nextGateLabel.Visible = gateState.visible
+			if gateState.visible then
+				if MobilePerf.setCachedText(textCache, "nextGate", gateState.text) then
+					nextGateLabel.Text = gateState.text
+				end
+			end
 
 			-- Row 121: pulsing red edge vignette on low fuel OR low hull.
 			if UiLayout.lowMeterDanger(fRatio, hRatio) then
@@ -1707,14 +2671,48 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local estR = if type(state.estimatedRubble) == "number"
 				then state.estimatedRubble
 				else 0
-			scoreValue.Text = UiTheme.formatNumber(dmg)
-			rubblePill.Text = UiTheme.formatRubbleDelta(estR)
+			local scoreText = UiTheme.formatCompactNumber(dmg) -- FP5 item 320: huge scores stay compact
+			if MobilePerf.setCachedText(textCache, "score", scoreText) then
+				scoreValue.Text = scoreText
+			end
+			local rubbleText = UiTheme.formatRubbleDelta(estR)
+			if MobilePerf.setCachedText(textCache, "rubble", rubbleText) then
+				rubblePill.Text = rubbleText
+			end
 
 			-- Integrated speed on Distance pill + clean speed bar on THROTTLE (v2.3 Row 112/118/119/123)
 			local dist = if type(state.distance) == "number" then state.distance else 0
 			local spd = if type(state.speed) == "number" then state.speed else 56
-			distPill.Text =
+			local distText =
 				string.format("%sm • %d m/s", UiTheme.formatNumber(dist), math.floor(spd + 0.5))
+			if MobilePerf.setCachedText(textCache, "distPill", distText) then
+				distPill.Text = distText
+			end
+			local liveScoreNow = if type(state.liveScore) == "number"
+				then state.liveScore
+				else ReticleHud.liveRunScore(dmg, dist)
+			local pbScoreNow = if type(state.personalBestScore) == "number"
+				then state.personalBestScore
+				else 0
+			local pbAboveNow = ReticleHud.surpassesPersonalBest(liveScoreNow, pbScoreNow)
+			if pbAboveNow and pbWasAbove == false then
+				pbGlowUntilClock = os.clock() + 1.0
+			end
+			pbWasAbove = pbAboveNow
+			local scoreStroke = scoreCard:FindFirstChildOfClass("UIStroke")
+			if pbGlowUntilClock > os.clock() then
+				scoreCard.BackgroundColor3 = PB_GLOW_BG
+				if scoreStroke ~= nil then
+					scoreStroke.Thickness = 3.5
+					scoreStroke.Color = PB_GLOW_STROKE
+				end
+			else
+				scoreCard.BackgroundColor3 = C.CARD_DARK
+				if scoreStroke ~= nil then
+					scoreStroke.Thickness = 2
+					scoreStroke.Color = C.GOLD
+				end
+			end
 			local spdRatio = math.clamp((spd - 30) / 110, 0.08, 1)
 			-- Row 113: gauge charges 0->100% while THROTTLE is held.
 			local heldSecs = if throttleHeld then os.clock() - throttlePressClock else 0
@@ -1784,6 +2782,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					lastThemeId ~= ""
 					and UiLayout.toastVisibleInMode(minimalHudMode)
 					and os.clock() >= milestonePriorityUntil
+					and claimCallout("district", 1.5)
 				then
 					local bandNum = if dist >= 6000
 						then 4
@@ -1803,6 +2802,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					task.delay(1.5, function()
 						if themeNonce == myT then
 							themeSubtitle.Visible = false
+							releaseCallout("district")
 						end
 					end)
 				end
@@ -1828,19 +2828,25 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					else 0
 				chainBarFill.Size =
 					UDim2.fromScale(UiLayout.chainTimerFillFraction(winRem, winDur), 1) -- drains right-to-left
+				-- FP5 items 18/19/25: heat gradient, drop flicker, callout slot.
+				activeCallouts["chain"] = os.clock() + 0.5
+				local chainHeat = reticleRgb(ReticleHud.chainHeatColor(chain))
+				chainBadge.BackgroundColor3 = chainHeat
+				chainBarFill.BackgroundColor3 = chainHeat
+				local flickerAlpha = ReticleHud.chainFlickerAlpha(winRem, os.clock())
+				chainBadge.BackgroundTransparency = (1 - flickerAlpha) * 0.65
+				chainText.TextTransparency = (1 - flickerAlpha) * 0.65
+				chainStroke.Color = chainHeat
 				if chain >= 5 then
 					local glow = (math.sin(os.clock() * 16) + 1) * 0.5
-					chainStroke.Color = C.ORANGE:Lerp(C.GOLD, glow)
+					chainStroke.Color = chainHeat:Lerp(C.GOLD, glow * 0.5)
 					chainStroke.Thickness = 3.2 + glow * 1.4
-					chainBadge.BackgroundColor3 = C.CRIMSON:Lerp(C.ORANGE_HEADER, glow * 0.45)
 				else
-					chainStroke.Color = C.GOLD
 					chainStroke.Thickness = 2.5
-					chainBadge.BackgroundColor3 = C.CRIMSON
 				end
 				if cHits > lastChainHits or chain > lastChainMult then
 					chainScale.Scale = if chain >= 5 then 1.24 else 1.18
-					TweenService:Create(
+					createTween(
 						chainScale,
 						TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 						{ Scale = 1.0 }
@@ -1875,6 +2881,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end,
 		hideSpectate = function()
 			spectateBar.Visible = false
+		end,
+		setLeftHandedMode = function(enabled: boolean)
+			leftHandedNow = enabled == true
+			applyControlSides()
+		end,
+		setReduceFlashes = function(enabled: boolean)
+			reduceFlashesNow = enabled == true
 		end,
 		resetForLaunch = function()
 			resetHudForLaunch()

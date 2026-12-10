@@ -67,6 +67,15 @@ export type RocketStats = {
 	behaviors: { [string]: boolean },
 	-- FP4 rows 39/40: normalized active specialization id ("" = none)
 	specializationId: string,
+	-- FP5 items 101/102/106: core + synergy runtime multipliers (1.0 = none).
+	updraftLiftMult: number,
+	heavyHullCostMult: number,
+	shrapnelRangeMult: number,
+	airBrakeRegenMult: number,
+	skyBonusMult: number,
+	highBandBurnMult: number,
+	hullRegenCapPerSec: number, -- item 106: Nano-Hull Patch capped at +0.5% max hull/sec
+	synergies: { [string]: boolean },
 	-- FP4 row 41: CONDEMN level whose cap bonus shaped these stats (0 = none)
 	condemnLevel: number,
 	-- Track level sums
@@ -75,7 +84,8 @@ export type RocketStats = {
 }
 
 export type MorphDescriptor = {
-	chassisTier: number, -- 0 = Bottle/Cardboard, 1 = Riveted Tin, 2 = Alloy, 3 = Heavy Aero, 4 = Apex
+	chassisTier: number, -- 0 = Bottle/Cardboard, 1 = Riveted Tin, 2 = Alloy, 3 = Heavy Aero, 4 = Apex, 5 = Prestige Apex (item 114)
+	prestigeApex: boolean, -- FP5 item 114: Tier 5 trophy chassis after first CONDEMN
 	chassisName: string,
 	engineNozzleCount: number, -- 1 -> 2 -> 3 -> 4
 	engineTankScale: number,
@@ -97,14 +107,18 @@ function TrackSystem.defaultLevels(): TrackLevels
 end
 
 -- FP4 row 41: effective level cap for a line = base cap (20) + 5 per
--- CONDEMN level (bonus capped at +50). All lines share the same base cap.
+-- CONDEMN level (bonus capped at +20). All lines share the same base cap. (FP5 item 115 changed the bonus from +5 to +2.)
 function TrackSystem.getEffectiveLineMaxLevel(lineId: string, condemnLevel: number?): number
 	local line = balance.UPGRADE_LINES_BY_ID[lineId]
 	if line == nil then
 		return 0
 	end
 	local lv = math.max(0, math.floor(condemnLevel or 0))
-	local bonus = math.min(50, lv * balance.CONDEMN.TRACK_CAP_BONUS_PER_LEVEL)
+	-- FP5 item 115: +2 levels per CONDEMN level (total CONDEMN bonus capped).
+	local bonus = math.min(
+		balance.CONDEMN.TRACK_CAP_BONUS_CAP,
+		lv * balance.CONDEMN.TRACK_CAP_BONUS_PER_LEVEL
+	)
 	return line.maxLevel + bonus
 end
 
@@ -196,9 +210,22 @@ function TrackSystem.getTrackMaxSums(condemnLevel: number?): {
 end
 
 -- FP4 rows 39/40: normalize a specialization id ("" when unset/invalid).
+-- FP5 item 101: display names Battering/Interceptor are accepted as aliases
+-- for the canonical save ids juggernaut/afterburner (no profile migration).
+local SPECIALIZATION_ALIASES: { [string]: string } = {
+	battering = "juggernaut",
+	interceptor = "afterburner",
+}
+
 function TrackSystem.normalizeSpecializationId(id: string?): string
-	if type(id) == "string" and balance.SPECIALIZATIONS_BY_ID[id] ~= nil then
-		return id
+	if type(id) == "string" then
+		local alias = SPECIALIZATION_ALIASES[id]
+		if alias ~= nil then
+			return alias
+		end
+		if balance.SPECIALIZATIONS_BY_ID[id] ~= nil then
+			return id
+		end
 	end
 	return ""
 end
@@ -250,6 +277,245 @@ function TrackSystem.getUnlockedBehaviors(levels: TrackLevels): { [string]: bool
 		end
 	end
 	return unlocked
+end
+
+-- FP5 item 102: unlocked Cross-Track Synergies for a level table
+-- (both tracks of the pair at SYNERGY_MIN_EACH or higher).
+function TrackSystem.getUnlockedSynergies(levels: TrackLevels): { [string]: boolean }
+	local sums = TrackSystem.getTrackSums(levels)
+	local minEach = balance.BUILD.SYNERGY_MIN_EACH
+	local unlocked: { [string]: boolean } = {}
+	for _, def in balance.SYNERGIES do
+		local a = 0
+		local b = 0
+		if def.trackA == "engine" then
+			a = sums.engine
+		elseif def.trackA == "hull" then
+			a = sums.hull
+		elseif def.trackA == "warhead" then
+			a = sums.warhead
+		else
+			a = sums.guidance
+		end
+		if def.trackB == "engine" then
+			b = sums.engine
+		elseif def.trackB == "hull" then
+			b = sums.hull
+		elseif def.trackB == "warhead" then
+			b = sums.warhead
+		else
+			b = sums.guidance
+		end
+		if a >= minEach and b >= minEach then
+			unlocked[def.id] = true
+		end
+	end
+	return unlocked
+end
+
+function TrackSystem.getUnlockedSynergyDefs(levels: TrackLevels): { balance.SynergyDef }
+	local unlocked = TrackSystem.getUnlockedSynergies(levels)
+	local defs: { balance.SynergyDef } = {}
+	for _, def in balance.SYNERGIES do
+		if unlocked[def.id] then
+			table.insert(defs, def)
+		end
+	end
+	return defs
+end
+
+-- FP5 item 109: Build Archetype Label from the track distribution + active
+-- Core. Core identity wins; otherwise a dominant track names the build.
+function TrackSystem.buildArchetypeLabel(levels: TrackLevels, specializationId: string?): string
+	local specId = TrackSystem.normalizeSpecializationId(specializationId)
+	if specId == "marathon" then
+		return "Long-Haul Cruiser"
+	elseif specId == "juggernaut" then
+		return "Heavy Rammer"
+	elseif specId == "pinball" then
+		return "Pinball Striker"
+	elseif specId == "afterburner" then
+		return "Mach Interceptor"
+	end
+	local sums = TrackSystem.getTrackSums(TrackSystem.cloneLevels(levels))
+	local total = sums.engine + sums.hull + sums.warhead + sums.guidance
+	if total == 0 then
+		return "Cardboard Rookie"
+	end
+	local ordered = {
+		{ id = "engine", value = sums.engine },
+		{ id = "hull", value = sums.hull },
+		{ id = "warhead", value = sums.warhead },
+		{ id = "guidance", value = sums.guidance },
+	}
+	table.sort(ordered, function(a, b)
+		return a.value > b.value
+	end)
+	local top = ordered[1]
+	local second = ordered[2]
+	if top.value >= 15 and top.value >= second.value * 1.5 then
+		if top.id == "engine" then
+			return "Long-Haul Cruiser"
+		elseif top.id == "hull" then
+			return "Iron Bunker"
+		elseif top.id == "warhead" then
+			return "Heavy Rammer"
+		else
+			return "Slalom Artist"
+		end
+	end
+	return "All-Rounder"
+end
+
+-- FP5 item 121: Total Rocket Power score + Tier Rank badge (Hub pads,
+-- Podiums, Garage header). Pure function of levels/core/CONDEMN.
+function TrackSystem.totalPowerScore(
+	levels: TrackLevels,
+	specializationId: string?,
+	condemnLevel: number?
+): number
+	local stats = TrackSystem.computeStats(levels, specializationId, condemnLevel)
+	local behaviorCount = 0
+	for _, on in stats.behaviors do
+		if on then
+			behaviorCount += 1
+		end
+	end
+	local synergyCount = 0
+	for _, on in stats.synergies do
+		if on then
+			synergyCount += 1
+		end
+	end
+	local condemn = math.max(0, math.floor(condemnLevel or 0))
+	return stats.totalLevel + behaviorCount * 10 + synergyCount * 20 + condemn * 25
+end
+
+function TrackSystem.powerRankLabel(score: number): string
+	local s = if type(score) == "number" and score == score then math.max(0, score) else 0
+	if s >= 300 then
+		return "PRESTIGE"
+	elseif s >= 190 then
+		return "APEX"
+	elseif s >= 110 then
+		return "HEAVY"
+	elseif s >= 48 then
+		return "ALLOY"
+	elseif s >= 12 then
+		return "TIN"
+	end
+	return "SCRAP"
+end
+
+function TrackSystem.powerBadgeText(
+	levels: TrackLevels,
+	specializationId: string?,
+	condemnLevel: number?
+): string
+	local score = TrackSystem.totalPowerScore(levels, specializationId, condemnLevel)
+	return string.format(
+		"POWER %d \u{2022} %s",
+		math.floor(score),
+		TrackSystem.powerRankLabel(score)
+	)
+end
+
+-- FP5 item 120: per-level perceptible-delta audit. For every line and every
+-- reachable level (at the given CONDEMN cap), the line's primary stat must
+-- move by at least its display quantum, so no upgrade ever reads "+0".
+export type LevelDeltaAuditRow = {
+	lineId: string,
+	level: number,
+	delta: number,
+	perceptible: boolean,
+}
+
+local LEVEL_DELTA_EPSILON: { [string]: number } = {
+	tank_capacity = 1.0,
+	fuel_efficiency = 0.0005,
+	throttle_power = 1.0,
+	cell_potency = 0.0005,
+	max_integrity = 1.0,
+	flat_armor = 0.01,
+	heavy_plating = 0.0005,
+	shield_potency = 0.0005,
+	hull_regen = 0.0005,
+	mass_class = 0.01,
+	splash_radius = 0.01,
+	weak_point_mult = 0.001,
+	ricochet_mastery = 0.001,
+	penetration = 0.0005,
+	turn_rate = 0.01,
+	throttle_response = 0.001,
+	magnet_radius = 0.01,
+	air_brake = 0.001,
+}
+
+local function primaryStatValue(stats: RocketStats, lineId: string): number
+	if lineId == "tank_capacity" then
+		return stats.fuelCapacity
+	elseif lineId == "fuel_efficiency" then
+		return stats.fuelBurnMult
+	elseif lineId == "throttle_power" then
+		return stats.cruiseSpeed
+	elseif lineId == "cell_potency" then
+		return stats.cellPotencyMult
+	elseif lineId == "max_integrity" then
+		return stats.maxIntegrity
+	elseif lineId == "flat_armor" then
+		return stats.flatArmor
+	elseif lineId == "heavy_plating" then
+		return stats.heavyPlatingReduction
+	elseif lineId == "shield_potency" then
+		return stats.shieldPotencyMult
+	elseif lineId == "hull_regen" then
+		return stats.hullRegenPerSec
+	elseif lineId == "mass_class" then
+		return stats.massClass
+	elseif lineId == "splash_radius" then
+		return stats.splashRadius
+	elseif lineId == "weak_point_mult" then
+		return stats.weakPointBonus
+	elseif lineId == "ricochet_mastery" then
+		return stats.ricochetDamageMult
+	elseif lineId == "penetration" then
+		return stats.penetrationDampBonus
+	elseif lineId == "turn_rate" then
+		return stats.turnRate
+	elseif lineId == "throttle_response" then
+		return stats.throttleResponse
+	elseif lineId == "magnet_radius" then
+		return stats.magnetRadius
+	elseif lineId == "air_brake" then
+		return stats.airBrakeFuelCostMult
+	end
+	return 0
+end
+
+function TrackSystem.auditLevelDeltas(condemnLevel: number?): { LevelDeltaAuditRow }
+	local rows: { LevelDeltaAuditRow } = {}
+	for _, line in balance.UPGRADE_LINES do
+		local cap = TrackSystem.getEffectiveLineMaxLevel(line.id, condemnLevel)
+		local eps = LEVEL_DELTA_EPSILON[line.id] or 0.0005
+		for lvl = 1, cap do
+			local before = TrackSystem.defaultLevels()
+			before[line.id] = lvl - 1
+			local after = TrackSystem.defaultLevels()
+			after[line.id] = lvl
+			local beforeStats = TrackSystem.computeStats(before, nil, condemnLevel)
+			local afterStats = TrackSystem.computeStats(after, nil, condemnLevel)
+			local delta = math.abs(
+				primaryStatValue(afterStats, line.id) - primaryStatValue(beforeStats, line.id)
+			)
+			table.insert(rows, {
+				lineId = line.id,
+				level = lvl,
+				delta = delta,
+				perceptible = delta >= eps,
+			})
+		end
+	end
+	return rows
 end
 
 function TrackSystem.computeStats(
@@ -349,29 +615,67 @@ function TrackSystem.computeStats(
 		turnRate += 12
 	end
 
+	-- FP5 item 102: Cross-Track Synergy Badges (both tracks Lv10+). Slipstream
+	-- and Juggernaut act in RunCore; the four stat synergies apply here.
+	local synergies = TrackSystem.getUnlockedSynergies(clean)
+	if synergies.tough_tanks then
+		maxIntegrity *= 1.10
+	end
+	if synergies.hot_lance then
+		weakPointBonus += 0.10
+	end
+	if synergies.steel_weaver then
+		turnRate *= 1.10
+	end
+	if synergies.deadeye then
+		ricochetDamageMult *= 1.15
+	end
+
 	-- FP4 rows 39/40: exactly one active Specialization Core per loadout.
 	-- Each core boosts its build axis and taxes another stat (build
 	-- trade-off); bonuses never stack across cores because only one applies.
 	local specId = TrackSystem.normalizeSpecializationId(specializationId)
+	local updraftLiftMult = 1.0
+	local heavyHullCostMult = 1.0
+	local shrapnelRangeMult = 1.0
+	local airBrakeRegenMult = 1.0
+	local skyBonusMult = 1.0
+	local highBandBurnMult = 1.0
 	if specId == "marathon" then
 		fuelCapacity *= 1.20
 		cruiseSpeed *= 0.94
 		fuelBurnMult = math.min(1.0, fuelBurnMult * 1.08)
+		-- FP5 item 101: Marathon restores +20% on Fuel Cells, rides Updrafts
+		-- +15% stronger, and burns fuel slower in the deep bands.
+		cellPotencyMult *= 1.20
+		updraftLiftMult = 1.15
+		highBandBurnMult = balance.BUILD.MARATHON_HIGH_BAND_BURN_MULT
 	elseif specId == "juggernaut" then
 		massClass += 0.7
 		flatArmor += 2.5
 		cruiseSpeed *= 0.92
 		turnRate *= 0.90
+		-- FP5 item 101: Battering Core (Ram) shrugs off Stone/Steel, splashes
+		-- wider, and throws heavier forward shrapnel.
+		heavyHullCostMult = 0.70
+		splashRadius *= 1.35
+		shrapnelRangeMult = 1.5
 	elseif specId == "pinball" then
-		ricochetDamageMult *= 1.35
+		-- FP5 item 101: Pinball deals +50% Ricochet damage (banking window and
+		-- steering boosts are applied in RunCore/FlightMechanics).
+		ricochetDamageMult *= 1.50
 		ricochetMaxBounces += 2
 		massClass = math.max(0.8, massClass - 0.5)
 		splashRadius *= 0.5
 	elseif specId == "afterburner" then
-		cruiseSpeed *= 1.12
+		-- FP5 item 101: Interceptor Core (Speed): +20% top speed, Air-Brake
+		-- recharges 1.5x faster, Sky Rings pay +25%.
+		cruiseSpeed *= 1.20
 		throttleResponse *= 1.20
 		fuelBurnMult = math.min(1.0, fuelBurnMult * 1.15)
 		turnRate *= 0.92
+		airBrakeRegenMult = 1.5
+		skyBonusMult = 1.25
 	end
 
 	return {
@@ -398,6 +702,14 @@ function TrackSystem.computeStats(
 		airBrakeFuelCostMult = airBrakeFuelCostMult,
 		behaviors = behaviors,
 		specializationId = specId,
+		updraftLiftMult = updraftLiftMult,
+		heavyHullCostMult = heavyHullCostMult,
+		shrapnelRangeMult = shrapnelRangeMult,
+		airBrakeRegenMult = airBrakeRegenMult,
+		skyBonusMult = skyBonusMult,
+		highBandBurnMult = highBandBurnMult,
+		hullRegenCapPerSec = maxIntegrity * balance.BUILD.NANO_REGEN_MAX_FRACTION,
+		synergies = synergies,
 		condemnLevel = math.max(0, math.floor(condemnLevel or 0)),
 		trackSums = sums,
 		totalLevel = totalLevel,
@@ -427,14 +739,21 @@ end
 -- FP4 row 170: fitting thresholds are granular (every ~12-15 track levels
 -- bolts something new on) so Engine/Hull/Warhead/Guidance investment each
 -- visibly transforms the shared Garage/flight model early and often.
-function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
-	local clean = TrackSystem.cloneLevels(levels)
+function TrackSystem.computeMorph(levels: TrackLevels, condemnLevel: number?): MorphDescriptor
+	local clean = TrackSystem.cloneLevels(levels, condemnLevel)
 	local sums = TrackSystem.getTrackSums(clean)
 	local total = sums.engine + sums.hull + sums.warhead + sums.guidance
 
 	local chassisTier = TrackSystem.chassisTierForTotal(total)
+	-- FP5 item 114: Tier 5 Prestige/Apex trophy chassis after first CONDEMN.
+	local prestigeApex = math.max(0, math.floor(condemnLevel or 0)) >= 1
+	if prestigeApex then
+		chassisTier = 5
+	end
 	local chassisName = "Cardboard Bottle Rocket"
-	if chassisTier >= 4 then
+	if prestigeApex then
+		chassisName = "Prestige Apex Rocket"
+	elseif chassisTier >= 4 then
 		chassisName = "Apex Demolition ICBM"
 	elseif chassisTier == 3 then
 		chassisName = "Heavy Aero-Breaker"
@@ -446,6 +765,7 @@ function TrackSystem.computeMorph(levels: TrackLevels): MorphDescriptor
 
 	return {
 		chassisTier = chassisTier,
+		prestigeApex = prestigeApex,
 		chassisName = chassisName,
 		engineNozzleCount = 1 + math.min(3, math.floor(sums.engine / 15)),
 		engineTankScale = 1.0 + math.min(0.65, sums.engine * 0.008),

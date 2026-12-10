@@ -5,7 +5,7 @@
 
 local Version = {
 	MAJOR = 2,
-	MINOR = 3,
+	MINOR = 5,
 	PATCH = 0,
 }
 

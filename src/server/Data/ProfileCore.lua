@@ -59,6 +59,35 @@ local TRACK_LINE_IDS = {
 	"air_brake",
 }
 
+-- FP5 item 227: contract difficulty tiers by template id, mirroring
+-- balance.CONTRACTS.TEMPLATES (kept local like TRACK_LINE_IDS above).
+-- Repair stamps legacy unstamped contracts so the tier-span logic in
+-- MetaSystem treats saved contracts like freshly issued ones.
+local CONTRACT_TIER_BY_ID: { [string]: string } = {
+	glass = "easy",
+	shatter_glass_30 = "easy",
+	chain_3x = "medium",
+	use_updraft_2 = "stretch",
+	grab_fuel_6 = "easy",
+	grab_shield_4 = "easy",
+	break_wood_15 = "medium",
+	tanker_drops_2 = "medium",
+	detonate_explosives_2 = "medium",
+	ride_updraft_4 = "medium",
+	ricochets_3 = "medium",
+	crack_stone_10 = "medium",
+	destroy_depots_2 = "medium",
+	chain_5x = "stretch",
+	fly_distance_1500 = "stretch",
+	fly_distance_2500 = "stretch",
+	finish_race_1 = "stretch",
+	smash_cores_2 = "stretch",
+	smash_water_towers_3 = "stretch",
+	domino_collapses_2 = "stretch",
+	sky_rings_5 = "stretch",
+	demolish_structures_60 = "stretch",
+}
+
 -- FP4 rows 39/40: valid Rocket Specialization Core ids (empty = none).
 local SPECIALIZATION_IDS = {
 	marathon = true,
@@ -68,8 +97,17 @@ local SPECIALIZATION_IDS = {
 }
 
 local function normalizeSpecializationId(v: any): string
-	if type(v) == "string" and SPECIALIZATION_IDS[v] == true then
-		return v
+	if type(v) == "string" then
+		-- FP5 item 101: Battering/Interceptor display aliases for saved ids.
+		if v == "battering" then
+			return "juggernaut"
+		end
+		if v == "interceptor" then
+			return "afterburner"
+		end
+		if SPECIALIZATION_IDS[v] == true then
+			return v
+		end
 	end
 	return ""
 end
@@ -91,6 +129,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 55,
 			title = "Shatter 25 Glass Panels",
+			difficulty = "easy",
 		},
 		{
 			id = "chain_3x",
@@ -99,6 +138,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 70,
 			title = "Reach a 3x Destruction Chain",
+			difficulty = "medium",
 		},
 		{
 			id = "use_updraft_2",
@@ -107,6 +147,7 @@ local function defaultContracts(): { { [string]: any } }
 			progress = 0,
 			rewardRubble = 60,
 			title = "Ride 2 Thermal Updrafts",
+			difficulty = "stretch",
 		},
 	}
 end
@@ -140,6 +181,24 @@ function ProfileCore.defaultData(): ProfileData
 		EquippedShatterFX = "",
 		OwnedAudioFX = {},
 		EquippedAudioFX = "",
+		-- FP5 items 176-179: decal / wreck-style / launch-pad / gate-style slots.
+		OwnedDecals = {},
+		EquippedDecal = "",
+		OwnedWreckStyles = {},
+		EquippedWreckStyle = "",
+		OwnedLaunchPads = {},
+		EquippedLaunchPad = "",
+		OwnedGateStyles = {},
+		EquippedGateStyle = "",
+		-- FP5 item 186: Randomize-equipped toggle; item 199: wishlist pin.
+		RandomizeCosmetics = false,
+		WishlistItemId = "",
+		-- FP5 item 180: collection milestone claimed flags (collect_5/15/25).
+		CollectionMilestonesClaimed = {},
+		-- FP5 item 187: lifetime glass broken (Glass Breaker mastery metric).
+		LifetimeGlassBroken = 0,
+		-- FP5 item 194: VIP daily bonus chest claimed date (UTC).
+		VIPDailyBonusDate = "",
 		BestScore = 0,
 		BestDistance = 0,
 		BestSingleStructurePayout = 0,
@@ -155,6 +214,7 @@ function ProfileCore.defaultData(): ProfileData
 		HasCompletedFirstRun = false,
 		LifetimeRuns = 0,
 		LifetimeDamageDealt = 0,
+		LifetimeDistanceMeters = 0, -- FP5 item 155: Hall of Records total distance
 		LifetimePartsBroken = 0,
 		LifetimeRubbleEarned = 0,
 		RecentRunPayouts = {},
@@ -164,7 +224,42 @@ function ProfileCore.defaultData(): ProfileData
 		OwnsVIP = false,
 		OwnsExtraLoadouts = false,
 		ProcessedReceipts = {},
+		-- FP5 item 214: receipt idempotency ring buffer (ordered, capped).
+		ProcessedReceiptIds = {},
+		-- FP5 items 216/221: creator-code partner + condemn bundle claim.
+		SupportedCreator = "",
+		FirstCondemnBundleClaimed = false,
 		RedeemedCodes = {},
+		-- FP5 Section 10 retention fields (items 226-250).
+		ShowPBGhost = false,
+		PBGhostWaypoints = {},
+		PBGhostBestDistance = 0,
+		ThemeBestDistances = {},
+		LongestFiveXChainSeconds = 0,
+		Fastest1000mSplitSeconds = 0,
+		WeeklyMegaProgress = 0,
+		WeeklyMegaWeek = "",
+		WeeklyMegaClaimed = false,
+		CotDMedalsClaimed = {},
+		CotDStreakDays = 0,
+		CotDStreakLastDate = "",
+		CotDStreakBadgeAwarded = false,
+		CotDGoldEver = false,
+		LastSeenEpoch = 0,
+		LastSeenBestDistance = 0,
+		FriendBeatNotifiedBest = 0,
+		FriendBeatNotifiedUserId = 0,
+		PendingFriendBeatToast = "",
+		WhatsNewSeenVersion = "",
+		GroupPerkClaimed = false,
+		LikeGoalReached = false,
+		LikeGoalCount = 0,
+		AwardedBadges = {},
+		FrenzyHeroEarned = false,
+		FirstUpgradeBought = false,
+		TriedRace = false,
+		TriedDailyCourse = false,
+		FirstSeenDate = "",
 		-- v2.3 retention & contracts fields (Rows 87, 88, 236, 237)
 		DailyLoginStreak = 0,
 		LastDailyLoginDate = "",
@@ -174,6 +269,10 @@ function ProfileCore.defaultData(): ProfileData
 		LifetimeCoresDestroyed = 0,
 		RacesWon = 0,
 		RacesFinished = 0,
+		-- FP5 items 141/148: Race Rating (Bronze 1000 start) + weekly wins.
+		RaceRating = 1000,
+		WeeklyRaceWins = 0,
+		WeeklyRaceWinsWeek = "",
 		RaceStreakCount = 0,
 		LastRaceLobbyKey = "",
 		UnlockedMilestones = {},
@@ -217,7 +316,9 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 
 	-- Clamp numeric invariants
 	data.Rubble = math.max(0, math.floor(data.Rubble))
-	data.CondemnLevel = math.max(0, math.floor(data.CondemnLevel))
+	-- FP5 item 333: clamp to the 10-aura ladder so a tampered save can
+	-- never mint an unbounded multiplier or track cap.
+	data.CondemnLevel = math.clamp(math.floor(data.CondemnLevel), 0, 10)
 	data.CondemnMultiplier = 1 + data.CondemnLevel * 0.25
 	data.BestScore = math.max(0, math.floor(data.BestScore))
 	data.BestDistance = math.max(0, data.BestDistance)
@@ -226,6 +327,10 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.CotDBestDistance = math.max(0, data.CotDBestDistance)
 	data.LifetimeRuns = math.max(0, math.floor(data.LifetimeRuns))
 	data.LifetimeDamageDealt = math.max(0, math.floor(data.LifetimeDamageDealt))
+	if not isFinite(data.LifetimeDistanceMeters) then
+		data.LifetimeDistanceMeters = 0
+	end
+	data.LifetimeDistanceMeters = math.max(0, math.floor(data.LifetimeDistanceMeters))
 	data.LifetimePartsBroken = math.max(0, math.floor(data.LifetimePartsBroken))
 	data.LifetimeRubbleEarned = math.max(0, math.floor(data.LifetimeRubbleEarned))
 	data.ContractsCompleted = math.max(0, math.floor(data.ContractsCompleted))
@@ -236,9 +341,119 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
 	data.RacesFinished = math.max(0, math.floor(data.RacesFinished))
+	data.RaceRating = math.clamp(
+		if isFinite(data.RaceRating) then math.floor(data.RaceRating) else 1000,
+		100,
+		3000
+	)
+	data.WeeklyRaceWins = math.max(0, math.floor(data.WeeklyRaceWins))
+	if type(data.WeeklyRaceWinsWeek) ~= "string" then
+		data.WeeklyRaceWinsWeek = ""
+	end
 	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
 	data.LifetimeBestChainMultiplier =
 		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
+	-- FP5 Section 10 fields survive repair sanitized (bounded sizes).
+	data.ShowPBGhost = data.ShowPBGhost == true
+	data.PBGhostBestDistance = math.max(0, math.floor(data.PBGhostBestDistance))
+	if type(data.PBGhostWaypoints) ~= "table" then
+		data.PBGhostWaypoints = {}
+	else
+		local cleanGhost: { any } = {}
+		for _, wp in data.PBGhostWaypoints do
+			if
+				type(wp) == "table"
+				and isFinite(wp.t)
+				and isFinite(wp.x)
+				and isFinite(wp.y)
+				and isFinite(wp.z)
+			then
+				table.insert(cleanGhost, { t = wp.t, x = wp.x, y = wp.y, z = wp.z })
+			end
+			if #cleanGhost >= 600 then
+				break
+			end
+		end
+		data.PBGhostWaypoints = cleanGhost
+	end
+	if type(data.ThemeBestDistances) ~= "table" then
+		data.ThemeBestDistances = {}
+	else
+		local cleanThemes: { [string]: number } = {}
+		for themeId, dist in data.ThemeBestDistances do
+			if type(themeId) == "string" and isFinite(dist) then
+				cleanThemes[themeId] = math.max(0, math.floor(dist))
+			end
+		end
+		data.ThemeBestDistances = cleanThemes
+	end
+	data.LongestFiveXChainSeconds = math.max(0, data.LongestFiveXChainSeconds)
+	data.Fastest1000mSplitSeconds = math.max(0, data.Fastest1000mSplitSeconds)
+	data.WeeklyMegaProgress = math.max(0, math.floor(data.WeeklyMegaProgress))
+	if type(data.WeeklyMegaWeek) ~= "string" then
+		data.WeeklyMegaWeek = ""
+	end
+	data.WeeklyMegaClaimed = data.WeeklyMegaClaimed == true
+	if type(data.CotDMedalsClaimed) ~= "table" then
+		data.CotDMedalsClaimed = {}
+	else
+		local cleanMedals: { [string]: boolean } = {}
+		for medalId, claimed in data.CotDMedalsClaimed do
+			if type(medalId) == "string" and claimed == true then
+				cleanMedals[medalId] = true
+			end
+		end
+		data.CotDMedalsClaimed = cleanMedals
+	end
+	data.CotDStreakDays = math.clamp(math.floor(data.CotDStreakDays), 0, 366)
+	if type(data.CotDStreakLastDate) ~= "string" then
+		data.CotDStreakLastDate = ""
+	end
+	data.CotDStreakBadgeAwarded = data.CotDStreakBadgeAwarded == true
+	data.CotDGoldEver = data.CotDGoldEver == true
+	data.LastSeenEpoch = math.max(0, math.floor(data.LastSeenEpoch))
+	data.LastSeenBestDistance = math.max(0, math.floor(data.LastSeenBestDistance))
+	data.FriendBeatNotifiedBest = math.max(0, math.floor(data.FriendBeatNotifiedBest))
+	data.FriendBeatNotifiedUserId = math.floor(data.FriendBeatNotifiedUserId)
+	if type(data.PendingFriendBeatToast) ~= "string" then
+		data.PendingFriendBeatToast = ""
+	end
+	if type(data.WhatsNewSeenVersion) ~= "string" then
+		data.WhatsNewSeenVersion = ""
+	end
+	data.GroupPerkClaimed = data.GroupPerkClaimed == true
+	data.LikeGoalReached = data.LikeGoalReached == true
+	data.LikeGoalCount = math.max(0, math.floor(data.LikeGoalCount))
+	if type(data.AwardedBadges) ~= "table" then
+		data.AwardedBadges = {}
+	else
+		local cleanBadges: { [string]: boolean } = {}
+		for badgeKey, awarded in data.AwardedBadges do
+			if type(badgeKey) == "string" and awarded == true then
+				cleanBadges[badgeKey] = true
+			end
+		end
+		data.AwardedBadges = cleanBadges
+	end
+	data.FrenzyHeroEarned = data.FrenzyHeroEarned == true
+	data.FirstUpgradeBought = data.FirstUpgradeBought == true
+	data.TriedRace = data.TriedRace == true
+	data.TriedDailyCourse = data.TriedDailyCourse == true
+	if type(data.FirstSeenDate) ~= "string" then
+		data.FirstSeenDate = ""
+	end
+	-- FP5 items 176-199: new cosmetic fields survive repair sanitized.
+	data.LifetimeGlassBroken = math.max(0, math.floor(data.LifetimeGlassBroken))
+	data.RandomizeCosmetics = data.RandomizeCosmetics == true
+	if type(data.WishlistItemId) ~= "string" then
+		data.WishlistItemId = ""
+	end
+	if type(data.VIPDailyBonusDate) ~= "string" then
+		data.VIPDailyBonusDate = ""
+	end
+	if type(data.CollectionMilestonesClaimed) ~= "table" then
+		data.CollectionMilestonesClaimed = {}
+	end
 	if type(data.CosmeticTrialDate) ~= "string" then
 		data.CosmeticTrialDate = ""
 	end
@@ -255,6 +470,10 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 				or slot == "trail"
 				or slot == "shatter_fx"
 				or slot == "audio_fx"
+				or slot == "decal"
+				or slot == "wreck_fx"
+				or slot == "launch_pad"
+				or slot == "gate_style"
 			if validSlot and type(cid) == "string" and cid ~= "" and type(itemId) == "string" then
 				clean = {
 					itemId = itemId,
@@ -275,9 +494,9 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 		data.ActiveCosmeticTrial = clean
 	end
 
-	-- FP4 row 41: effective per-line cap = 20 + 5 per CONDEMN level (bonus
-	-- capped at +50, mirroring TrackSystem.getEffectiveLineMaxLevel).
-	local effectiveLineCap = 20 + math.min(50, math.max(0, math.floor(data.CondemnLevel)) * 5)
+	-- FP4 row 41: effective per-line cap = 20 + 2 per CONDEMN level (bonus
+	-- capped at +20, mirroring TrackSystem.getEffectiveLineMaxLevel (FP5 item 115: +2 per CONDEMN)).
+	local effectiveLineCap = 20 + math.min(20, math.max(0, math.floor(data.CondemnLevel)) * 2) -- FP5 item 115: +2 per CONDEMN, capped +20
 
 	-- Repair TrackLevels
 	local repairedTracks = defaultTrackLevels()
@@ -298,7 +517,12 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 			{ name = "Loadout 2", levels = defaultTrackLevels(), specializationId = "" },
 		}
 	end
-	-- FP4 rows 30/40: clamp every loadout's levels to 0..20 and normalize
+	-- FP5 item 333: a tampered save can never smuggle extra loadout slots
+	-- past the 2-free/+4-pass ceiling (6 total); active index clamps below.
+	while #data.BuildLoadouts > 6 do
+		table.remove(data.BuildLoadouts)
+	end
+	-- FP4 rows 30/40: clamp every loadout levels to 0..20 and normalize
 	-- its specialization core (exactly one active core per loadout).
 	for idx, lo in data.BuildLoadouts do
 		if type(lo) == "table" then
@@ -339,6 +563,71 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	if type(data.ActiveContracts) ~= "table" or #data.ActiveContracts < 3 then
 		data.ActiveContracts = defaultContracts()
 	end
+	-- FP5 item 227: stamp legacy unstamped contracts from the tier map.
+	for _, c in data.ActiveContracts do
+		if type(c) == "table" and type(c.id) == "string" then
+			-- FP5 item 333: NaN/huge contract numbers repair to sane bounds
+			-- without wiping the rest of a valid save.
+			if type(c.progress) == "number" and isFinite(c.progress) then
+				c.progress = math.clamp(math.floor(c.progress), 0, 1000000)
+			else
+				c.progress = 0
+			end
+			if type(c.target) == "number" and isFinite(c.target) and c.target > 0 then
+				c.target = math.clamp(math.floor(c.target), 1, 1000000)
+			end
+			if type(c.rewardRubble) == "number" and isFinite(c.rewardRubble) then
+				c.rewardRubble = math.clamp(math.floor(c.rewardRubble), 0, 10000000)
+			end
+			if type(c.difficulty) ~= "string" or c.difficulty == "" then
+				local tier227 = CONTRACT_TIER_BY_ID[c.id]
+				if tier227 ~= nil then
+					c.difficulty = tier227
+				end
+			end
+		end
+	end
+
+	-- FP5 item 214: repair the receipt ring (strings only, deduped, capped
+	-- at 64) and rebuild the legacy dict from it so storage stays bounded.
+	do
+		local ring: { string } = {}
+		local seen: { [string]: boolean } = {}
+		if type(data.ProcessedReceiptIds) == "table" then
+			for _, rid in data.ProcessedReceiptIds do
+				if type(rid) == "string" and rid ~= "" and not seen[rid] then
+					seen[rid] = true
+					table.insert(ring, rid)
+				end
+			end
+		end
+		if type(data.ProcessedReceipts) == "table" then
+			local legacy: { string } = {}
+			for ridKey in data.ProcessedReceipts do
+				if type(ridKey) == "string" and not seen[ridKey] then
+					table.insert(legacy, ridKey)
+				end
+			end
+			table.sort(legacy)
+			for _, rid in legacy do
+				seen[rid] = true
+				table.insert(ring, rid)
+			end
+		end
+		while #ring > 64 do
+			table.remove(ring, 1)
+		end
+		data.ProcessedReceiptIds = ring
+		local rebuilt: { [string]: boolean } = {}
+		for _, rid in ring do
+			rebuilt[rid] = true
+		end
+		data.ProcessedReceipts = rebuilt
+	end
+	if type(data.SupportedCreator) ~= "string" then
+		data.SupportedCreator = ""
+	end
+	data.FirstCondemnBundleClaimed = data.FirstCondemnBundleClaimed == true
 
 	-- Repair RecentRunPayouts (keep last 10 finite non-negative numbers)
 	local cleanRecent: { number } = {}
@@ -609,21 +898,28 @@ end
 -- Lune-testable. Studio dev-test sessions write to the DevTest stores;
 -- the published place keeps the live names. Execution of the wipe itself
 -- stays in ProfileStore.executeDevDataWipe (guarded; never auto-called).
+-- FP5 item 334: live stores carry the clean v1_live_ prefix so every
+-- dev/SelfTest profile written under the pre-prefix names ("PlayerData")
+-- is 100% isolated from live launch leaderboards at the Public flip.
+ProfileCore.LIVE_STORE_PREFIX = "v1_live_"
+
 function ProfileCore.profileStoreName(isStudio: boolean): string
-	return if isStudio then "PlayerData_DevTest" else "PlayerData"
+	return if isStudio then "PlayerData_DevTest" else "v1_live_PlayerData"
 end
 
 function ProfileCore.leaderboardStoreName(storeName: string, isStudio: boolean): string
-	return if isStudio then "DevTest_" .. storeName else storeName
+	return if isStudio then "DevTest_" .. storeName else "v1_live_" .. storeName
 end
 
 -- Ordered leaderboard stores the Public-flip wipe clears for the listed
 -- dev-tester userIds (day/week-keyed names built from the flip date/week).
 function ProfileCore.orderedWipeStoreNames(utcDate: string, utcWeekKey: string): { string }
+	-- FP5 item 334: wipe targets are the v1_live_-prefixed live names.
 	return {
-		"RaceWinsAllTime",
-		"CotD_" .. utcDate,
-		"WeeklyDist_" .. utcWeekKey,
+		"v1_live_RaceWinsAllTime",
+		"v1_live_CotD_" .. utcDate,
+		"v1_live_WeeklyDist_" .. utcWeekKey,
+		"v1_live_WeeklyRaceWins_" .. utcWeekKey,
 	}
 end
 
@@ -633,8 +929,9 @@ function ProfileCore.segregationOk(isStudio: boolean): boolean
 			and ProfileCore.leaderboardStoreName("CotD_2026-12-09", true)
 				== "DevTest_CotD_2026-12-09"
 	end
-	return ProfileCore.profileStoreName(false) == "PlayerData"
-		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false) == "CotD_2026-12-09"
+	return ProfileCore.profileStoreName(false) == "v1_live_PlayerData"
+		and ProfileCore.leaderboardStoreName("CotD_2026-12-09", false)
+			== "v1_live_CotD_2026-12-09"
 end
 
 function ProfileCore.retryDelay(attempt: number, random01: number): number
