@@ -149,7 +149,7 @@ return {
 			for slot, _ in CosmeticShop.PRICE_BANDS do
 				for _, item in CosmeticShop.cosmeticsInSlot(slot) do
 					assertTrue(CosmeticShop.priceInSweetSpot(item), "price in band: " .. item.id)
-					assertEq(item.productId, 0, "productId placeholder: " .. item.id)
+					assertTrue(item.productId > 0, "real productId: " .. item.id)
 					assertEq(item.grantsPower, false, "zero power: " .. item.id)
 					local rarity = CosmeticShop.rarityForItem(item)
 					tiersSeen[rarity.id] = true

@@ -165,7 +165,7 @@ return {
 					ped.priceRobux,
 					"pedestal price matches catalog for " .. ped.itemId
 				)
-				assertEq(item.productId, 0, "no invented product IDs on pedestals")
+				assertTrue(item.productId > 0, "real product IDs on pedestals")
 			end
 			local src = readSrc("src/server/HubBuilder.lua")
 			contains(src, "PedestalGlassDome", "glass domes top the pedestal columns")

@@ -476,7 +476,7 @@ return {
 			T(res ~= nil and res.offerFirstCondemnBundle == true, "bundle offered right after Lv1")
 			for _id, item in balance.MONETIZATION do
 				T(item.grantsPower == false, "no item grants power: " .. _id)
-				T(item.productId == 0, "no invented product id: " .. _id)
+				T(item.productId > 0, "real product id wired: " .. _id)
 			end
 		end,
 	},
