@@ -333,12 +333,12 @@ return {
 			)
 			assertEq(
 				HubLayout.condemnButtonLabel(false, 0.43),
-				"🔒 CONDEMN 43%",
+				"🔒 PRESTIGE 43%",
 				"locked condemn shows % fill"
 			)
 			assertEq(
 				HubLayout.condemnButtonLabel(true, 1),
-				"★ CONDEMN READY!",
+				"★ PRESTIGE READY! +25% RBL",
 				"ready condemn pops gold"
 			)
 			local hub = readSrc("src/client/ui/HubSurface.lua")

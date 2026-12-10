@@ -14,6 +14,7 @@ local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local EffectsController = require(script.Parent.EffectsController)
 local AudioController = require(script.Parent.AudioController)
@@ -26,6 +27,7 @@ local UiTheme = require(script.Parent.ui.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 local Workspace = game:GetService("Workspace")
 
 local HudController = {}
@@ -62,6 +64,10 @@ local onMusicMuteToggle: (() -> boolean)? = nil
 local onSfxMuteToggle: (() -> boolean)? = nil
 local settingsBackdropRef: Frame? = nil
 local sensitivityLevel = "MEDIUM"
+-- FP5 items 307-309: accessibility toggle state (Settings page 2).
+local leftHandedNow = false
+local colorblindNow = false
+local reduceShakeNow = false
 local currentIsRace = false
 -- Forward-declared: assigned in init() once the settings modal exists.
 local setSettingsOpen: (boolean) -> () = function(_open: boolean) end
@@ -202,7 +208,10 @@ function HudController.init()
 	local screen = Instance.new("ScreenGui")
 	screen.Name = "DemolitionDayHUD"
 	screen.ResetOnSpawn = false
-	screen.IgnoreGuiInset = true
+	-- FP5 item 313: gameplay HUD respects CoreUISafeInsets (notches and
+	-- the home bar); full-bleed blur backdrops stay scale-1 inside it.
+	screen.IgnoreGuiInset = false
+	screen.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	screenGuiRef = screen
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = playerGui
@@ -300,17 +309,39 @@ function HudController.init()
 	UiTheme.styleCard(settingsPopover, C.CYAN, 12, 2)
 	settingsPopoverRef = settingsPopover
 
-	local popLayout = Instance.new("UIListLayout")
-	popLayout.Padding = UDim.new(0, 8)
-	popLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	popLayout.Parent = settingsPopover
-	UiTheme.addPadding(settingsPopover, 6, 10, 6, 10)
+	-- FP5 item 313: three pages share one modal (main / accessibility /
+	-- help) so the card never outgrows small landscape phones.
+	local function makeSettingsPage(pageName: string, visibleNow: boolean): Frame
+		local page = Instance.new("Frame")
+		page.Name = pageName
+		page.Position = UDim2.fromOffset(10, 26)
+		page.Size = UDim2.new(1, -20, 1, -36)
+		page.BackgroundTransparency = 1
+		page.Visible = visibleNow
+		page.ZIndex = 29
+		page.Parent = settingsPopover
+		local pageLayout = Instance.new("UIListLayout")
+		pageLayout.Padding = UDim.new(0, 8)
+		pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		pageLayout.Parent = page
+		return page
+	end
+
+	local mainSettingsPage = makeSettingsPage("SettingsMainPage", true)
+	local accessSettingsPage = makeSettingsPage("SettingsAccessPage", false)
+	local helpSettingsPage = makeSettingsPage("SettingsHelpPage", false)
+
+	local function setSettingsPage(pageName: string)
+		mainSettingsPage.Visible = pageName == "main"
+		accessSettingsPage.Visible = pageName == "access"
+		helpSettingsPage.Visible = pageName == "help"
+	end
 
 	-- Row 95: in races the run cannot pause, so say so instead of lying.
 	local settingsWarning = Instance.new("TextLabel")
 	settingsWarning.Name = "SettingsRaceWarning"
-	settingsWarning.LayoutOrder = 0
-	settingsWarning.Size = UDim2.new(1, 0, 0, UiLayout.SETTINGS_WARNING_HEIGHT)
+	settingsWarning.Position = UDim2.fromOffset(10, 6)
+	settingsWarning.Size = UDim2.new(1, -20, 0, UiLayout.SETTINGS_WARNING_HEIGHT)
 	settingsWarning.BackgroundTransparency = 1
 	settingsWarning.Font = UiTheme.FONT_BOLD
 	settingsWarning.Text = ""
@@ -325,18 +356,20 @@ function HudController.init()
 		name: string,
 		order: number,
 		initialText: string,
-		onClick: (TextButton) -> ()
+		onClick: (TextButton) -> (),
+		parentFrame: Frame
 	): TextButton
 		local btn = Instance.new("TextButton")
 		btn.Name = name
 		btn.LayoutOrder = order
 		btn.Size = UDim2.new(1, 0, 0, 38)
 		btn.Font = UiTheme.FONT_DISPLAY
-		btn.Text = initialText
+		-- FP5 item 315: crisp glyph beside every option for fast scanning.
+		btn.Text = Ftue.settingsIcon(name) .. " " .. initialText
 		btn.TextColor3 = C.TEXT_WHITE
-		btn.TextSize = 13
+		btn.TextSize = 14 -- FP5 item 323: body text floor
 		btn.ZIndex = 29
-		btn.Parent = settingsPopover
+		btn.Parent = parentFrame
 		UiTheme.styleButton(btn, C.CARD_ROW, C.BORDER_SUBTLE, 8)
 		btn.Activated:Connect(function()
 			onClick(btn)
@@ -347,36 +380,37 @@ function HudController.init()
 	makeSettingToggle("MusicToggle", 1, "MUSIC: ON", function(btn)
 		if onMusicMuteToggle ~= nil then
 			local muted = onMusicMuteToggle()
-			btn.Text = if muted then "MUSIC: OFF" else "MUSIC: ON"
+			btn.Text = Ftue.settingsToggleText("MusicToggle", "MUSIC", not muted)
 			btn.BackgroundColor3 = if muted then C.CARD_DARK else C.GREEN_DARK
 		end
-	end)
+	end, mainSettingsPage)
 
 	-- Row 116: SFX ON/OFF, fully separate from MUSIC above.
 	makeSettingToggle("SfxToggle", 2, "SFX: ON", function(btn)
 		if onSfxMuteToggle ~= nil then
 			local muted = onSfxMuteToggle()
-			btn.Text = if muted then "SFX: OFF" else "SFX: ON"
+			btn.Text = Ftue.settingsToggleText("SfxToggle", "SFX", not muted)
 			btn.BackgroundColor3 = if muted then C.CARD_DARK else C.GREEN_DARK
 		end
-	end)
+	end, mainSettingsPage)
 
 	makeSettingToggle("InvertYToggle", 3, "INVERT-Y: OFF", function(btn)
 		local nextVal = not FlightController.getInvertY()
 		FlightController.setInvertY(nextVal)
-		btn.Text = if nextVal then "INVERT-Y: ON" else "INVERT-Y: OFF"
+		btn.Text = Ftue.settingsToggleText("InvertYToggle", "INVERT-Y", nextVal)
 		btn.BackgroundColor3 = if nextVal then C.ORANGE_DARK else C.CARD_ROW
-	end)
+	end, mainSettingsPage)
 
 	makeSettingToggle("GraphicsQualityToggle", 4, "GRAPHICS: HIGH", function(btn)
 		lowGraphicsMode = not lowGraphicsMode
 		Lighting.GlobalShadows = not lowGraphicsMode
-		btn.Text = if lowGraphicsMode then "GRAPHICS: LOW" else "GRAPHICS: HIGH"
+		btn.Text = Ftue.settingsIcon("GraphicsQualityToggle")
+			.. (if lowGraphicsMode then " GRAPHICS: LOW" else " GRAPHICS: HIGH")
 		btn.BackgroundColor3 = if lowGraphicsMode then C.CYAN_DARK else C.CARD_ROW
 		if onGraphicsToggleCb ~= nil then
 			onGraphicsToggleCb(lowGraphicsMode)
 		end
-	end)
+	end, mainSettingsPage)
 
 	-- Row 117: thumbstick sensitivity Low / Medium / High.
 	makeSettingToggle(
@@ -386,41 +420,119 @@ function HudController.init()
 		function(btn)
 			sensitivityLevel = UiLayout.nextSensitivityLevel(sensitivityLevel)
 			FlightController.setSteerSensitivity(sensitivityLevel)
-			btn.Text = UiLayout.sensitivityButtonText(sensitivityLevel)
+			btn.Text = Ftue.settingsIcon("SensitivityToggle")
+				.. " "
+				.. UiLayout.sensitivityButtonText(sensitivityLevel)
 			btn.BackgroundColor3 = if sensitivityLevel == "MEDIUM"
 				then C.CARD_ROW
 				else C.ORANGE_DARK
-		end
+		end,
+		mainSettingsPage
 	)
 
 	-- v2.3 Row 122: Minimal HUD opacity toggle
 	makeSettingToggle("MinimalHudToggle", 6, "MINIMAL HUD: OFF", function(btn)
 		minimalHudMode = not minimalHudMode
-		btn.Text = if minimalHudMode then "MINIMAL HUD: ON" else "MINIMAL HUD: OFF"
+		btn.Text = Ftue.settingsToggleText("MinimalHudToggle", "MINIMAL HUD", minimalHudMode)
 		btn.BackgroundColor3 = if minimalHudMode then C.CYAN_DARK else C.CARD_ROW
 		if runHud ~= nil then
 			runHud.setMinimalMode(minimalHudMode)
 		end
-	end)
+	end, mainSettingsPage)
 
 	-- FP5 item 294: HAPTICS ON/OFF for every motor pulse.
 	makeSettingToggle("HapticsToggle", 7, "HAPTICS: ON", function(btn)
 		local nextVal = not FlightController.getHapticsEnabled()
 		FlightController.setHapticsEnabled(nextVal)
-		btn.Text = if nextVal then "HAPTICS: ON" else "HAPTICS: OFF"
+		btn.Text = Ftue.settingsToggleText("HapticsToggle", "HAPTICS", nextVal)
 		btn.BackgroundColor3 = if nextVal then C.CYAN_DARK else C.CARD_ROW
-	end)
+	end, mainSettingsPage)
+
+	-- FP5 items 307-309/313: door to the accessibility page.
+	makeSettingToggle("AccessibilityPageButton", 8, "ACCESSIBILITY ›", function(_btn)
+		setSettingsPage("access")
+	end, mainSettingsPage)
 
 	-- v2.3 Row 124: Abort Run button (visible only during active flight)
-	local abortBtn = makeSettingToggle("AbortRunButton", 8, "ABORT RUN → HUB", function()
+	local abortBtn = makeSettingToggle("AbortRunButton", 9, "ABORT RUN → HUB", function()
 		setSettingsOpen(false)
 		if onAbortRunCb ~= nil then
 			onAbortRunCb()
 		end
-	end)
+	end, mainSettingsPage)
 	abortBtn.BackgroundColor3 = C.RED_DARK
 	abortBtn.Visible = false
 	abortRunBtnRef = abortBtn
+
+	-- Accessibility page (items 307/308/309 + door to Help).
+	makeSettingToggle("LeftHandedToggle", 1, "LEFT-HANDED: OFF", function(btn)
+		leftHandedNow = not leftHandedNow
+		if runHud ~= nil then
+			runHud.setLeftHandedMode(leftHandedNow)
+		end
+		btn.Text = Ftue.settingsToggleText("LeftHandedToggle", "LEFT-HANDED", leftHandedNow)
+		btn.BackgroundColor3 = if leftHandedNow then C.CYAN_DARK else C.CARD_ROW
+	end, accessSettingsPage)
+
+	makeSettingToggle("ColorblindToggle", 2, "COLORBLIND-SAFE: OFF", function(btn)
+		colorblindNow = not colorblindNow
+		EffectsController.setColorblindSafeMode(colorblindNow)
+		btn.Text = Ftue.settingsToggleText("ColorblindToggle", "COLORBLIND-SAFE", colorblindNow)
+		btn.BackgroundColor3 = if colorblindNow then C.CYAN_DARK else C.CARD_ROW
+	end, accessSettingsPage)
+
+	makeSettingToggle("ReduceShakeToggle", 3, "REDUCE SHAKE: OFF", function(btn)
+		reduceShakeNow = not reduceShakeNow
+		FlightController.setReduceShakeEnabled(reduceShakeNow)
+		if runHud ~= nil then
+			runHud.setReduceFlashes(reduceShakeNow)
+		end
+		btn.Text = Ftue.settingsToggleText("ReduceShakeToggle", "REDUCE SHAKE", reduceShakeNow)
+		btn.BackgroundColor3 = if reduceShakeNow then C.CYAN_DARK else C.CARD_ROW
+	end, accessSettingsPage)
+
+	makeSettingToggle("HelpControlsButton", 4, "HELP / CONTROLS", function(_btn)
+		setSettingsPage("help")
+	end, accessSettingsPage)
+
+	makeSettingToggle("AccessBackButton", 5, "BACK", function(_btn)
+		setSettingsPage("main")
+	end, accessSettingsPage)
+
+	-- FP5 item 321: one-page HELP / CONTROLS diagram (Ftue data, no walls).
+	local helpOrder = 0
+	local function makeHelpLabel(text: string, color: Color3, sizePx: number, weight: number)
+		helpOrder += 1
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "HelpLine_" .. tostring(helpOrder)
+		lbl.LayoutOrder = helpOrder
+		lbl.Size = UDim2.new(1, 0, 0, weight)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = UiTheme.FONT_BOLD
+		lbl.Text = text
+		lbl.TextColor3 = color
+		lbl.TextSize = sizePx
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 29
+		lbl.Parent = helpSettingsPage
+		return lbl
+	end
+	makeHelpLabel("HELP / CONTROLS", C.GOLD, 16, 24)
+	for _, section in Ftue.controlsDiagram() do
+		makeHelpLabel(section.platform, C.CYAN, 14, 20)
+		for _, line in section.lines do
+			makeHelpLabel("• " .. line, C.TEXT_WHITE, 14, 18)
+		end
+	end
+
+	local helpLayout = helpSettingsPage:FindFirstChildOfClass("UIListLayout")
+	if helpLayout ~= nil then
+		helpLayout.Padding = UDim.new(0, 2)
+	end
+
+	makeSettingToggle("HelpBackButton", 99, "BACK", function(_btn)
+		setSettingsPage("access")
+	end, helpSettingsPage)
 
 	setSettingsOpen = function(open: boolean)
 		if settingsPopoverRef ~= nil then
@@ -430,6 +542,7 @@ function HudController.init()
 			settingsBackdropRef.Visible = open
 		end
 		if open then
+			setSettingsPage("main")
 			settingsWarning.Visible = currentIsRace
 			settingsWarning.Text = UiLayout.settingsRaceWarning(currentIsRace)
 		end
@@ -484,6 +597,49 @@ function HudController.init()
 		false,
 		Enum.KeyCode.Escape,
 		Enum.KeyCode.ButtonB
+	)
+
+	-- FP5 items 310/311: R / gamepad-A Fly Again, G Garage, Tab closes top modal.
+	ContextActionService:BindAction(
+		"DemolitionFlyAgainKey",
+		function(_actionName: string, inputState: Enum.UserInputState, _inputObject: InputObject)
+			if inputState == Enum.UserInputState.Begin and isRunEndVisible and runEnd ~= nil then
+				isRunEndVisible = false
+				runEnd.flyAgain()
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end,
+		false,
+		Enum.KeyCode.R,
+		Enum.KeyCode.ButtonA
+	)
+	ContextActionService:BindAction(
+		"DemolitionGarageKey",
+		function(_actionName: string, inputState: Enum.UserInputState, _inputObject: InputObject)
+			if
+				inputState == Enum.UserInputState.Begin
+				and not isFlying
+				and UserInputService:GetFocusedTextBox() == nil
+			then
+				HudController.openGarage()
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end,
+		false,
+		Enum.KeyCode.G
+	)
+	ContextActionService:BindAction(
+		"DemolitionTabClose",
+		function(_actionName: string, inputState: Enum.UserInputState, _inputObject: InputObject)
+			if inputState == Enum.UserInputState.Begin and handleBackNav() then
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end,
+		false,
+		Enum.KeyCode.Tab
 	)
 
 	-- Surface 1: Flight Run HUD + Phone Touch Controls
@@ -799,6 +955,14 @@ function HudController.init()
 			startRunEv:FireServer({ isCotD = false })
 		end,
 		onLaunchCotD = function(loanerSpecializationId: string?)
+			-- FP5 item 322: brand-new pilots stay on the teaching stretch.
+			local profNow = if latestState ~= nil and type(latestState.profile) == "table"
+				then latestState.profile
+				else {}
+			if not Ftue.modeUnlocked(profNow) then
+				HudController.showServerCallout(Ftue.FIRST_RUN_UNLOCK_TOOLTIP)
+				return
+			end
 			testFlightReturnToGarage = false
 			setSettingsOpen(false)
 			startRunEv:FireServer({
@@ -1113,6 +1277,14 @@ function HudController.init()
 			raceKind: string?,
 			loanerSpecializationId: string?
 		)
+			-- FP5 item 322: races unlock after the first completed run.
+			local profRace = if latestState ~= nil and type(latestState.profile) == "table"
+				then latestState.profile
+				else {}
+			if not Ftue.modeUnlocked(profRace) then
+				HudController.showServerCallout(Ftue.FIRST_RUN_UNLOCK_TOOLTIP)
+				return
+			end
 			testFlightReturnToGarage = false
 			setSettingsOpen(false)
 			startRunEv:FireServer({
@@ -1202,6 +1374,8 @@ function HudController.init()
 			end
 		end)
 	end)
+	-- FP5 item 325: static labels localize, dynamic counters do not.
+	UiTheme.applyLocalizationReadiness(screen)
 end
 
 function HudController.openHubDrawer(drawerName: string)

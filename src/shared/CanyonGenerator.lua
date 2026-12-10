@@ -513,18 +513,22 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 		)
 	)
 
-	-- Fuel cell directly on the natural flight path
-	table.insert(pickups, {
-		id = prefix .. "fuel_online",
-		kind = "fuel",
-		lineType = "natural",
-		position = { 0, 22, zMid - 20 },
-		value = balance.PICKUPS.FUEL_CELL_BASE_RESTORE,
-	})
+	-- FP5 item 302 beat 2 (60-140m): the neon Fuel Cell sits slightly
+	-- right of the natural line at 64m on segment 1, teaching steering
+	-- plus the pickup magnet (still inside the starter magnet radius).
+	if segmentIndex == 1 then
+		table.insert(pickups, {
+			id = prefix .. "fuel_online",
+			kind = "fuel",
+			lineType = "natural",
+			position = { 7, 22, zStart - 64 },
+			value = balance.PICKUPS.FUEL_CELL_BASE_RESTORE,
+		})
+	end
 
-	-- On segment 2 of teaching stretch, place one soft wood frame off to the right
+	-- FP5 item 302 beat 3 (140-220m): on segment 3, place one soft wood frame off to the right
 	-- showing integrity cost without forcing a lethal ground-level dive
-	if segmentIndex == 2 then
+	if segmentIndex == 3 then
 		-- Row 258: the soft wood frame likewise rests on two visible posts.
 		for _, postSide in { "postL", "postR" } do
 			table.insert(

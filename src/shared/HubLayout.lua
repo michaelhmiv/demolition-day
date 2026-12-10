@@ -706,11 +706,13 @@ function HubLayout.condemnFraction(
 end
 
 function HubLayout.condemnButtonLabel(canCondemn: boolean, fraction: number): string
+	-- FP5 item 324: say PRESTIGE first so brand-new players recognise it;
+	-- the ready label also spells out the permanent +25% RBL payoff.
 	if canCondemn then
-		return "★ CONDEMN READY!"
+		return "★ PRESTIGE READY! +25% RBL"
 	end
 	local pct = math.floor(math.clamp(fraction, 0, 1) * 100)
-	return string.format("🔒 CONDEMN %d%%", pct)
+	return string.format("🔒 PRESTIGE %d%%", pct)
 end
 
 function HubLayout.spectateLiveVisible(flyerCount: number): boolean

@@ -15,6 +15,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local SocialService = game:GetService("SocialService")
+local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -32,6 +33,7 @@ local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
 local Retention = require(Shared:WaitForChild("Retention"))
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
+local Ftue = require(Shared:WaitForChild("FtueAccessibility"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -513,6 +515,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	railLayout.Parent = leftRail
 
 	local activeDrawerName = ""
+	local closeDrawerBtn: TextButton -- forward-declared for gamepad nav in openDrawer
 	local drawerBackdrop: Frame
 	local drawerTitle: TextLabel
 	local drawerBody: ScrollingFrame
@@ -536,6 +539,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		activeDrawerName = name
 		activePreviewItem = nil
 		drawerBackdrop.Visible = true
+		-- FP5 item 311: gamepad focus starts on the drawer CLOSE button.
+		GuiService.SelectedObject = closeDrawerBtn
 		UiTheme.hideJumpButtonAlways()
 		UiTheme.setModalBlur(true, 10)
 		if drawerCardScale ~= nil then
@@ -631,6 +636,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		end
 	)
 	local shopDot = makeBadgeDot(shopNavBtn, "DailyRewardDot")
+	-- FP5 item 319: a big gold ARROW (never a bait dot) only while the
+	-- free daily reward is actually ready to claim.
+	shopDot.Text = Ftue.SHOP_ARROW_TEXT
+	shopDot.Size = UDim2.fromOffset(24, 24)
+	shopDot.BackgroundColor3 = C.GOLD
+	shopDot.TextColor3 = C.BG_DARK
 
 	local contractsNavBtn = makeNavButton(
 		"ContractsDrawerButton",
@@ -765,7 +776,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	condemnLbl.Position = UDim2.fromOffset(4, 6)
 	condemnLbl.BackgroundTransparency = 1
 	condemnLbl.Font = UiTheme.FONT_DISPLAY
-	condemnLbl.Text = "★ CONDEMN"
+	condemnLbl.Text = "★ PRESTIGE" -- FP5 item 324: refresh rewrites with the full label
 	condemnLbl.TextColor3 = C.GOLD
 	condemnLbl.TextSize = 13
 	condemnLbl.ZIndex = 9
@@ -821,6 +832,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	launchTitle.ZIndex = 9
 	launchTitle.Parent = launchBtn
 	UiTheme.addTextStroke(launchTitle, 3)
+	-- FP5 item 301: pulsing scale for the first-rocket prompt (brand-new only).
+	local firstLaunchScale = Instance.new("UIScale")
+	firstLaunchScale.Name = "FirstLaunchPulseScale"
+	firstLaunchScale.Parent = launchBtn
+	local firstLaunchPulseTween: Tween? = nil
+	local firstLaunchPulsing = false
 
 	launchBtn.Activated:Connect(function()
 		closeDrawer()
@@ -948,7 +965,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	rotatesConstraint.MaxTextSize = UiLayout.SHOP_TAB_MAX_TEXT_SIZE
 	rotatesConstraint.Parent = rotatesPill
 
-	local closeDrawerBtn = Instance.new("TextButton")
+	closeDrawerBtn = Instance.new("TextButton")
 	closeDrawerBtn.Name = "CloseDrawerButton"
 	closeDrawerBtn.Size = UDim2.fromOffset(84, 34)
 	closeDrawerBtn.Position = UDim2.new(1, -96, 0, 14)
@@ -4682,7 +4699,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		root = root,
 		setVisible = function(visible: boolean)
 			root.Visible = visible
-			if not visible then
+			if visible then
+				-- FP5 item 311: gamepad lands on LAUNCH in the hub.
+				GuiService.SelectedObject = launchBtn
+			else
 				closeDrawer()
 			end
 		end,
@@ -4713,6 +4733,27 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			local profile = if type(state.profile) == "table" then state.profile else {}
 			local rubble = if type(profile.Rubble) == "number" then profile.Rubble else 0
 			rubblePill.Text = UiTheme.formatRubble(rubble)
+			-- FP5 item 301: brand-new pilots get the big pulsing prompt.
+			local brandNewNow = Ftue.isBrandNewProfile(profile)
+			launchTitle.Text = Ftue.firstLaunchPromptText(brandNewNow)
+			if brandNewNow and not firstLaunchPulsing then
+				local pulseTween = TweenService:Create(
+					firstLaunchScale,
+					TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+					{ Scale = 1 + Ftue.FIRST_LAUNCH_PULSE_AMPLITUDE }
+				)
+				firstLaunchPulseTween = pulseTween
+				firstLaunchPulsing = true
+				pulseTween:Play()
+			elseif not brandNewNow and firstLaunchPulsing then
+				firstLaunchPulsing = false
+				if firstLaunchPulseTween ~= nil then
+					firstLaunchPulseTween:Cancel()
+					firstLaunchPulseTween:Destroy()
+					firstLaunchPulseTween = nil
+				end
+				firstLaunchScale.Scale = 1
+			end
 
 			-- Items 136/141: division badge + glowing QUICK JOIN RACE.
 			local ratingNow = if type(state.raceRating) == "number"
@@ -4758,7 +4799,11 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				sessionGoalLbl.Text = "SESSION GOAL: " .. (goalNow :: Retention.SessionGoal).text
 			end
 			-- FP5 item 229: first-join login streak popup (once per session).
-			if not loginPopupShown and state.dailyLoginAvailable == true then
+			if
+				not loginPopupShown
+				and state.dailyLoginAvailable == true
+				and not Ftue.isBrandNewProfile(profile)
+			then -- FP5 item 301: no popups blocking a brand-new spawn
 				loginPopupShown = true
 				(loginPopup :: Frame).Visible = true
 				for _, child in loginTilesRow:GetChildren() do
@@ -4883,7 +4928,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			-- FP4 rows 45/46: the GARAGE badge stays dark when all upgrades are maxed.
 			garageDot.Visible = state.hasAffordableUpgrade == true
 				and state.allUpgradesMaxed ~= true
-			shopDot.Visible = state.dailyLoginAvailable == true
+			shopDot.Visible = Ftue.shopArrowVisible(state.dailyLoginAvailable == true)
 			local hasContractProg = false
 			if type(profile.ActiveContracts) == "table" then
 				for _, c in profile.ActiveContracts do

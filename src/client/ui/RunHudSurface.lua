@@ -24,6 +24,7 @@ local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 
 local RunHudSurface = {}
 
@@ -77,6 +78,9 @@ export type RunHudHandle = {
 	resetForLaunch: () -> (),
 	showRaceSpectate: (string) -> (),
 	hideRaceSpectate: () -> (),
+	-- FP5 items 307/309: accessibility toggles.
+	setLeftHandedMode: (boolean) -> (),
+	setReduceFlashes: (boolean) -> (),
 }
 
 local function setDefaultMobileControlsVisible(visible: boolean)
@@ -523,7 +527,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	fuelPctLabel.Font = UiTheme.FONT_DISPLAY
 	fuelPctLabel.Text = "100%"
 	fuelPctLabel.TextColor3 = C.TEXT_WHITE
-	fuelPctLabel.TextSize = 14
+	fuelPctLabel.TextSize = 18 -- FP5 item 323: primary HUD values at the 18px floor
 	fuelPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	fuelPctLabel.ZIndex = 6
 	fuelPctLabel.Parent = fuelCard
@@ -612,7 +616,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	hullPctLabel.Font = UiTheme.FONT_DISPLAY
 	hullPctLabel.Text = "100%"
 	hullPctLabel.TextColor3 = C.TEXT_WHITE
-	hullPctLabel.TextSize = 14
+	hullPctLabel.TextSize = 18 -- FP5 item 323: primary HUD values at the 18px floor
 	hullPctLabel.TextXAlignment = Enum.TextXAlignment.Right
 	hullPctLabel.ZIndex = 6
 	hullPctLabel.Parent = hullCard
@@ -691,7 +695,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	rubblePill.Font = UiTheme.FONT_DISPLAY
 	rubblePill.Text = "+0 RBL"
 	rubblePill.TextColor3 = C.GOLD
-	rubblePill.TextSize = 13
+	rubblePill.TextSize = 14 -- FP5 item 323: body floor
 	rubblePill.TextScaled = true
 	rubblePill.ZIndex = 6
 	rubblePill.Parent = scoreCard
@@ -725,7 +729,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	distPill.Font = UiTheme.FONT_DISPLAY
 	distPill.Text = "0m • 56 m/s"
 	distPill.TextColor3 = C.TEXT_WHITE
-	distPill.TextSize = 13
+	distPill.TextSize = 14 -- FP5 item 323: body floor
 	distPill.ZIndex = 5
 	distPill.Parent = root
 	UiTheme.addCorner(distPill, 8)
@@ -1223,6 +1227,24 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	ignitionBanner.Parent = root
 	UiTheme.addTextStroke(ignitionBanner, 4)
 
+	-- FP5 item 316: rotating TIP line on the 1s launch transition.
+	local launchTipLabel = Instance.new("TextLabel")
+	launchTipLabel.Name = "LaunchTipLabel"
+	launchTipLabel.Size = UDim2.fromOffset(460, 22)
+	launchTipLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	launchTipLabel.Position = UDim2.new(0.5, 0, 0.42, 46)
+	launchTipLabel.BackgroundTransparency = 1
+	launchTipLabel.Font = UiTheme.FONT_BOLD
+	launchTipLabel.Text = "TIP: Feather Air-Brake to snipe Cores!"
+	launchTipLabel.TextColor3 = Color3.fromRGB(210, 246, 255)
+	launchTipLabel.TextSize = 14
+	launchTipLabel.Visible = false
+	launchTipLabel.ZIndex = 16
+	launchTipLabel.Parent = root
+	UiTheme.addTextStroke(launchTipLabel, 2)
+	local launchTipCounter = 0
+	local launchTipNonce = 0
+
 	local onboardingHint = Instance.new("TextLabel")
 	onboardingHint.Name = "OnboardingHint"
 	onboardingHint.Size = UDim2.new(0.52, 0, 0, 32)
@@ -1263,6 +1285,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	stickBase.Parent = root
 	UiTheme.addCorner(stickBase, 60)
 	UiTheme.addStroke(stickBase, Color3.fromRGB(204, 218, 238), 2)
+	-- FP5 item 312: tablet cap so the stick never bloats on iPad.
+	local stickCap = Instance.new("UISizeConstraint")
+	local stickCapW, stickCapH = Ftue.cappedButtonSize("steer_stick", 120, 120)
+	stickCap.MaxSize = Vector2.new(stickCapW, stickCapH)
+	stickCap.Parent = stickBase
 
 	local stickKnob = Instance.new("Frame")
 	stickKnob.Name = "Knob"
@@ -1289,6 +1316,85 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	stickLabel.Parent = stickBase
 	UiTheme.addTextStroke(stickLabel, 2)
 
+	-- FP5 item 303: translucent thumb-drag ghost (Run 1 only, 2s window).
+	local thumbGhost = Instance.new("Frame")
+	thumbGhost.Name = "ThumbDragGhost"
+	thumbGhost.Size = UDim2.fromOffset(64, 64)
+	thumbGhost.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhost.Position = stickHomePos
+	thumbGhost.BackgroundColor3 = Color3.fromRGB(32, 42, 58)
+	thumbGhost.BackgroundTransparency = 0.65
+	thumbGhost.Visible = false
+	thumbGhost.ZIndex = 6
+	thumbGhost.Parent = root
+	UiTheme.addCorner(thumbGhost, 32)
+	UiTheme.addStroke(thumbGhost, Color3.fromRGB(204, 218, 238), 2)
+	local thumbGhostIcon = Instance.new("TextLabel")
+	thumbGhostIcon.Name = "GhostIcon"
+	thumbGhostIcon.Size = UDim2.fromOffset(40, 36)
+	thumbGhostIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhostIcon.Position = UDim2.fromScale(0.5, 0.40)
+	thumbGhostIcon.BackgroundTransparency = 1
+	thumbGhostIcon.Font = UiTheme.FONT_DISPLAY
+	thumbGhostIcon.Text = "☝"
+	thumbGhostIcon.TextColor3 = C.TEXT_WHITE
+	thumbGhostIcon.TextSize = 28
+	thumbGhostIcon.TextTransparency = 0.25
+	thumbGhostIcon.ZIndex = 7
+	thumbGhostIcon.Parent = thumbGhost
+	local thumbGhostLabel = Instance.new("TextLabel")
+	thumbGhostLabel.Name = "GhostLabel"
+	thumbGhostLabel.Size = UDim2.fromOffset(56, 16)
+	thumbGhostLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumbGhostLabel.Position = UDim2.fromScale(0.5, 0.74)
+	thumbGhostLabel.BackgroundTransparency = 1
+	thumbGhostLabel.Font = UiTheme.FONT_DISPLAY
+	thumbGhostLabel.Text = "DRAG"
+	thumbGhostLabel.TextColor3 = C.TEXT_WHITE
+	thumbGhostLabel.TextSize = 12
+	thumbGhostLabel.TextTransparency = 0.25
+	thumbGhostLabel.ZIndex = 7
+	thumbGhostLabel.Parent = thumbGhost
+	local ghostNonce = 0
+	local ghostTween: Tween? = nil
+	local function hideThumbGhost()
+		ghostNonce += 1
+		thumbGhost.Visible = false
+		if ghostTween ~= nil then
+			ghostTween:Cancel() -- createTween destroys it on completion
+			ghostTween = nil
+		end
+	end
+	local function showThumbGhost()
+		ghostNonce += 1
+		local myGhost = ghostNonce
+		thumbGhost.Visible = true
+		if ghostTween ~= nil then
+			ghostTween:Cancel()
+			ghostTween = nil
+		end
+		local homePos = thumbGhost.Position
+		local dragTween = createTween(
+			thumbGhost,
+			TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{
+				Position = UDim2.new(
+					homePos.X.Scale,
+					homePos.X.Offset + Ftue.GHOST_RADIUS_PX,
+					homePos.Y.Scale,
+					homePos.Y.Offset
+				),
+			}
+		)
+		ghostTween = dragTween
+		dragTween:Play()
+		task.delay(Ftue.GHOST_SECONDS, function()
+			if ghostNonce == myGhost then
+				hideThumbGhost()
+			end
+		end)
+	end
+
 	local activeStickInput: InputObject? = nil
 	local stickOrigin = Vector2.zero
 	local function updateStickFromPos(pos: Vector3)
@@ -1314,6 +1420,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		then
 			activeStickInput = input
 			stickLabel.Visible = false
+			hideThumbGhost() -- FP5 item 303: gone the instant they touch
 			stickOrigin = Vector2.new(input.Position.X, input.Position.Y)
 			stickBase.Position =
 				UDim2.fromOffset(math.floor(stickOrigin.X), math.floor(stickOrigin.Y))
@@ -1350,6 +1457,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local throttleScale =
 		UiTheme.styleButton(throttleBtn, C.ORANGE, Color3.fromRGB(255, 224, 180), 16)
 	local throttleStroke = throttleBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
+	-- FP5 item 312: tablet cap for THROTTLE.
+	local throttleCap = Instance.new("UISizeConstraint")
+	local throttleCapW, throttleCapH = Ftue.cappedButtonSize("throttle", 152, 74)
+	throttleCap.MaxSize = Vector2.new(throttleCapW, throttleCapH)
+	throttleCap.Parent = throttleBtn
 
 	local throttleIcon = UiTheme.createIcon(throttleBtn, "throttle", 26)
 	throttleIcon.Position = UDim2.fromOffset(12, 14)
@@ -1437,6 +1549,11 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	local brakeScale =
 		UiTheme.styleButton(brakeBtn, C.BLUE_BRAKE, Color3.fromRGB(168, 224, 255), 16)
 	local brakeStroke = brakeBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
+	-- FP5 item 312: tablet cap for AIR-BRAKE.
+	local brakeCap = Instance.new("UISizeConstraint")
+	local brakeCapW, brakeCapH = Ftue.cappedButtonSize("air_brake", 152, 64)
+	brakeCap.MaxSize = Vector2.new(brakeCapW, brakeCapH)
+	brakeCap.Parent = brakeBtn
 
 	local brakeIcon = UiTheme.createIcon(brakeBtn, "air_brake", 24)
 	brakeIcon.Position = UDim2.fromOffset(12, 20)
@@ -1516,6 +1633,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if
 			input.UserInputType == Enum.UserInputType.Touch
 			or input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
 		then
 			setBrakeVisual(true)
 			callbacks.onTouchAirBrake(true)
@@ -1525,6 +1643,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if
 			input.UserInputType == Enum.UserInputType.Touch
 			or input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
 		then
 			setBrakeVisual(false)
 			callbacks.onTouchAirBrake(false)
@@ -1780,6 +1899,8 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		hullDeltaLbl.Visible = false
 		themeSubtitle.Visible = false
 		onboardingHint.Visible = false
+		thumbGhost.Visible = false
+		launchTipLabel.Visible = false
 		vigStroke.Transparency = 1
 		vignette.BackgroundTransparency = 1
 		capacitorState = ReticleHud.newCapacitorState()
@@ -1822,7 +1943,29 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 	end
 
+	-- FP5 items 307/309: accessibility state owned by this surface.
+	local leftHandedNow = false
+	local reduceFlashesNow = false
+	local function applyControlSides()
+		local sides = Ftue.controlSides(leftHandedNow)
+		steerZone.Position = UDim2.fromScale(Ftue.steerZoneXScale(leftHandedNow), 0.20)
+		stickHomePos = if sides.steer == "right"
+			then UDim2.new(1, -88, 1, -94)
+			else UDim2.new(0, 88, 1, -94)
+		stickBase.Position = stickHomePos
+		thumbGhost.Position = stickHomePos
+		throttleBtn.Position = if sides.throttle == "left"
+			then UDim2.new(0, 96, 1, -152)
+			else UDim2.new(1, -96, 1, -152)
+		brakeBtn.Position = if sides.brake == "left"
+			then UDim2.new(0, 112, 1, -56)
+			else UDim2.new(1, -112, 1, -56)
+	end
+
 	local function flashVignette(color: Color3, peakAlpha: number, dur: number)
+		if reduceFlashesNow then
+			return -- FP5 item 309: bright flashes off for sensitive players
+		end
 		vigStroke.Color = color
 		vigStroke.Transparency = 1 - peakAlpha
 		vignette.BackgroundColor3 = color
@@ -2042,6 +2185,21 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				end)
 			else
 				onboardingHint.Visible = false
+			end
+			-- FP5 item 316: rotating tip rides the 1-second launch beat.
+			launchTipCounter += 1
+			launchTipNonce += 1
+			local myTipNonce = launchTipNonce
+			launchTipLabel.Text = Ftue.launchTip(launchTipCounter)
+			launchTipLabel.Visible = true
+			task.delay(1.0, function()
+				if launchTipNonce == myTipNonce then
+					launchTipLabel.Visible = false
+				end
+			end)
+			-- FP5 item 303: thumb-drag ghost shows on Run 1 only.
+			if Ftue.ghostVisible(isFirstRun == true, 0, false) then
+				showThumbGhost()
 			end
 		end,
 		setMinimalMode = function(minimal: boolean)
@@ -2513,7 +2671,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local estR = if type(state.estimatedRubble) == "number"
 				then state.estimatedRubble
 				else 0
-			local scoreText = UiTheme.formatNumber(dmg)
+			local scoreText = UiTheme.formatCompactNumber(dmg) -- FP5 item 320: huge scores stay compact
 			if MobilePerf.setCachedText(textCache, "score", scoreText) then
 				scoreValue.Text = scoreText
 			end
@@ -2723,6 +2881,13 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end,
 		hideSpectate = function()
 			spectateBar.Visible = false
+		end,
+		setLeftHandedMode = function(enabled: boolean)
+			leftHandedNow = enabled == true
+			applyControlSides()
+		end,
+		setReduceFlashes = function(enabled: boolean)
+			reduceFlashesNow = enabled == true
 		end,
 		resetForLaunch = function()
 			resetHudForLaunch()

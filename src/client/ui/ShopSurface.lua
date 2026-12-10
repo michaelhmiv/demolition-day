@@ -38,10 +38,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local balance = require(Shared:WaitForChild("balance"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local UiLayout = require(Shared:WaitForChild("UiLayout"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
@@ -1818,6 +1820,20 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			math.floor((profile.LifetimeRuns :: number?) or 0),
 			condemnLevel
 		)
+		-- FP5 item 305: all first-upgrade guidance releases the instant
+		-- the pilot owns any upgrade level (Engine Lv1 guidance done).
+		local totalLevelsNow = 0
+		for _, lvNow in levels do
+			totalLevelsNow += math.floor(lvNow)
+		end
+		if
+			Ftue.firstUpgradeGuideStage({
+				completedFirstRun = profile.HasCompletedFirstRun == true,
+				totalLevels = totalLevelsNow,
+			}) == "done"
+		then
+			recommendedLineId = nil
+		end
 		for _, line in GarageLayout.sortedDisplayLines(selectedTrack, levels) do
 			order += 1
 			local curLvl = levels[line.id] or 0
@@ -2043,6 +2059,8 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 			closeToken += 1
 			root.Visible = visible
 			if visible then
+				-- FP5 item 311: gamepad focus lands on the Engine tab.
+				GuiService.SelectedObject = tabButtons["engine"]
 				refreshUI()
 			else
 				tierInfoModal.Visible = false

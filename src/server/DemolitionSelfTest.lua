@@ -33,6 +33,7 @@ local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local Retention = require(Shared:WaitForChild("Retention"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 local AudioDesign = require(Shared:WaitForChild("AudioDesign"))
+local Ftue = require(Shared:WaitForChild("FtueAccessibility"))
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
@@ -3338,6 +3339,132 @@ local function checkV25AudioDesign(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 13 (items 301-325): FTUE choreography, first-run floor,
+-- accessibility toggles, input maps, contrast, tips and readiness rules.
+local function checkV25FtueAccessibility(): SelfTest.CheckResult
+	local name = "FP5 FTUE + accessibility (items 301-325)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	if not Ftue.isBrandNewProfile({}) then
+		return fail("empty profile must count as brand-new")
+	end
+	if Ftue.firstLaunchPromptText(true) ~= "LAUNCH YOUR FIRST ROCKET!" then
+		return fail("first-rocket prompt text drifted")
+	end
+	if not Ftue.spawnFacingOk() then
+		return fail("spawn must face the podium and overlook")
+	end
+	if not Ftue.ghostVisible(true, 1.5, false) or Ftue.ghostVisible(true, 0.5, true) then
+		return fail("drag ghost window or touch-vanish broke")
+	end
+
+	local plans: { CanyonGenerator.SegmentPlan } = {}
+	for seg = 1, 4 do
+		table.insert(plans, CanyonGenerator.generateSegment(4242, seg, true))
+	end
+	if not Ftue.teachingChoreographyOk(plans) then
+		return fail("teaching choreography beats missing")
+	end
+	if plans[4].isTeaching then
+		return fail("segment 4 must be a normal segment")
+	end
+	local starterStats = TrackSystem.computeStats(TrackSystem.defaultLevels())
+	local impulse = starterStats.massClass * math.max(15, starterStats.cruiseSpeed) * 0.52
+	local woodFrac = Ftue.teachingWoodHullFraction(impulse)
+	if 0 >= woodFrac or woodFrac > 0.10 then
+		return fail("teaching wood hit must stay gentle")
+	end
+
+	local crashRun = RunCore.createRun(1, 4242, TrackSystem.defaultLevels(), true, false)
+	for _ = 1, 600 do
+		if crashRun.ended or crashRun.distance >= 250 then
+			break
+		end
+		RunCore.step(crashRun, 0.1, { steerX = 0, steerY = 0, throttle = 1.0, airBrake = false })
+	end
+	RunCore.endRun(crashRun, "ground")
+	local crashSummary = RunCore.settleRun(crashRun, 1.0, false, false)
+	if crashSummary == nil then
+		return fail("250m crash settle failed")
+	end
+	if 35 > crashSummary.finalRubble then
+		return fail("Run 1 crash at 250m must still afford Upgrade #1")
+	end
+	local guarantee = crashSummary.firstRunGuaranteeRubble or 0
+	if 0 >= guarantee then
+		return fail("first-run guarantee must be itemised")
+	end
+
+	if
+		Ftue.firstUpgradeGuideStage({ justEndedFirstRun = true, totalLevels = 0 })
+		~= "pulse_run_end"
+	then
+		return fail("guide stage 1 broke")
+	end
+	if Ftue.firstUpgradeGuideStage({ completedFirstRun = true, totalLevels = 1 }) ~= "done" then
+		return fail("guide must release after the first buy")
+	end
+	local sides = Ftue.controlSides(true)
+	if sides.steer ~= "right" or sides.throttle ~= "left" then
+		return fail("left-handed side swap broke")
+	end
+	if not Ftue.paletteShapesDistinct(true) or not Ftue.paletteShapesDistinct(false) then
+		return fail("pickup palettes must differ by shape and icon")
+	end
+	if Ftue.shakeScale(true) ~= 0.25 then
+		return fail("reduced shake must scale to 25 percent")
+	end
+	if Ftue.bindingFor("desktop", "fly_again") ~= "R" then
+		return fail("desktop R Fly Again binding broke")
+	end
+	if Ftue.bindingFor("gamepad", "fly_again") ~= "A" then
+		return fail("gamepad A Fly Again binding broke")
+	end
+	local capW, capH = Ftue.cappedButtonSize("throttle", 999, 999)
+	if capW ~= 152 or capH ~= 74 then
+		return fail("tablet throttle cap broke")
+	end
+	if Ftue.screenInsetsFor("gameplay_hud") ~= "CoreUISafeInsets" then
+		return fail("gameplay HUD must use CoreUISafeInsets")
+	end
+	if not Ftue.allSmallContrastOk() then
+		return fail("small-text contrast pairs must clear 4.5 to 1")
+	end
+	if Ftue.refuelTapAllowed(0.4) or not Ftue.refuelTapAllowed(0.5) then
+		return fail("refuel tap guard window broke")
+	end
+	if not (Ftue.flyAgainSlot().xScale > 0.5) then
+		return fail("Fly Again must sit on the right")
+	end
+	if not Ftue.shopArrowVisible(true) or Ftue.shopArrowVisible(false) then
+		return fail("shop arrow must follow the free daily reward only")
+	end
+	if CurrencyFormat.formatCompactNumber(14500) ~= "14.5K" then
+		return fail("compact number format broke")
+	end
+	if #Ftue.controlsDiagram() ~= 3 then
+		return fail("help diagram needs Mobile, PC, Controller")
+	end
+	if Ftue.modeUnlocked({}) or not Ftue.modeUnlocked({ HasCompletedFirstRun = true }) then
+		return fail("first-run mode unlock broke")
+	end
+	if Ftue.autoLocalizeFor("Pct") or not Ftue.autoLocalizeFor("Title") then
+		return fail("localization readiness rule broke")
+	end
+	local audit = Ftue.auditLabels(Ftue.PRIMARY_LABELS)
+	if not audit.ok then
+		return fail("a primary label exceeds 6 words")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "first prompt + ghost, teaching beats, Run 1 floor, guide stages, sides/palettes/shake, input maps, caps/insets/contrast, icons/tips/guard, slots/arrow/numbers, diagram/unlocks/localization verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -3369,6 +3496,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV25MobilePerf)
 	-- FP5 Section 12 (items 276-300): adaptive audio + haptic language.
 	SelfTest.RegisterCheck(checkV25AudioDesign)
+	-- FP5 Section 13 (items 301-325): FTUE + accessibility.
+	SelfTest.RegisterCheck(checkV25FtueAccessibility)
 end
 
 return DemolitionSelfTest

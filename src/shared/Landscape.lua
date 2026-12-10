@@ -720,32 +720,55 @@ end
 Landscape.TEACHING_SEGMENTS = 3 -- 3 x 68-stud segments cover the first 150m+ (row 267)
 
 -- Row 267: the teaching stretch is glass-only (the one designed soft wood
--- frame excepted), wide, with a fuel cell on the centre line.
+-- frame excepted), wide. FP5 item 302 choreography: arch 0-60m, fuel
+-- slightly right 60-140m, soft wood 140-220m, normal from segment 4.
 function Landscape.teachingPlanOk(plan: PlanLike): boolean
 	if not plan.isTeaching then
 		return false
 	end
-	local hasFuel = false
-	for _, slot in plan.pickups do
-		if slot.kind == "fuel" and math.abs(slot.position[1]) <= 1 then
-			hasFuel = true
+	local seg = plan.segmentIndex
+	local hasArch = false
+	local hasFuelRight = false
+	local hasWood = false
+	local hasGlassAny = false
+	for _, pk in plan.pickups do
+		local dist = math.abs(pk.position[3])
+		local x = pk.position[1]
+		if pk.kind == "fuel" and dist >= 60 and 140 >= dist and x >= 2 and 12 >= x then
+			hasFuelRight = true
 		end
 	end
-	if not hasFuel then
-		return false
-	end
 	for _, p in plan.parts do
+		local dist = math.abs(p.position[3])
+		if p.materialId == "glass" then
+			hasGlassAny = true
+		end
+		if p.materialId == "glass" and 60 >= dist then
+			hasArch = true
+		end
+		if p.materialId == "wood" and dist >= 140 and 220 >= dist then
+			hasWood = true
+		end
 		if p.materialId ~= "glass" and string.find(p.id, "wood_frame", 1, true) == nil then
 			return false
 		end
-		-- Row 267: no lethal low geometry on the centre line; tall side
-		-- support posts (row 258 grounding) may reach the ground off-line.
-		if Landscape.partBottom(p) < 5 then
+		if 5 > Landscape.partBottom(p) then
 			local offCentreSupport = p.kind == "support" and math.abs(p.position[1]) >= 9
 			if not offCentreSupport then
 				return false
 			end
 		end
+	end
+	if seg == 1 then
+		return hasArch
+	end
+	if seg == 2 then
+		-- Beat 2 lands at 64m on segment 1; segment 2 bridges with the
+		-- second wide glass arch for players who bounced over beat 1.
+		return hasGlassAny or hasFuelRight
+	end
+	if seg == 3 then
+		return hasWood
 	end
 	return true
 end

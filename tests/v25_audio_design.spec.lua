@@ -323,7 +323,11 @@ return {
 			C(hud, "HAPTICS: ON", "settings shows HAPTICS ON")
 			C(hud, "HapticsToggle", "settings haptics row exists")
 			local UiLayout = require("../src/shared/UiLayout")
-			E(UiLayout.SETTINGS_ROW_COUNT, 8, "settings fits all 8 rows incl HAPTICS")
+			E(
+				UiLayout.SETTINGS_ROW_COUNT,
+				9,
+				"settings fits all 9 main rows incl ACCESSIBILITY page"
+			)
 			T(UiLayout.SETTINGS_MODAL_HEIGHT >= 396, "modal grew for the extra row")
 		end,
 	},

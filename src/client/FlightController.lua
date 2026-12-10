@@ -26,6 +26,7 @@ local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local LaunchReadiness =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaunchReadiness"))
 local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 
 local RocketVisuals = require(script.Parent.RocketVisuals)
 
@@ -185,6 +186,16 @@ local function pulseHaptic(strength: number, duration: number)
 			HapticService:SetMotor(Enum.UserInputType.Gamepad1, Enum.VibrationMotor.Small, 0)
 		end)
 	end)
+end
+
+-- FP5 item 309: REDUCE SHAKE / FLASHES (Settings accessibility page).
+local reduceShakeEnabled = false
+function FlightController.setReduceShakeEnabled(enabled: boolean)
+	reduceShakeEnabled = enabled == true
+end
+
+function FlightController.getReduceShakeEnabled(): boolean
+	return reduceShakeEnabled
 end
 
 -- FP5 item 294: HAPTICS: ON/OFF (Settings menu).
@@ -499,7 +510,7 @@ function FlightController.init()
 			-- FP5 item 37: stall buffet adds a small wing-wobble jitter near
 			-- the air-brake floor (RocketVisuals carries the nose wobble).
 			local jitter = if sputterActive then 0.28 elseif latestStallBuffet then 0.16 else 0
-			local mag = shakeMagnitude + jitter
+			local mag = shakeMagnitude + jitter * Ftue.shakeScale(reduceShakeEnabled)
 			if shakeMagnitude > 0.01 then
 				shakeMagnitude = math.max(0, shakeMagnitude - dt * 11)
 			end
@@ -1197,7 +1208,7 @@ function FlightController.onImpactFeedback(
 		hitstopUntil = os.clock() + hitstop
 	end
 	local boost = PickupJuice.shakeMagnitude(materialId, isCore, isExplosive == true)
-	shakeMagnitude = math.min(3.2, shakeMagnitude + boost)
+	shakeMagnitude = math.min(3.2, shakeMagnitude + boost * Ftue.shakeScale(reduceShakeEnabled))
 	local haptic = AudioDesign.hapticForImpact(materialId, isCore, isExplosive == true)
 	pulseHaptic(haptic.strength, haptic.durationSeconds)
 	if hitstop > 0 and activeRig ~= nil then
@@ -1241,7 +1252,7 @@ function FlightController.onBoundaryGraze(normal: { number }?)
 		end
 		shakeDir = Vector3.new(nx, ny, 0)
 	end
-	shakeMagnitude = math.min(1.2, shakeMagnitude + 0.35)
+	shakeMagnitude = math.min(1.2, shakeMagnitude + 0.35 * Ftue.shakeScale(reduceShakeEnabled))
 	FlightController.onNearMissGraze()
 end
 

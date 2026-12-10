@@ -592,4 +592,31 @@ function CurrencyFormat.firstCondemnBundleOffer(
 	local lvl = if isFiniteNumber(condemnLevel) then math.floor(condemnLevel) else 0
 	return lvl >= 1
 end
+--------------------------------------------------------------------------------
+-- FP5 Section 13 (item 320): compact numbers for huge scores (1,250 / 14.5K / 1.2M).
+--------------------------------------------------------------------------------
+local function compactScaled(scaled: number, suffix: string): string
+	local text = string.format("%.1f", scaled)
+	if string.sub(text, -2) == ".0" then
+		text = string.sub(text, 1, -3)
+	end
+	return text .. suffix
+end
+
+function CurrencyFormat.formatCompactNumber(n: number): string
+	local rounded = sanitizeAmount(n)
+	local mag = math.abs(rounded)
+	if 10000 > mag then
+		return CurrencyFormat.formatNumber(rounded)
+	end
+	local sign = if 0 > rounded then "-" else ""
+	if 1000000 > mag then
+		return sign .. compactScaled(mag / 1000, "K")
+	end
+	if 1000000000 > mag then
+		return sign .. compactScaled(mag / 1000000, "M")
+	end
+	return sign .. compactScaled(mag / 1000000000, "B")
+end
+
 return CurrencyFormat

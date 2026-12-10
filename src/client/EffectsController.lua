@@ -21,6 +21,7 @@ local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
@@ -129,6 +130,18 @@ end
 
 function EffectsController.isWorldTagsHidden(): boolean
 	return worldTagsHidden
+end
+
+local colorblindSafeMode = false
+
+-- FP5 item 308: COLORBLIND-SAFE palette (Settings accessibility page).
+-- Recolors live pickup bodies + beacons by PickupKind; shapes/icons differ.
+function EffectsController.setColorblindSafeMode(enabled: boolean)
+	colorblindSafeMode = enabled == true
+end
+
+function EffectsController.getColorblindSafeMode(): boolean
+	return colorblindSafeMode
 end
 
 function EffectsController.setLowGraphicsMode(low: boolean)
@@ -1309,6 +1322,27 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 					if child:IsA("Model") and child:GetAttribute("PickupVisual") == true then
 						local body = child.PrimaryPart
 						local baseY = child:GetAttribute("BaseY")
+						if body ~= nil then
+							local pkAttr = child:GetAttribute("PickupKind")
+							if type(pkAttr) == "string" then
+								local pal = Ftue.pickupPalette(pkAttr :: string, colorblindSafeMode)
+								local palColor = Color3.fromRGB(
+									math.floor(pal.mainRgb[1]),
+									math.floor(pal.mainRgb[2]),
+									math.floor(pal.mainRgb[3])
+								)
+								if body.Color ~= palColor then
+									body.Color = palColor
+								end
+								local beaconPart = child:FindFirstChild("LightPillarBeacon")
+								if beaconPart ~= nil and beaconPart:IsA("BasePart") then
+									local bp = beaconPart :: BasePart
+									if bp.Color ~= palColor then
+										bp.Color = palColor
+									end
+								end
+							end
+						end
 						if body ~= nil and type(baseY) == "number" then
 							local pos = body.Position
 							local bobY = baseY + PickupJuice.pickupBobOffset(t, pos.Z * 0.1) -- row 277 bob

@@ -17,6 +17,7 @@ local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("b
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 
 local UiTheme = {}
 
@@ -80,6 +81,18 @@ UiTheme.FONT_MEDIUM = Enum.Font.GothamBold
 function UiTheme.getSafeTopInset(): number
 	local insetTopLeft = GuiService:GetGuiInset()
 	return math.max(insetTopLeft.Y, 58)
+end
+
+-- FP5 item 325: Localization Table readiness. Static labels opt into
+-- Roblox auto-translation; named dynamic counters (amounts, percents,
+-- timers, usernames) stay unlocalized so numbers never get mangled.
+function UiTheme.applyLocalizationReadiness(root: Instance)
+	for _, desc in root:GetDescendants() do
+		if desc:IsA("TextLabel") then
+			-- TextLabel-only property (TextButton carries no AutoLocalize).
+			(desc :: any).AutoLocalize = Ftue.autoLocalizeFor(desc.Name)
+		end
+	end
 end
 
 function UiTheme.setModalBlur(enabled: boolean, size: number?)
@@ -834,6 +847,11 @@ end
 
 function UiTheme.formatNumber(n: number): string
 	return CurrencyFormat.formatNumber(n)
+end
+
+-- FP5 item 320: compact scores (1,250 / 14.5K / 1.2M) for huge counters.
+function UiTheme.formatCompactNumber(n: number): string
+	return CurrencyFormat.formatCompactNumber(n)
 end
 
 -- Fix Pass 4 rows 1-3: canonical currency labels. Rubble is always

@@ -65,6 +65,8 @@ export type RunSummary = {
 	-- ledger lines (optional so hand-built summaries in tests stay valid).
 	damageRubble: number?,
 	distanceRubble: number?,
+	-- FP5 item 304: Run 1 floor top-up so Upgrade #1 is always affordable.
+	firstRunGuaranteeRubble: number?,
 	usedEmergencyRefuel: boolean,
 	nonQualifying: boolean,
 	isCotD: boolean,
@@ -1878,6 +1880,15 @@ end
 -- Locked §6.11 payout formula:
 -- Rubble = (damage dealt * config conversion rate) + banked score pickups + (distance * minor config stream)
 -- Multiplied by CONDEMN, 2x Rubble Pass/Boost, and Server Frenzy.
+-- FP5 item 304: Rubble the first-run floor adds on top of the raw base.
+function RunCore.firstRunGuaranteeRubble(run: RunState, rawBaseRubble: number): number
+	if run.isFirstRun ~= true then
+		return 0
+	end
+	local base = math.floor(rawBaseRubble + 0.5)
+	return math.max(0, balance.FTUE.FIRST_RUN_MIN_RUBBLE - base)
+end
+
 function RunCore.computePayout(
 	run: RunState,
 	condemnMultiplier: number,
@@ -1891,6 +1902,9 @@ function RunCore.computePayout(
 	local baseRubble = RunCore.computeDamageRubble(run)
 		+ run.bankedScorePickups
 		+ RunCore.computeDistanceRubble(run) -- FP4 row 50: band-attributed distance stream
+	-- FP5 item 304: a brand-new pilot who crashes early on Run 1 (even at
+	-- 250m) still banks the Upgrade #1 price exactly once in their life.
+	baseRubble += RunCore.firstRunGuaranteeRubble(run, baseRubble)
 	local mult = math.max(1.0, condemnMultiplier)
 	if has2xRubble then
 		mult *= 2.0
@@ -1950,6 +1964,10 @@ function RunCore.settleRun(
 		finalRubble = finalRubble,
 		damageRubble = damageRubble,
 		distanceRubble = distanceRubble,
+		firstRunGuaranteeRubble = math.max(
+			0,
+			baseRubble - damageRubble - distanceRubble - run.bankedScorePickups
+		),
 		usedEmergencyRefuel = run.emergencyRefuelsUsed > 0,
 		nonQualifying = run.nonQualifying,
 		isCotD = run.isCotD,

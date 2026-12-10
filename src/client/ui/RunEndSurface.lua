@@ -26,6 +26,7 @@ local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChi
 local Retention = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Retention"))
 
 local UiTheme = require(script.Parent.UiTheme)
+local Ftue = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FtueAccessibility"))
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 
 local RunEndSurface = {}
@@ -48,6 +49,8 @@ export type RunEndHandle = {
 	hideEmergencyRefuel: () -> (),
 	animateDoubleThisRun: (number) -> (),
 	hide: () -> (),
+	-- FP5 items 310/311: R / gamepad-A Fly Again reuses the button path.
+	flyAgain: () -> (),
 }
 
 local function formatEndReason(reason: any): string
@@ -68,6 +71,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	local lastFinalRubble = 0
 	local odometerNonce = 0
 	local refuelNonce = 0
+	local refuelShownAt = 0 -- FP5 item 317: tap-guard clock
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "RunEndSurface"
@@ -160,6 +164,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	UiTheme.styleRobuxButton(refuelBuyBtn, 12)
 	UiTheme.addTextStroke(refuelBuyBtn, 2)
 	refuelBuyBtn.Activated:Connect(function()
+		-- FP5 item 317: ignore frantic crash-moment taps for 0.5s.
+		if not Ftue.refuelTapAllowed(os.clock() - refuelShownAt) then
+			return
+		end
 		UiTheme.promptMonetizationItem("prod_emergency_refuel", callbacks.onNotice, refuelBuyBtn)
 	end)
 
@@ -631,6 +639,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flyBtn.Text = ""
 	flyBtn.ZIndex = 12
 	flyBtn.Parent = ctaRow
+	-- FP5 item 318: Fly Again sits large, green, and right for muscle memory.
+	flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 	UiTheme.styleButton(flyBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 12)
 
 	local flyTitle = Instance.new("TextLabel")
@@ -656,7 +666,8 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	flySub.ZIndex = 13
 	flySub.Parent = flyBtn
 
-	flyBtn.Activated:Connect(function()
+	-- FP5 items 310/311: one path for tap, R key, and gamepad A.
+	local function doFlyAgain()
 		backdrop.Visible = false
 		UiTheme.setModalBlur(false)
 		if lastHadPodium and callbacks.onRaceRematch ~= nil then
@@ -664,12 +675,14 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		else
 			callbacks.onFlyAgain(lastWasCotD)
 		end
-	end)
+	end
+
+	flyBtn.Activated:Connect(doFlyAgain)
 
 	local hubBtn = Instance.new("TextButton")
 	hubBtn.Name = "HubUpgradesButton"
 	hubBtn.Size = UDim2.fromScale(0.485, 1)
-	hubBtn.Position = UDim2.fromScale(0.515, 0)
+	hubBtn.Position = UDim2.fromScale(0, 0)
 	hubBtn.Text = ""
 	hubBtn.ZIndex = 12
 	hubBtn.Parent = ctaRow
@@ -1305,6 +1318,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				return
 			end
 			refuelNonce += 1
+			refuelShownAt = os.clock()
 			local myNonce = refuelNonce
 			modal.Visible = false
 			local countdown = math.max(1, balance.EMERGENCY_REFUEL.COUNTDOWN_SECONDS)
@@ -1373,6 +1387,10 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 
 			-- Row 8: Activated fires reliably on both mobile touch & mouse to advance immediately
 			conn = refuelSkipBtn.Activated:Connect(function()
+				-- FP5 item 317: 0.5s anti-accidental-tap guard on SKIP.
+				if not Ftue.refuelTapAllowed(os.clock() - refuelShownAt) then
+					return
+				end
 				finish()
 			end)
 
@@ -1424,33 +1442,33 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				modePill.TextColor3 = C.GOLD
 				modePillStroke.Color = C.GOLD
 				flyBtn.Size = UDim2.fromScale(0.485, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 				flySub.Text = "Race rematch - same lobby"
 				switchBtn.Visible = false
 				hubBtn.Size = UDim2.fromScale(0.485, 1)
-				hubBtn.Position = UDim2.fromScale(0.515, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			elseif lastWasCotD then
 				modePill.Text = "DAILY COURSE • LOANER — Emergency Refuel disabled"
 				modePill.BackgroundColor3 = C.ORANGE_DARK
 				modePill.TextColor3 = C.GOLD
 				modePillStroke.Color = C.GOLD
 				flyBtn.Size = UDim2.fromScale(0.32, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(0.68, 0)
 				flySub.Text = "Daily Course • Loaner"
 				switchBtn.Visible = true
 				hubBtn.Size = UDim2.fromScale(0.32, 1)
-				hubBtn.Position = UDim2.fromScale(0.68, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			else
 				modePill.Text = "NORMAL RUN"
 				modePill.BackgroundColor3 = C.CARD_DARK
 				modePill.TextColor3 = C.CYAN
 				modePillStroke.Color = C.CYAN
 				flyBtn.Size = UDim2.fromScale(0.485, 1)
-				flyBtn.Position = UDim2.fromScale(0, 0)
+				flyBtn.Position = UDim2.fromScale(Ftue.FLY_AGAIN_X_SCALE, 0)
 				flySub.Text = "Normal run • fresh seed"
 				switchBtn.Visible = false
 				hubBtn.Size = UDim2.fromScale(0.485, 1)
-				hubBtn.Position = UDim2.fromScale(0.515, 0)
+				hubBtn.Position = UDim2.fromScale(0, 0)
 			end
 
 			flyTitle.Text = "FLY AGAIN"
@@ -1534,7 +1552,16 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					and res.firstWinBonusRubble > 0
 				then " FIRST WIN 2x!"
 				else ""
-			multRight.Text = string.format("%.2fx%s%s", condMult, friendTag, firstWinTag)
+			-- FP5 item 304: name the Run 1 floor so the ledger adds up.
+			local guaranteeTag = ""
+			if
+				type(summary.firstRunGuaranteeRubble) == "number"
+				and summary.firstRunGuaranteeRubble > 0
+			then
+				guaranteeTag = string.format(" FIRST RUN +%d RBL!", summary.firstRunGuaranteeRubble)
+			end
+			multRight.Text =
+				string.format("%.2fx%s%s%s", condMult, friendTag, firstWinTag, guaranteeTag)
 
 			-- Next Milestone bar (v2.3 Row 243)
 			local bestD = if profile ~= nil and type(profile.BestDistance) == "number"
@@ -1737,6 +1764,11 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					totalRight.Text = UiTheme.formatRubbleDelta(toVal)
 				end
 			end)
+		end,
+		flyAgain = function()
+			if backdrop.Visible then
+				doFlyAgain()
+			end
 		end,
 		hide = function()
 			odometerNonce += 1

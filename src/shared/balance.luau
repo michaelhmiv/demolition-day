@@ -489,6 +489,15 @@ balance.EMERGENCY_REFUEL = {
 	NEAR_MISS_GAP_METERS = 300,
 }
 
+-- FP5 Section 13 (items 301-325): FTUE + accessibility constants. Pure
+-- rules live in FtueAccessibility.lua; RunCore's first-run payout floor,
+-- the client Settings toggles and every surface below read these values.
+balance.FTUE = {
+	FIRST_RUN_MIN_RUBBLE = 35, -- item 304: Run 1 always affords Upgrade #1
+	REDUCE_SHAKE_SCALE = 0.25, -- item 309: camera shake at 25% when reduced
+	REFUEL_GUARD_SECONDS = 0.5, -- item 317: anti-accidental-tap guard window
+}
+
 --------------------------------------------------------------------------------
 -- Fixed Theme Rotation & Escalating Distance Bands (BRIEF §6.3-6.4)
 --------------------------------------------------------------------------------
