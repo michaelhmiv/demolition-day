@@ -20,8 +20,12 @@ local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
 local MetaSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MetaSystem"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
+local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
+local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
+local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 
 local UiTheme = require(script.Parent.UiTheme)
+local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 
 local RunEndSurface = {}
 
@@ -419,6 +423,49 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 	podiumRowsLayout.Padding = UDim.new(0, 2)
 	podiumRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	podiumRowsLayout.Parent = podiumRows
+
+	-- FP5 item 144: 5-second REMATCH VOTE bar (consent fill + window drain).
+	local rematchBarBg = Instance.new("Frame")
+	rematchBarBg.Name = "RematchVoteBar"
+	rematchBarBg.LayoutOrder = 4
+	rematchBarBg.Size = UDim2.new(1, 0, 0, 24)
+	rematchBarBg.BackgroundColor3 = C.CARD_ROW
+	rematchBarBg.ClipsDescendants = true
+	rematchBarBg.Visible = false
+	rematchBarBg.ZIndex = 13
+	rematchBarBg.Parent = podiumBox
+	UiTheme.addCorner(rematchBarBg, 6)
+	local rematchBarFill = Instance.new("Frame")
+	rematchBarFill.Name = "RematchConsentFill"
+	rematchBarFill.Size = UDim2.fromScale(0, 1)
+	rematchBarFill.BackgroundColor3 = C.GREEN
+	rematchBarFill.BorderSizePixel = 0
+	rematchBarFill.ZIndex = 13
+	rematchBarFill.Parent = rematchBarBg
+	UiTheme.addCorner(rematchBarFill, 6)
+	local rematchWindowFill = Instance.new("Frame")
+	rematchWindowFill.Name = "RematchWindowFill"
+	rematchWindowFill.Size = UDim2.fromScale(1, 0)
+	rematchWindowFill.AnchorPoint = Vector2.new(0, 1)
+	rematchWindowFill.Position = UDim2.fromScale(0, 1)
+	rematchWindowFill.BackgroundColor3 = C.GOLD
+	rematchWindowFill.BorderSizePixel = 0
+	rematchWindowFill.ZIndex = 14
+	rematchWindowFill.Parent = rematchBarBg
+	local rematchBarLabel = Instance.new("TextLabel")
+	rematchBarLabel.Name = "RematchVoteLabel"
+	rematchBarLabel.Size = UDim2.new(1, -12, 1, 0)
+	rematchBarLabel.Position = UDim2.fromOffset(6, 0)
+	rematchBarLabel.BackgroundTransparency = 1
+	rematchBarLabel.Font = UiTheme.FONT_DISPLAY
+	rematchBarLabel.Text = "REMATCH VOTE"
+	rematchBarLabel.TextColor3 = C.TEXT_WHITE
+	rematchBarLabel.TextSize = 12
+	rematchBarLabel.TextScaled = true
+	rematchBarLabel.TextXAlignment = Enum.TextXAlignment.Left
+	rematchBarLabel.ZIndex = 15
+	rematchBarLabel.Parent = rematchBarBg
+	UiTheme.addTextStroke(rematchBarLabel, 1.5)
 
 	local podiumFairLabel = Instance.new("TextLabel")
 	podiumFairLabel.Name = "PodiumFairPlay"
@@ -887,7 +934,7 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				local rowFrame = Instance.new("Frame")
 				rowFrame.Name = "PodiumRow_" .. tostring(idx)
 				rowFrame.LayoutOrder = idx
-				rowFrame.Size = UDim2.new(1, 0, 0, 24)
+				rowFrame.Size = UDim2.new(1, 0, 0, if idx >= 1 and 3 >= idx then 54 else 24)
 				rowFrame.BackgroundColor3 = if entry.rank == myRank
 					then Color3.fromRGB(74, 58, 16)
 					else C.CARD_ROW
@@ -940,9 +987,55 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 					botChip.ZIndex = 14
 					botChip.Parent = rowFrame
 				end
+				-- Item 139: 3D rocket (skin/trail identity) hovering behind
+				-- the top-3 avatars on the podium results screen.
+				local skinNow = if type(entry.equippedSkin) == "string"
+					then entry.equippedSkin
+					else ""
+				local trailNow = if type(entry.equippedTrail) == "string"
+					then entry.equippedTrail
+					else ""
+				if idx >= 1 and 3 >= idx then
+					local vp = Instance.new("ViewportFrame")
+					vp.Name = "PodiumRocket3D"
+					vp.Size = UDim2.fromOffset(76, 48)
+					vp.Position = UDim2.fromOffset(28, 3)
+					vp.BackgroundTransparency = 0.45
+					vp.Ambient = Color3.fromRGB(196, 212, 236)
+					vp.LightColor = Color3.fromRGB(255, 248, 232)
+					vp.LightDirection = Vector3.new(-0.8, -0.7, -1.0)
+					vp.ZIndex = 13
+					vp.Parent = rowFrame
+					local vpWorld = Instance.new("WorldModel")
+					vpWorld.Parent = vp
+					local vpCam = Instance.new("Camera")
+					vpCam.FieldOfView = 55
+					vpCam.CFrame = CFrame.lookAt(Vector3.new(7, 3.5, 9), Vector3.zero)
+					vpCam.Parent = vp
+					vp.CurrentCamera = vpCam
+					local podLevels = if type(entry.levels) == "table"
+						then entry.levels
+						else TrackSystem.defaultLevels()
+					local podMorph = TrackSystem.computeMorph(podLevels)
+					local podCondemn = if type(entry.condemnLevel) == "number"
+						then math.floor(entry.condemnLevel)
+						else 0
+					local podModel, podRoot =
+						RocketVisuals.buildModularChassis(vpWorld, podMorph, skinNow, podCondemn)
+					RocketVisuals.pivotModularChassis(
+						podModel,
+						podRoot,
+						CFrame.Angles(0, math.rad(38), 0)
+					)
+				end
 				local left = Instance.new("TextLabel")
+				local isTop3 = idx >= 1 and 3 >= idx
 				left.Size = UDim2.new(0.58, -32, 1, 0)
 				left.Position = UDim2.fromOffset(30, 0)
+				if isTop3 then
+					left.Size = UDim2.new(0.5, -108, 0, 26)
+					left.Position = UDim2.fromOffset(108, 0)
+				end
 				left.BackgroundTransparency = 1
 				left.Font = UiTheme.FONT_BOLD
 				-- FP5 item 121: Total Rocket Power badge on every Podium row.
@@ -966,6 +1059,33 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 				left.ZIndex = 14
 				left.Parent = rowFrame
 				UiTheme.addTextStroke(left, 1.5)
+
+				if isTop3 then
+					local skinTrailLbl = Instance.new("TextLabel")
+					skinTrailLbl.Name = "PodiumSkinTrail"
+					skinTrailLbl.Size = UDim2.new(0.5, -108, 0, 20)
+					skinTrailLbl.Position = UDim2.fromOffset(108, 28)
+					skinTrailLbl.BackgroundTransparency = 1
+					skinTrailLbl.Font = UiTheme.FONT_BOLD
+					local skinText = if skinNow ~= "" then skinNow else "stock skin"
+					local trailText = if trailNow ~= "" then trailNow else "stock trail"
+					skinTrailLbl.Text = string.format("SKIN %s - TRAIL %s", skinText, trailText)
+					local trailVis = CosmeticShop.trailVisual(trailNow)
+					if trailVis ~= nil and #trailVis.colorsRgb >= 1 then
+						local tc = trailVis.colorsRgb[1]
+						skinTrailLbl.TextColor3 =
+							Color3.fromRGB(math.floor(tc[1]), math.floor(tc[2]), math.floor(tc[3]))
+					else
+						skinTrailLbl.TextColor3 = C.TEXT_MUTED
+					end
+					skinTrailLbl.TextSize = 11
+					skinTrailLbl.TextScaled = true
+					skinTrailLbl.TextXAlignment = Enum.TextXAlignment.Left
+					skinTrailLbl.TextTruncate = Enum.TextTruncate.AtEnd
+					skinTrailLbl.ZIndex = 14
+					skinTrailLbl.Parent = rowFrame
+					UiTheme.addTextStroke(skinTrailLbl, 1.5)
+				end
 
 				local right = Instance.new("TextLabel")
 				right.Size = UDim2.new(0.42, -8, 1, 0)
@@ -1026,10 +1146,64 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		podiumFairLabel.Text = tostring(podium.fairPlayTag or "Fair Play: Equalized")
 			.. " - Emergency Refuel + 2x This Run off in races"
 
+		-- Item 140: distinct Race Superlatives so 2nd/3rd place get a shoutout.
+		if type(podium.superlatives) == "table" then
+			local supOrder = 40
+			for _, sup in podium.superlatives do
+				supOrder += 1
+				local supLbl = Instance.new("TextLabel")
+				supLbl.Name = "PodiumSuperlative_" .. tostring(sup.kind or "SUPERLATIVE")
+				supLbl.LayoutOrder = supOrder
+				supLbl.Size = UDim2.new(1, 0, 0, 20)
+				supLbl.BackgroundColor3 = Color3.fromRGB(20, 42, 64)
+				supLbl.Font = UiTheme.FONT_DISPLAY
+				supLbl.Text = string.format(
+					"★ %s: %s (%s)",
+					tostring(sup.label or sup.kind or "SUPERLATIVE"),
+					displayNameFor(sup),
+					tostring(sup.detail or "")
+				)
+				supLbl.TextColor3 = Color3.fromRGB(140, 220, 255)
+				supLbl.TextSize = 12
+				supLbl.TextScaled = true
+				supLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				supLbl.ZIndex = 13
+				supLbl.Parent = podiumRows
+				UiTheme.addCorner(supLbl, 6)
+				UiTheme.addTextStroke(supLbl, 1.5)
+			end
+		end
+
+		-- Item 144: 5-second REMATCH VOTE bar from podium consent counts.
+		local rematchNeededNow = if type(podium.rematchNeeded) == "number"
+			then math.floor(podium.rematchNeeded)
+			else 0
+		local rematchConsentNow = if type(podium.rematchConsentCount) == "number"
+			then math.floor(podium.rematchConsentCount)
+			else 0
+		rematchBarBg.Visible = rematchNeededNow > 0
+		if rematchBarBg.Visible then
+			rematchBarLabel.Text = string.format(
+				"REMATCH VOTE %d/%d READY - TAP FLY AGAIN!",
+				rematchConsentNow,
+				rematchNeededNow
+			)
+			rematchBarFill.Size = UDim2.fromScale(
+				RaceDepth.rematchBarFraction(rematchConsentNow, rematchNeededNow),
+				1
+			)
+			rematchWindowFill.Size = UDim2.fromScale(1, 0)
+			TweenService:Create(
+				rematchWindowFill,
+				TweenInfo.new(balance.RACES.REMATCH_VOTE_SECONDS, Enum.EasingStyle.Linear),
+				{ Size = UDim2.fromScale(0, 0) }
+			):Play()
+		end
+
 		-- Row 80: quick emote pings for the lobby.
 		local emoteRow = Instance.new("Frame")
 		emoteRow.Name = "PodiumEmoteRow"
-		emoteRow.LayoutOrder = 4
+		emoteRow.LayoutOrder = 5
 		emoteRow.Size = UDim2.new(1, 0, 0, 36)
 		emoteRow.BackgroundTransparency = 1
 		emoteRow.ZIndex = 13
@@ -1038,19 +1212,20 @@ function RunEndSurface.create(parent: Instance, callbacks: RunEndCallbacks): Run
 		emoteLayout.FillDirection = Enum.FillDirection.Horizontal
 		emoteLayout.Padding = UDim.new(0, 6)
 		emoteLayout.Parent = emoteRow
-		for _, emote in { "GG!", "REMATCH!", "NICE SHOT!" } do
+		-- Item 147: 4 one-tap Quick-Chat Reactions (safe preset strings).
+		for _, qc in RaceDepth.QUICK_CHAT_LABELS do
 			local emoteBtn = Instance.new("TextButton")
-			emoteBtn.Name = "Emote_" .. emote
-			emoteBtn.Size = UDim2.new(1 / 3, -6, 1, 0)
+			emoteBtn.Name = "QuickChat_" .. qc.text
+			emoteBtn.Size = UDim2.new(1 / 4, -6, 1, 0)
 			emoteBtn.Font = UiTheme.FONT_DISPLAY
-			emoteBtn.Text = emote
+			emoteBtn.Text = qc.label
 			emoteBtn.TextColor3 = C.TEXT_WHITE
 			emoteBtn.TextSize = 13
 			emoteBtn.ZIndex = 14
 			emoteBtn.Parent = emoteRow
 			UiTheme.styleButton(emoteBtn, C.CYAN_DARK, C.CYAN, 8)
 			UiTheme.addTextStroke(emoteBtn, 1.5)
-			local emoteText = emote
+			local emoteText = qc.text
 			emoteBtn.Activated:Connect(function()
 				if callbacks.onRaceEmote ~= nil then
 					callbacks.onRaceEmote(emoteText)

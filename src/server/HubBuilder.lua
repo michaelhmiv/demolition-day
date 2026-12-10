@@ -44,6 +44,8 @@ export type PodiumEntry = {
 	bestScore: number,
 	cotdDistance: number,
 	racesWon: number,
+	weeklyRaceWins: number?,
+	raceRating: number?,
 	trackLevels: { [string]: number }?,
 	equippedSkin: string?,
 	condemnLevel: number?,
@@ -828,7 +830,7 @@ function HubBuilder.ensureSocialHub(
 		{
 			name = "Board_RaceWins",
 			x = 21,
-			title = "RACE WINS",
+			title = "WEEKLY RACE WINS",
 			color = Color3.fromRGB(232, 54, 68),
 		},
 	}
@@ -1922,10 +1924,11 @@ function HubBuilder.updateLeaderboardPlaza(entries: { PodiumEntry })
 	table.sort(byCotD, function(a, b)
 		return a.cotdDistance > b.cotdDistance
 	end)
+	-- Item 148: the plaza board ranks this week's race wins (Monday reset).
 	local byWins = table.clone(entries)
 	table.sort(byWins, function(a, b)
-		local aw = a.racesWon or 0
-		local bw = b.racesWon or 0
+		local aw = a.weeklyRaceWins or 0
+		local bw = b.weeklyRaceWins or 0
 		if aw ~= bw then
 			return aw > bw
 		end
@@ -1974,7 +1977,7 @@ function HubBuilder.updateLeaderboardPlaza(entries: { PodiumEntry })
 	setBoard(
 		"Board_RaceWins",
 		formatTop3(byWins, function(e)
-			return tostring(math.floor(e.racesWon or 0)) .. " wins"
+			return tostring(math.floor(e.weeklyRaceWins or 0)) .. " wins"
 		end)
 	)
 

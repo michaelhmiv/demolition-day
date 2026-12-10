@@ -26,6 +26,7 @@ local UiLayout = require(Shared:WaitForChild("UiLayout"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
+local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -171,6 +172,53 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	UiTheme.addCorner(rubblePill, 10)
 	local rubbleStroke = UiTheme.addStroke(rubblePill, C.GOLD, 2)
 	UiTheme.addTextStroke(rubblePill, 2)
+
+	-- FP5 item 141: Race Rating / Division badge on the hub HUD nameplate.
+	local divisionPill = Instance.new("TextLabel")
+	divisionPill.Name = "RaceDivisionBadge"
+	divisionPill.Size = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_WIDTH + 72, 24)
+	divisionPill.Position = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_X, topInset + 48)
+	divisionPill.BackgroundColor3 = Color3.fromRGB(38, 30, 10)
+	divisionPill.BackgroundTransparency = 0.14
+	divisionPill.Font = UiTheme.FONT_DISPLAY
+	divisionPill.Text = "RATING: BRONZE 1000"
+	divisionPill.TextColor3 = C.GOLD
+	divisionPill.TextSize = 12
+	divisionPill.TextScaled = true
+	divisionPill.ZIndex = 7
+	divisionPill.Parent = root
+	UiTheme.addCorner(divisionPill, 8)
+	UiTheme.addStroke(divisionPill, C.GOLD, 1.5)
+	UiTheme.addTextStroke(divisionPill, 1.5)
+
+	-- FP5 item 136: QUICK JOIN RACE glow button (green while anyone queues).
+	local quickJoinBtn = Instance.new("TextButton")
+	quickJoinBtn.Name = "QuickJoinRaceButton"
+	quickJoinBtn.Size = UDim2.fromOffset(230, 38)
+	quickJoinBtn.Position = UDim2.fromOffset(UiLayout.HUB_RUBBLE_PILL_X, topInset + 78)
+	quickJoinBtn.Font = UiTheme.FONT_DISPLAY
+	quickJoinBtn.Text = "QUICK JOIN RACE (1/4 IN QUEUE - TAP TO JOIN!)"
+	quickJoinBtn.TextColor3 = C.TEXT_WHITE
+	quickJoinBtn.TextSize = 12
+	quickJoinBtn.TextScaled = true
+	quickJoinBtn.Visible = false
+	quickJoinBtn.ZIndex = 8
+	quickJoinBtn.Parent = root
+	UiTheme.styleButton(quickJoinBtn, C.GREEN, Color3.fromRGB(160, 255, 192), 10)
+	local quickJoinStroke = quickJoinBtn:FindFirstChildOfClass("UIStroke")
+	if quickJoinStroke ~= nil then
+		TweenService:Create(
+			quickJoinStroke,
+			TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Thickness = 3.5 }
+		):Play()
+	end
+	UiTheme.addTextStroke(quickJoinBtn, 1.5)
+	quickJoinBtn.Activated:Connect(function()
+		if callbacks.onQueueRace ~= nil then
+			callbacks.onQueueRace("ffa", raceOpenBuilds, raceAutoBackfill, raceKind, "")
+		end
+	end)
 
 	local coopPill = Instance.new("Frame")
 	coopPill.Name = "CoopMeterPill"
@@ -3238,6 +3286,64 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				partyBody.Text = table.concat(lines, "\n")
 			end
 
+			-- Item 142: party code + invite-all-hub for mobile parties.
+			local partyCodeNow = if type(raceLobby.partyCode) == "string"
+				then raceLobby.partyCode :: string
+				else RaceDepth.partyCodeFor(
+					if raceLobby.queued == true and type(raceLobby.mode) == "string"
+						then raceLobby.mode :: string
+						else "ffa",
+					myUserId
+				)
+			local copyCodeBtn = Instance.new("TextButton")
+			copyCodeBtn.Name = "CopyPartyCodeButton"
+			copyCodeBtn.LayoutOrder = 5
+			copyCodeBtn.Size = UDim2.new(1, 0, 0, 38)
+			copyCodeBtn.Font = UiTheme.FONT_DISPLAY
+			copyCodeBtn.Text = "COPY PARTY CODE: " .. partyCodeNow
+			copyCodeBtn.TextColor3 = C.TEXT_WHITE
+			copyCodeBtn.TextSize = 13
+			copyCodeBtn.ZIndex = 19
+			copyCodeBtn.Parent = drawerBody
+			UiTheme.styleButton(copyCodeBtn, C.CYAN_DARK, C.CYAN, 10)
+			copyCodeBtn.Activated:Connect(function()
+				if callbacks.onNotice ~= nil then
+					callbacks.onNotice(
+						"Party code " .. partyCodeNow .. " - share it with a friend!"
+					)
+				end
+			end)
+
+			local inviteAllBtn = Instance.new("TextButton")
+			inviteAllBtn.Name = "InviteAllHubButton"
+			inviteAllBtn.LayoutOrder = 6
+			inviteAllBtn.Size = UDim2.new(1, 0, 0, 38)
+			inviteAllBtn.Font = UiTheme.FONT_DISPLAY
+			inviteAllBtn.Text = "INVITE ALL HUB"
+			inviteAllBtn.TextColor3 = C.TEXT_WHITE
+			inviteAllBtn.TextSize = 13
+			inviteAllBtn.ZIndex = 19
+			inviteAllBtn.Parent = drawerBody
+			UiTheme.styleButton(inviteAllBtn, C.BLUE, C.CYAN, 10)
+			inviteAllBtn.Activated:Connect(function()
+				local invited = 0
+				for _, hp in hubList do
+					if
+						type(hp) == "table"
+						and type(hp.userId) == "number"
+						and hp.userId ~= myUserId
+					then
+						if callbacks.onInviteRacer ~= nil then
+							callbacks.onInviteRacer(math.floor(hp.userId :: number))
+						end
+						invited += 1
+					end
+				end
+				if callbacks.onNotice ~= nil then
+					callbacks.onNotice(string.format("INVITED %d RACERS FROM THE HUB!", invited))
+				end
+			end)
+
 			if type(raceLobby.pendingInvite) == "table" then
 				local invite = raceLobby.pendingInvite
 				local inviteCard = Instance.new("Frame")
@@ -3345,7 +3451,10 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				queueLbl.Font = UiTheme.FONT_DISPLAY
 				queueLbl.Text = string.format(
 					"QUEUED %s %d/%d - STARTING IN %ds",
-					if raceLobby.mode == "team_2v2" then "2v2" else "FFA",
+					if raceLobby.mode == "team_2v2"
+						then "2v2"
+						elseif raceLobby.mode == "duel" then "1v1 DUEL"
+						else "FFA",
 					math.floor(raceLobby.queuedCount or 0),
 					math.floor(raceLobby.targetCount or 4),
 					math.floor(raceLobby.startsInSeconds or 15)
@@ -3484,9 +3593,41 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 				end
 			end)
 
+			-- Item 137: instant 1v1 Head-to-Head Demolition Duel (bots off).
+			local duelBtn = Instance.new("TextButton")
+			duelBtn.Name = "QueueDuelButton"
+			duelBtn.LayoutOrder = 26
+			duelBtn.Size = UDim2.new(1, 0, 0, 54)
+			duelBtn.Font = UiTheme.FONT_ARCADE
+			duelBtn.Text = "START 1v1 DUEL (HEAD-TO-HEAD, NO BOTS)"
+			duelBtn.TextColor3 = C.TEXT_WHITE
+			duelBtn.TextSize = 16
+			duelBtn.TextScaled = true
+			duelBtn.ZIndex = 19
+			duelBtn.Parent = drawerBody
+			UiTheme.styleButton(
+				duelBtn,
+				Color3.fromRGB(120, 40, 180),
+				Color3.fromRGB(220, 180, 255),
+				12
+			)
+			UiTheme.addTextStroke(duelBtn, 2.5)
+			duelBtn.Activated:Connect(function()
+				closeDrawer()
+				if callbacks.onQueueRace ~= nil then
+					callbacks.onQueueRace(
+						"duel",
+						raceOpenBuilds,
+						false,
+						raceKind,
+						selectedLoanerCore
+					)
+				end
+			end)
+
 			local botBtn = Instance.new("TextButton")
 			botBtn.Name = "SoloBotPracticeRaceButton"
-			botBtn.LayoutOrder = 26
+			botBtn.LayoutOrder = 27
 			botBtn.Size = UDim2.new(1, 0, 0, 50)
 			botBtn.Font = UiTheme.FONT_DISPLAY
 			botBtn.Text = "SOLO / BOT PRACTICE RACE (vs 3 AI Rivals)"
@@ -3510,7 +3651,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			end)
 
 			local rulesLbl = Instance.new("TextLabel")
-			rulesLbl.LayoutOrder = 27
+			rulesLbl.LayoutOrder = 28
 			rulesLbl.Size = UDim2.new(1, 0, 0, 56)
 			rulesLbl.BackgroundTransparency = 1
 			rulesLbl.Font = UiTheme.FONT_BOLD
@@ -3628,6 +3769,31 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			local profile = if type(state.profile) == "table" then state.profile else {}
 			local rubble = if type(profile.Rubble) == "number" then profile.Rubble else 0
 			rubblePill.Text = UiTheme.formatRubble(rubble)
+
+			-- Items 136/141: division badge + glowing QUICK JOIN RACE.
+			local ratingNow = if type(state.raceRating) == "number"
+				then state.raceRating
+				elseif type(profile.RaceRating) == "number" then profile.RaceRating
+				else 1000
+			divisionPill.Text = "RATING: "
+				.. (
+					if type(state.raceDivisionLabel) == "string"
+						then state.raceDivisionLabel :: string
+						else RaceDepth.ratingLabel(ratingNow)
+				)
+			local padStatus = if type(state.racePadStatus) == "table"
+				then state.racePadStatus
+				else {}
+			local lobbyNow = if type(state.raceLobby) == "table" then state.raceLobby else {}
+			local queuedNow = math.floor((padStatus.queuedCount :: number?) or 0)
+			local alreadyIn = lobbyNow.queued == true or lobbyNow.inRace == true
+			quickJoinBtn.Visible = RaceDepth.quickJoinActive(queuedNow) and not alreadyIn
+			if quickJoinBtn.Visible then
+				quickJoinBtn.Text = RaceDepth.quickJoinLabel(
+					queuedNow,
+					math.floor((padStatus.targetCount :: number?) or 4)
+				)
+			end
 
 			-- Co-op Server Demolition Meter (Row 23)
 			local coopProg = if type(state.coopDemolitionProgress) == "number"

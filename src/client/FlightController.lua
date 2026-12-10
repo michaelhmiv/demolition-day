@@ -21,6 +21,7 @@ local FlightMechanics =
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 local LaunchReadiness =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaunchReadiness"))
 
@@ -111,6 +112,10 @@ local latestGlidingEmpty = false
 local latestAblativeReady = false
 local latestInUpdraft = false
 local latestGroundEffect = false
+-- FP5 items 131/138: drafting leader + grid-flyover countdown state.
+local latestRaceCountdown = 0
+local latestDraftingLeaderUserId: number? = nil
+local latestGridSpanStuds = 22
 local latestStallBuffet = false
 local latestBankingActive = false
 -- FP5 item 45: 0.2s input buffer for THROTTLE / AIR-BRAKE transitions.
@@ -451,6 +456,17 @@ function FlightController.init()
 			camLook = startLook:Lerp(chaseLook, sweepEase)
 		end
 
+		-- Item 138: 3s pre-race Grid Flyover pan across the lined-up grid.
+		if latestRaceCountdown > 0 then
+			local fly = RaceDepth.gridFlyoverOffset(
+				latestRaceCountdown,
+				balance.RACES.COUNTDOWN_SECONDS,
+				math.max(11, latestGridSpanStuds)
+			)
+			camPos = frameRocketPos + Vector3.new(fly.x, 7 + fly.y, 27)
+			camLook = frameRocketPos + Vector3.new(0, 1, -8)
+		end
+
 		-- FP4 row 224: 6.5 deg camera banking paired with the rig roll.
 		local bankRad = FlightFeel.cameraBankRad(smoothedSteerX)
 		local camCF = CFrame.lookAt(camPos, camLook) * CFrame.Angles(0, 0, bankRad)
@@ -553,6 +569,38 @@ local function makeRivalRig(entry: { [string]: any }): any
 		0,
 		tint
 	)
+	-- Item 133: golden crown marker (visible only while this rival leads).
+	local crown = Instance.new("Part")
+	crown.Name = "LeaderCrown"
+	crown.Size = Vector3.new(2.0, 0.8, 2.0)
+	crown.Color = Color3.fromRGB(252, 212, 44)
+	crown.Material = Enum.Material.Neon
+	crown.Anchored = true
+	crown.CanCollide = false
+	crown.CanQuery = false
+	crown.CanTouch = false
+	crown.Transparency = 1
+	crown:SetAttribute("LocalCF", CFrame.new(0, 3.6, 0))
+	crown.CFrame = CFrame.new(0, 3.6, 0)
+	crown.Parent = rig.model
+	-- Item 131: slipstream streaks trailing the leader while YOU draft.
+	local slipstream: { Part } = {}
+	for streakIdx = -1, 1 do
+		local streak = Instance.new("Part")
+		streak.Name = "SlipstreamStreak"
+		streak.Size = Vector3.new(0.35, 0.35, 22)
+		streak.Color = Color3.fromRGB(150, 230, 255)
+		streak.Material = Enum.Material.Neon
+		streak.Anchored = true
+		streak.CanCollide = false
+		streak.CanQuery = false
+		streak.CanTouch = false
+		streak.Transparency = 1
+		streak:SetAttribute("LocalCF", CFrame.new(streakIdx * 1.7, 0, 12))
+		streak.CFrame = CFrame.new(streakIdx * 1.7, 0, 12)
+		streak.Parent = rig.model
+		table.insert(slipstream, streak)
+	end
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "RivalNameplate"
 	bb.Size = UDim2.fromOffset(168, 32)
@@ -580,6 +628,8 @@ local function makeRivalRig(entry: { [string]: any }): any
 	end
 	return {
 		rig = rig,
+		crown = crown,
+		slipstream = slipstream,
 		plate = plate,
 		nameplate = bb,
 		targetPos = Vector3.zero,
@@ -639,8 +689,14 @@ function FlightController.updateRivalRockets(rivals: any, myDistance: number)
 			if entry.isBot ~= true then
 				displayName = "@" .. displayName
 			end
-			state.plate.Text =
-				string.format("#%d %s %s", math.max(1, state.rank), displayName, gapText)
+			local crownPrefix = if state.rank == 1 then "\u{1F451} " else ""
+			state.plate.Text = string.format(
+				"%s#%d %s %s",
+				crownPrefix,
+				math.max(1, state.rank),
+				displayName,
+				gapText
+			)
 		end
 	end
 end
@@ -650,7 +706,7 @@ renderRivalRigs = function(dt: number)
 		return
 	end
 	local cam = Workspace.CurrentCamera
-	for _, state in rivalRigs do
+	for rivalUid, state in rivalRigs do
 		state.renderPos = state.renderPos:Lerp(state.targetPos, math.min(1, dt * 14))
 		local camCF = if cam ~= nil
 			then cam.CFrame
@@ -680,6 +736,18 @@ renderRivalRigs = function(dt: number)
 			state.speed,
 			camCF
 		)
+		-- Items 131/133: crown on the leader, slipstream from the leader
+		-- back to you while drafting (purely visual wind streaks).
+		if state.crown ~= nil then
+			state.crown.Transparency = if state.rank == 1 then 0.1 else 1
+		end
+		local draftingThis = latestDraftingLeaderUserId ~= nil
+			and rivalUid == latestDraftingLeaderUserId
+		if type(state.slipstream) == "table" then
+			for _, streakPart in state.slipstream do
+				streakPart.Transparency = if draftingThis then 0.55 else 1
+			end
+		end
 	end
 end
 
@@ -879,6 +947,13 @@ function FlightController.onFlightTick(state: { [string]: any })
 	latestStallBuffet = state.stallBuffetActive == true
 	latestBankingActive = state.bankingActive == true
 	latestAfterburnerUnlocked = state.afterburnerUnlocked == true
+	latestRaceCountdown = if type(state.raceCountdown) == "number" then state.raceCountdown else 0
+	latestDraftingLeaderUserId = if type(state.draftingLeaderUserId) == "number"
+		then math.floor(state.draftingLeaderUserId)
+		else nil
+	if type(state.raceRivals) == "table" then
+		latestGridSpanStuds = math.max(11, #state.raceRivals * balance.RACES.LANE_SPACING_STUDS)
+	end
 	latestThermalSurge = state.thermalSurgeActive == true
 	latestVectoredUnlocked = state.vectoredUnlocked == true
 	if type(state.fuel) == "number" and type(state.maxFuel) == "number" then

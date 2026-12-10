@@ -2658,6 +2658,47 @@ function FieldBuilder.buildWreckRefillOrb(
 	light.Range = 14
 	light.Brightness = 1.6
 	light.Parent = orb
+	-- Item 135: unmistakable pulsing beacon + REFILL ORB! micro-icon so
+	-- trailing racers never miss the 8s per-player refill window.
+	local beaconColor = if isShield then orb.Color else Color3.fromRGB(150, 255, 70)
+	local beam = makeDecorPart(
+		name .. "_Beacon",
+		Vector3.new(1.4, 44, 1.4),
+		CFrame.new(worldPos[1], worldPos[2] + 22, worldPos[3]),
+		beaconColor,
+		Enum.Material.Neon,
+		orbFolder,
+		0.55
+	)
+	beam.Parent = orb
+	local orbTag = Instance.new("BillboardGui")
+	orbTag.Name = "RefillOrbTag"
+	orbTag.Size = UDim2.fromOffset(150, 30)
+	orbTag.StudsOffset = Vector3.new(0, 3.4, 0)
+	orbTag.MaxDistance = 300
+	orbTag.Parent = orb
+	local orbTagLbl = Instance.new("TextLabel")
+	orbTagLbl.Size = UDim2.fromScale(1, 1)
+	orbTagLbl.BackgroundTransparency = 1
+	orbTagLbl.Font = Enum.Font.FredokaOne
+	orbTagLbl.Text = "REFILL ORB!"
+	orbTagLbl.TextColor3 = beaconColor
+	orbTagLbl.TextScaled = true
+	orbTagLbl.Parent = orbTag
+	local orbTagStroke = Instance.new("UIStroke")
+	orbTagStroke.Color = Color3.fromRGB(10, 18, 8)
+	orbTagStroke.Thickness = 2
+	orbTagStroke.Parent = orbTagLbl
+	TweenService:Create(
+		light,
+		TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Brightness = 3.2 }
+	):Play()
+	TweenService:Create(
+		beam,
+		TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Transparency = 0.8 }
+	):Play()
 	Debris:AddItem(orb, balance.RACES.WRECK_ORB_LIFETIME_SECONDS)
 end
 
@@ -2721,15 +2762,15 @@ function FieldBuilder.buildRaceFinishArch(
 	for _, side in { -1, 1 } do
 		makeDecorPart(
 			if side == -1 then "FinishPylonL" else "FinishPylonR",
-			Vector3.new(2.2, 52, 2.2),
-			CFrame.new(gx + side * halfW, 26, gz),
+			Vector3.new(3, 64, 3),
+			CFrame.new(gx + side * halfW, 32, gz),
 			Color3.fromRGB(250, 204, 21),
 			Enum.Material.Neon,
 			folder,
 			0.25
 		)
 	end
-	local cols = 12
+	local cols = 16
 	local colW = (halfW * 2) / cols
 	for col = 1, cols do
 		local dark = (col % 2) == 0
@@ -2737,6 +2778,18 @@ function FieldBuilder.buildRaceFinishArch(
 			"FinishChecker_" .. tostring(col),
 			Vector3.new(colW, 3.4, 0.8),
 			CFrame.new(gx - halfW + colW * (col - 0.5), 48, gz),
+			if dark then Color3.fromRGB(16, 18, 24) else Color3.fromRGB(245, 245, 245),
+			Enum.Material.SmoothPlastic,
+			folder
+		)
+	end
+	-- Item 130: second inverted checker row makes the arch read massive.
+	for col = 1, cols do
+		local dark = (col % 2) == 1
+		makeDecorPart(
+			"FinishCheckerTop_" .. tostring(col),
+			Vector3.new(colW, 3.4, 0.8),
+			CFrame.new(gx - halfW + colW * (col - 0.5), 52, gz),
 			if dark then Color3.fromRGB(16, 18, 24) else Color3.fromRGB(245, 245, 245),
 			Enum.Material.SmoothPlastic,
 			folder

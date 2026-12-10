@@ -927,6 +927,7 @@ function HudController.init()
 				raceMode = mode,
 				openBuilds = openBuilds,
 				autoBackfill = autoBackfill == true,
+				wantsBots = if mode == "duel" then false else autoBackfill == true,
 				raceKind = raceKind or "sprint",
 				loanerSpecializationId = loanerSpecializationId or "",
 			})

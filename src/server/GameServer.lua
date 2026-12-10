@@ -22,6 +22,7 @@ local GameCore = require(Shared:WaitForChild("GameCore"))
 local MetaSystem = require(Shared:WaitForChild("MetaSystem"))
 local Monetization = require(Shared:WaitForChild("Monetization"))
 local RaceCore = require(Shared:WaitForChild("RaceCore"))
+local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
 local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
@@ -107,7 +108,7 @@ local function refreshHubRocketPad(userId: number)
 	local condemnLv = math.floor((sess.profile.CondemnLevel :: number?) or 0)
 	local plaque = Instance.new("BillboardGui")
 	plaque.Name = "PowerBadgePlaque"
-	plaque.Size = UDim2.fromOffset(210, 52)
+	plaque.Size = UDim2.fromOffset(220, 72)
 	plaque.StudsOffset = Vector3.new(0, 4.6, 0)
 	plaque.MaxDistance = 64
 	plaque.Parent = pad
@@ -117,9 +118,10 @@ local function refreshHubRocketPad(userId: number)
 	plaqueLbl.BackgroundTransparency = 0.25
 	plaqueLbl.Font = Enum.Font.FredokaOne
 	plaqueLbl.Text = string.format(
-		"%s\n%s",
+		"%s\n%s\n%s",
 		string.upper(TrackSystem.buildArchetypeLabel(levels, specId)),
-		TrackSystem.powerBadgeText(levels, specId, condemnLv)
+		TrackSystem.powerBadgeText(levels, specId, condemnLv),
+		RaceDepth.ratingLabel(math.floor((sess.profile.RaceRating :: number?) or 1000))
 	)
 	plaqueLbl.TextColor3 = Color3.fromRGB(252, 212, 44)
 	plaqueLbl.TextScaled = true
@@ -263,6 +265,12 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 			racesWon = if type(other.profile.RacesWon) == "number"
 				then other.profile.RacesWon
 				else 0,
+			weeklyRaceWins = if type(other.profile.WeeklyRaceWins) == "number"
+				then other.profile.WeeklyRaceWins
+				else 0,
+			raceRating = if type(other.profile.RaceRating) == "number"
+				then other.profile.RaceRating
+				else 1000,
 		})
 	end
 
@@ -301,6 +309,12 @@ local function makeStateSnapshot(userId: number): { [string]: any }?
 		),
 		canCondemn = MetaSystem.canCondemn(sess.profile),
 		raceLobby = GameCore.getRaceLobbySnapshot(core, userId, os.clock()),
+		racePadStatus = GameCore.getRacePadStatus(core, os.clock()),
+		raceRating = math.floor((sess.profile.RaceRating :: number?) or 1000),
+		raceDivisionLabel = RaceDepth.ratingLabel(
+			math.floor((sess.profile.RaceRating :: number?) or 1000)
+		),
+		weeklyRaceWins = math.floor((sess.profile.WeeklyRaceWins :: number?) or 0),
 		dailyLoginAvailable = sess.profile.LastDailyLoginDate ~= getUtcDate(),
 		-- FP4 row 207: Daily Course modal data (seed, date, global top 10).
 		cotdDate = getUtcDate(),
@@ -391,6 +405,12 @@ function GameServer.start()
 				bestScore = bScore,
 				cotdDistance = cDist,
 				racesWon = if type(s.profile.RacesWon) == "number" then s.profile.RacesWon else 0,
+				weeklyRaceWins = if type(s.profile.WeeklyRaceWins) == "number"
+					then s.profile.WeeklyRaceWins
+					else 0,
+				raceRating = if type(s.profile.RaceRating) == "number"
+					then s.profile.RaceRating
+					else 1000,
 				trackLevels = s.profile.TrackLevels,
 				equippedSkin = (s.profile.EquippedSkin :: string?) or "",
 				condemnLevel = (s.profile.CondemnLevel :: number?) or 0,
@@ -1099,6 +1119,11 @@ function GameServer.start()
 					"RaceWinsAllTime",
 					player.UserId,
 					math.floor((winSess.profile.RacesWon :: number?) or 0)
+				)
+				updateOrderedLeaderboard(
+					"WeeklyRaceWins_" .. RaceDepth.weekKeyForDate(getUtcDate()),
+					player.UserId,
+					math.floor((winSess.profile.WeeklyRaceWins :: number?) or 0)
 				)
 			end
 		end

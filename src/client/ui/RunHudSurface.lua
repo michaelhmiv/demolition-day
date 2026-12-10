@@ -22,6 +22,7 @@ local UiTheme = require(script.Parent.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 
 local RunHudSurface = {}
 
@@ -761,6 +762,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	standingsCard.ZIndex = 6
 	standingsCard.Parent = root
 	UiTheme.styleCard(standingsCard, C.GOLD, 8, 1.5)
+	local standingsStroke = standingsCard:FindFirstChildOfClass("UIStroke")
 
 	local standingsHeader = Instance.new("TextLabel")
 	standingsHeader.Name = "Header"
@@ -810,6 +812,52 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	gapLabel.ZIndex = 7
 	gapLabel.Parent = standingsCard
 	UiTheme.addTextStroke(gapLabel, 1.5)
+
+	-- FP5 items 131/132: drafting label under the standings card and the
+	-- Rival Ahead/Behind directional pips on the top/bottom screen edges.
+	local draftingLabel = Instance.new("TextLabel")
+	draftingLabel.Name = "DraftingLabel"
+	draftingLabel.Size = UDim2.new(0.32, 0, 0, 20)
+	draftingLabel.Position = UDim2.new(0.66, 0, 0, topY + 184)
+	draftingLabel.BackgroundColor3 = Color3.fromRGB(14, 48, 64)
+	draftingLabel.BackgroundTransparency = 0.15
+	draftingLabel.Font = UiTheme.FONT_DISPLAY
+	draftingLabel.Text = "DRAFTING! SLIPSTREAM -5% FUEL"
+	draftingLabel.TextColor3 = Color3.fromRGB(140, 230, 255)
+	draftingLabel.TextSize = 11
+	draftingLabel.TextScaled = true
+	draftingLabel.Visible = false
+	draftingLabel.ZIndex = 6
+	draftingLabel.Parent = root
+	UiTheme.addCorner(draftingLabel, 8)
+	UiTheme.addStroke(draftingLabel, Color3.fromRGB(90, 200, 255), 1.5)
+	UiTheme.addTextStroke(draftingLabel, 1.5)
+
+	local function makeRivalPip(name: string, atBottom: boolean): TextLabel
+		local pip = Instance.new("TextLabel")
+		pip.Name = name
+		pip.Size = UDim2.fromOffset(230, 24)
+		pip.AnchorPoint = Vector2.new(0.5, if atBottom then 1 else 0)
+		pip.Position = if atBottom
+			then UDim2.new(0.5, 0, 1, -38)
+			else UDim2.new(0.5, 0, 0, topY + 2)
+		pip.BackgroundColor3 = Color3.fromRGB(46, 24, 8)
+		pip.BackgroundTransparency = 0.18
+		pip.Font = UiTheme.FONT_DISPLAY
+		pip.Text = ""
+		pip.TextColor3 = C.GOLD
+		pip.TextSize = 12
+		pip.TextScaled = true
+		pip.Visible = false
+		pip.ZIndex = 6
+		pip.Parent = root
+		UiTheme.addCorner(pip, 8)
+		UiTheme.addStroke(pip, C.GOLD, 1.5)
+		UiTheme.addTextStroke(pip, 1.5)
+		return pip
+	end
+	local rivalPipTop = makeRivalPip("RivalPipTop", false)
+	local rivalPipBottom = makeRivalPip("RivalPipBottom", true)
 
 	-- Row 81: Red/Blue team badge beside the Score pill (2v2 only).
 	local teamBadge = Instance.new("TextLabel")
@@ -2024,6 +2072,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				standingsCard.Visible = false
 				teamBadge.Visible = false
 				raceKindLabel.Visible = false
+				draftingLabel.Visible = false
+				rivalPipTop.Visible = false
+				rivalPipBottom.Visible = false
 				minimap.Visible = false
 				return
 			end
@@ -2119,6 +2170,46 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				end
 			else
 				gapLabel.Text = ""
+			end
+
+			-- Item 150: thin 2px team-colored border accent on the
+			-- Standings Pill during 2v2 (gold in FFA/duels).
+			if standingsStroke ~= nil then
+				local border = RaceDepth.teamBorderRgb(info.myTeamId, info.raceMode)
+				if border ~= nil then
+					standingsStroke.Color = Color3.fromRGB(
+						math.floor(border.rgb[1]),
+						math.floor(border.rgb[2]),
+						math.floor(border.rgb[3])
+					)
+					standingsStroke.Thickness = border.thickness
+				else
+					standingsStroke.Color = C.GOLD
+					standingsStroke.Thickness = 1.5
+				end
+			end
+
+			-- Items 131/132: drafting label + rival directional pips.
+			draftingLabel.Visible = info.draftingActive == true
+			rivalPipTop.Visible = false
+			rivalPipBottom.Visible = false
+			local pip = info.raceRivalPip
+			if
+				type(pip) == "table"
+				and pip.visible == true
+				and type(pip.distanceStuds) == "number"
+			then
+				local pipName = tostring(pip.name or "Rival")
+				local pipText = string.format("%dm", math.floor(pip.distanceStuds))
+				if pip.direction == "ahead" then
+					rivalPipTop.Text =
+						string.format("\u{25B2} RIVAL AHEAD - %s %s", pipName, pipText)
+					rivalPipTop.Visible = true
+				elseif pip.direction == "behind" then
+					rivalPipBottom.Text =
+						string.format("\u{25BC} RIVAL BEHIND - %s %s", pipName, pipText)
+					rivalPipBottom.Visible = true
+				end
 			end
 
 			-- Row 81: team badge beside the Score pill.

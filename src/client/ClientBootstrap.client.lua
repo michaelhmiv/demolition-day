@@ -28,6 +28,8 @@ local activeRunIsCotD = false
 local activeRunIsRace = false
 local raceSpectateRunId: number? = nil
 local lastRaceDistance = 0
+-- FP5 item 130: Blitz heartbeat sting throttle (once per second + stamp).
+local lastBlitzHeartbeatWhole = -1
 
 AudioController.init()
 FlightController.init()
@@ -106,6 +108,13 @@ local function handleRunEnded(payload: any)
 	)
 	if wasRace then
 		raceSpectateRunId = finishedId
+		-- Item 130: sprint finish-arch fireworks at your own finish line.
+		if payload.endReason == "finish" and payload.raceKind == "sprint" then
+			if type(payload.pos) == "table" then
+				EffectsController.spawnFinishFireworks(payload.pos)
+			end
+			AudioController.playFinishFireworks()
+		end
 	end
 	local curDist = if type(payload.distance) == "number" then payload.distance else 0
 	local curChain = if type(payload.chainMultiplier) == "number"
@@ -140,6 +149,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		activeCourseIndex = courseIdx
 		activeRunIsCotD = payload.isCotD == true
 		activeRunIsRace = payload.isRace == true
+		lastBlitzHeartbeatWhole = -1
 		FlightController.onRunStarted(
 			runId,
 			courseIdx,
@@ -178,6 +188,20 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(payload.nextRivalAhead) == "number" then payload.nextRivalAhead else nil
 		)
 		HudController.updateRaceStandings(payload.raceStandings, payload)
+		-- Item 130: 15 SECONDS LEFT! heartbeat for 90s Score Blitz races.
+		if
+			payload.raceHeartbeatActive == true
+			and type(payload.raceBlitzSecondsLeft) == "number"
+		then
+			local wholeLeft = math.max(0, math.ceil(payload.raceBlitzSecondsLeft))
+			if wholeLeft ~= lastBlitzHeartbeatWhole then
+				lastBlitzHeartbeatWhole = wholeLeft
+				AudioController.playBlitzHeartbeat()
+				if wholeLeft == 15 then
+					HudController.triggerStatusStamp("15 SECONDS LEFT!")
+				end
+			end
+		end
 		if type(payload.raceRivals) == "table" then
 			FlightController.updateRivalRockets(
 				payload.raceRivals,
@@ -413,9 +437,27 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	elseif kind == "RaceClaim" then
 		if payload.kind == "claim" then
 			EffectsController.spawnRivalClaim(payload)
+			-- Items 128/129: First-Blood + Team Assist callouts.
+			if payload.firstBlood == true then
+				AudioController.playRaceBonus()
+				HudController.showServerCallout("FIRST BLOOD! +150 - first Landmark Core!")
+			end
+			if payload.teamCombo == true then
+				AudioController.playRaceBonus()
+				HudController.showServerCallout(
+					string.format(
+						"TEAM ASSIST! +%s - core cracked and smashed by teammates!",
+						tostring(payload.teamComboBonus or 0)
+					)
+				)
+			end
 		elseif payload.kind == "finish" then
 			local finishName = tostring(payload.byName or "Rival")
 			local finishRank = if type(payload.rank) == "number" then payload.rank else 0
+			if type(payload.pos) == "table" then
+				EffectsController.spawnFinishFireworks(payload.pos)
+				AudioController.playFinishFireworks()
+			end
 			HudController.showServerCallout(
 				string.format("FINISH! %s took #%d!", finishName, finishRank)
 			)
@@ -439,7 +481,12 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				speed = payload.leaderSpeed,
 			})
 		end
-		HudController.showRaceSpectate(tostring(payload.leaderName or "Leader"))
+		-- Item 146: crashed 2v2 racers spectate their teammate's camera.
+		local spectateLabel = tostring(payload.leaderName or "Leader")
+		if payload.isTeammateSpectate == true then
+			spectateLabel = "TEAMMATE " .. spectateLabel
+		end
+		HudController.showRaceSpectate(spectateLabel)
 	elseif kind == "RaceQueued" then
 		if type(payload.needed) == "number" and type(payload.consentCount) == "number" then
 			HudController.showServerCallout(

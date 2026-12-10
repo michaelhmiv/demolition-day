@@ -1062,14 +1062,84 @@ balance.RACES = {
 	WRECK_ORB_LIFETIME_SECONDS = 8,
 	RACE_STREAK_PER_RACE_MULT = 0.10, -- row 83: +10% Rubble per consecutive race in the same lobby
 	RACE_STREAK_MAX_MULT = 0.50, -- streak bonus caps at +50%
-	-- Row 61: AI Bot Racers for SOLO / BOT PRACTICE and lobby backfill.
+	-- Row 61 + FP5 item 126: AI Bot Racers for SOLO / BOT PRACTICE and lobby
+	-- backfill, each with a distinct personality + loadout (TrackSystem preset
+	-- name + Specialization Core). The three headline bots lead the pool so
+	-- solo practice always fields Bulldozer/Ace/Ricochet; the legacy trio
+	-- fills larger backfilled fields with the same personalities.
 	BOT_DEFS = {
-		{ userId = -101, name = "Bot_Apex", skill = 0.9 },
-		{ userId = -102, name = "Bot_Viper", skill = 0.75 },
-		{ userId = -103, name = "Bot_Blaze", skill = 0.6 },
+		{
+			userId = -104,
+			name = "Bot_Bulldozer",
+			skill = 0.8,
+			personality = "bulldozer",
+			loadoutId = "ram",
+			specializationId = "juggernaut",
+		},
+		{
+			userId = -105,
+			name = "Bot_Ace",
+			skill = 0.85,
+			personality = "ace",
+			loadoutId = "speed",
+			specializationId = "afterburner",
+		},
+		{
+			userId = -106,
+			name = "Bot_Ricochet",
+			skill = 0.7,
+			personality = "ricochet",
+			loadoutId = "ricochet",
+			specializationId = "pinball",
+		},
+		{
+			userId = -101,
+			name = "Bot_Apex",
+			skill = 0.9,
+			personality = "ace",
+			loadoutId = "speed",
+			specializationId = "afterburner",
+		},
+		{
+			userId = -102,
+			name = "Bot_Viper",
+			skill = 0.75,
+			personality = "ricochet",
+			loadoutId = "ricochet",
+			specializationId = "pinball",
+		},
+		{
+			userId = -103,
+			name = "Bot_Blaze",
+			skill = 0.6,
+			personality = "bulldozer",
+			loadoutId = "ram",
+			specializationId = "juggernaut",
+		},
 	},
-	-- Row 80: quick-emote pings on the Race Podium.
+	-- Row 80: legacy quick-emote pings on the Race Podium (still accepted).
 	EMOTES = { "GG!", "REMATCH!", "NICE SHOT!" },
+	-- FP5 items 126-150: race-depth constants (pure rules in RaceDepth.lua).
+	FIRST_BLOOD_BONUS_SCORE = 150, -- item 129: first Landmark Core of the race
+	TEAM_COMBO_WINDOW_SECONDS = 2, -- item 128: crack -> teammate smash window
+	TEAM_COMBO_BONUS_FRACTION = 0.25, -- item 128: TEAM ASSIST! +25% to both
+	DRAFTING_MIN_GAP_STUDS = 6, -- item 131: slipstream engagement band
+	DRAFTING_MAX_GAP_STUDS = 45,
+	DRAFTING_LATERAL_STUDS = 8,
+	DRAFTING_EFFICIENCY = 0.05, -- item 131: +5% fuel efficiency while drafting
+	RIVAL_PIP_RANGE_STUDS = 80, -- item 132: Rival Ahead/Behind pip range
+	GRID_LOCK_SECONDS = 3, -- item 149: grid locks at T-3s (the countdown length)
+	GRID_FLYOVER_SECONDS = 3, -- item 138: pre-race camera pan length
+	REMATCH_VOTE_SECONDS = 5, -- item 144: podium rematch vote window
+	DUEL_RACERS = 2, -- item 137: 1v1 Head-to-Head Demolition Duel field
+	BLITZ_HEARTBEAT_SECONDS = 15, -- item 130: final-stretch heartbeat cue
+	FINISH_FIREWORK_BURSTS = 5, -- item 130: sprint finish-arch fireworks
+	GHOST_OUTLINE_SECONDS = 2.5, -- item 134: destroyed-building ghost flash
+	RATING_START = 1000, -- item 141: Race Rating starting points
+	RATING_FLOOR = 100,
+	RATING_CEIL = 3000,
+	-- Item 147: one-tap Quick-Chat Reactions (100% safe preset strings).
+	QUICK_CHAT = { "NICE!", "BOOM!", "GG!", "REMATCH!" },
 }
 
 --------------------------------------------------------------------------------

@@ -12,6 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("balance"))
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local CurrencyFormat =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CurrencyFormat"))
@@ -1451,6 +1452,44 @@ function EffectsController.spawnCraneDrop(localPos: { number })
 	)
 end
 
+-- FP5 item 130: sprint finish-arch fireworks (expanding neon bursts).
+function EffectsController.spawnFinishFireworks(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local center = Vector3.new(w[1], w[2] + 14, w[3])
+	local burstColors = {
+		Color3.fromRGB(252, 211, 77),
+		Color3.fromRGB(244, 114, 182),
+		Color3.fromRGB(96, 200, 255),
+		Color3.fromRGB(74, 222, 128),
+		Color3.fromRGB(255, 146, 60),
+	}
+	for burstIdx = 1, balance.RACES.FINISH_FIREWORK_BURSTS do
+		local delaySec = (burstIdx - 1) * 0.18
+		task.delay(delaySec, function()
+			local burst = Instance.new("Part")
+			burst.Name = "FinishFirework"
+			burst.Shape = Enum.PartType.Ball
+			burst.Size = Vector3.new(2, 2, 2)
+			burst.Color = burstColors[burstIdx]
+			burst.Material = Enum.Material.Neon
+			burst.Anchored = true
+			burst.CanCollide = false
+			burst.CanQuery = false
+			burst.CanTouch = false
+			burst.Transparency = 0.2
+			burst.CFrame =
+				CFrame.new(center + Vector3.new((burstIdx - 3) * 7, (burstIdx % 2) * 5, 0))
+			burst.Parent = Workspace
+			Debris:AddItem(burst, 0.85)
+			TweenService:Create(
+				burst,
+				TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Size = Vector3.new(13, 13, 13), Transparency = 1 }
+			):Play()
+		end)
+	end
+end
+
 function EffectsController.spawnRivalClaim(ev: { [string]: any })
 	if type(ev.pos) ~= "table" then
 		return
@@ -1468,6 +1507,43 @@ function EffectsController.spawnRivalClaim(ev: { [string]: any })
 		Color3.fromRGB(250, 204, 21),
 		1.15
 	)
+	-- Item 134: Destroyed Building Ghost Outline in the claimer's team
+	-- color, flashing briefly on the wreckage so trailers read the claim.
+	local ghostColor = Color3.fromRGB(250, 204, 21)
+	if ev.teamId == "red" then
+		ghostColor = Color3.fromRGB(232, 46, 62)
+	elseif ev.teamId == "blue" then
+		ghostColor = Color3.fromRGB(38, 122, 244)
+	elseif type(ev.trailColor) == "table" then
+		local tc = ev.trailColor
+		ghostColor = Color3.fromRGB(
+			math.floor(tc[1] or 250),
+			math.floor(tc[2] or 204),
+			math.floor(tc[3] or 21)
+		)
+	end
+	local ghost = Instance.new("Part")
+	ghost.Name = "DestroyedGhostOutline"
+	ghost.Size = Vector3.new(10, 10, 1.2)
+	ghost.Color = ghostColor
+	ghost.Material = Enum.Material.Neon
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanQuery = false
+	ghost.CanTouch = false
+	ghost.Transparency = 0.62
+	ghost.CFrame = CFrame.new(w[1], w[2], w[3])
+	ghost.Parent = Workspace
+	Debris:AddItem(ghost, balance.RACES.GHOST_OUTLINE_SECONDS)
+	TweenService:Create(
+		ghost,
+		TweenInfo.new(
+			balance.RACES.GHOST_OUTLINE_SECONDS,
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.Out
+		),
+		{ Transparency = 1 }
+	):Play()
 end
 
 return EffectsController

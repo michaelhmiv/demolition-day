@@ -474,4 +474,41 @@ function AudioController.playCosmeticPreview(cosmeticId: string)
 	end
 end
 
+-- FP5 item 130: Blitz final-stretch heartbeat (double thump per second).
+function AudioController.playBlitzHeartbeat()
+	if sfxMuted then
+		return
+	end
+	playOneShot(AudioController.SOUND_IDS.odometerTick, 0.7, 0.55)
+	task.delay(0.16, function()
+		playOneShot(AudioController.SOUND_IDS.odometerTick, 0.55, 0.45)
+	end)
+end
+
+-- FP5 item 130: sprint finish fireworks pops (staggered bursts).
+function AudioController.playFinishFireworks()
+	if sfxMuted then
+		return
+	end
+	for burstIdx = 1, 5 do
+		local delaySec = (burstIdx - 1) * 0.18
+		local pitch = 0.7 + burstIdx * 0.12
+		if delaySec > 0.01 then
+			task.delay(delaySec, function()
+				playOneShot(AudioController.SOUND_IDS.explosion, 0.35, pitch)
+			end)
+		else
+			playOneShot(AudioController.SOUND_IDS.explosion, 0.35, pitch)
+		end
+	end
+end
+
+-- FP5 items 128/129: FIRST BLOOD / TEAM ASSIST bonus sting.
+function AudioController.playRaceBonus()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.6)
+	task.delay(0.08, function()
+		playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.5, 1.9)
+	end)
+end
+
 return AudioController

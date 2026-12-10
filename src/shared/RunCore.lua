@@ -72,6 +72,7 @@ export type RunSummary = {
 	isRace: boolean?,
 	racePlacementBonus: number?,
 	raceStreakBonus: number?,
+	raceRating: number?,
 	-- FP5 Section 2 skill counters (optional for hand-built summaries).
 	nearMisses: number?,
 	clutchSaves: number?,

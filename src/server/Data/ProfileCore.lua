@@ -183,6 +183,10 @@ function ProfileCore.defaultData(): ProfileData
 		LifetimeCoresDestroyed = 0,
 		RacesWon = 0,
 		RacesFinished = 0,
+		-- FP5 items 141/148: Race Rating (Bronze 1000 start) + weekly wins.
+		RaceRating = 1000,
+		WeeklyRaceWins = 0,
+		WeeklyRaceWinsWeek = "",
 		RaceStreakCount = 0,
 		LastRaceLobbyKey = "",
 		UnlockedMilestones = {},
@@ -245,6 +249,15 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.LifetimeCoresDestroyed = math.max(0, math.floor(data.LifetimeCoresDestroyed))
 	data.RacesWon = math.max(0, math.floor(data.RacesWon))
 	data.RacesFinished = math.max(0, math.floor(data.RacesFinished))
+	data.RaceRating = math.clamp(
+		if isFinite(data.RaceRating) then math.floor(data.RaceRating) else 1000,
+		100,
+		3000
+	)
+	data.WeeklyRaceWins = math.max(0, math.floor(data.WeeklyRaceWins))
+	if type(data.WeeklyRaceWinsWeek) ~= "string" then
+		data.WeeklyRaceWinsWeek = ""
+	end
 	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
 	data.LifetimeBestChainMultiplier =
 		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
@@ -633,6 +646,7 @@ function ProfileCore.orderedWipeStoreNames(utcDate: string, utcWeekKey: string):
 		"RaceWinsAllTime",
 		"CotD_" .. utcDate,
 		"WeeklyDist_" .. utcWeekKey,
+		"WeeklyRaceWins_" .. utcWeekKey,
 	}
 end
 

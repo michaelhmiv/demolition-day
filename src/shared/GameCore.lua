@@ -17,6 +17,7 @@ local MetaSystem = require("./MetaSystem")
 local CosmeticShop = require("./CosmeticShop")
 local Monetization = require("./Monetization")
 local RaceCore = require("./RaceCore")
+local RaceDepth = require("./RaceDepth")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
 local TextSafety = require("./TextSafety")
@@ -89,6 +90,7 @@ export type RaceQueueEntry = {
 	raceKind: RaceCore.RaceKind,
 	ready: boolean,
 	queuedAt: number,
+	wantsBots: boolean,
 }
 
 export type RacePendingEvent = {
@@ -267,6 +269,9 @@ local function pruneStaleRaceQueue(core: CoreState, mode: string)
 end
 
 local function raceTargetCount(mode: string): number
+	if mode == "duel" then
+		return balance.RACES.DUEL_RACERS
+	end
 	if mode == "team_2v2" then
 		return balance.RACES.TEAM_TARGET_RACERS
 	end
@@ -291,6 +296,8 @@ local function buildRaceStartInfo(
 			teamId: string,
 			laneIndex: number,
 			trailColor: { number },
+			personality: string,
+			rating: number,
 		}
 	} =
 		{}
@@ -304,6 +311,8 @@ local function buildRaceStartInfo(
 				teamId = racer.teamId,
 				laneIndex = racer.laneIndex,
 				trailColor = racer.trailColor,
+				personality = racer.personality,
+				rating = racer.rating,
 			})
 		end
 	end
@@ -332,6 +341,8 @@ local function buildRaceStartInfo(
 		fairPlayTag = raceFairPlayTag(match.openBuilds),
 		modePill = "MULTIPLAYER RACE",
 		matchId = match.matchId,
+		gridLocked = true, -- item 149: roster sealed at T-3s countdown start
+		gridFlyoverSeconds = balance.RACES.GRID_FLYOVER_SECONDS,
 		racers = racerList,
 		trackLevels = myLevels,
 		equippedSkin = (session.profile.EquippedSkin :: string?) or "",
@@ -356,6 +367,11 @@ local function startRaceMatch(
 			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	},
 	now: number
@@ -416,6 +432,11 @@ local function appendBotRoster(
 			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	},
 	count: number
@@ -439,6 +460,9 @@ local function appendBotRoster(
 				name = def.name,
 				isBot = true,
 				skill = def.skill,
+				personality = def.personality,
+				loadoutId = def.loadoutId,
+				specializationId = def.specializationId,
 			})
 			added += 1
 		end
@@ -460,7 +484,23 @@ local function tryStartRaceLobby(
 	local first = queue[1]
 	local humansToTake = math.min(#queue, balance.RACES.MAX_RACERS)
 	local botCount = 0
-	if humansToTake >= target then
+	-- Item 137: 1v1 Head-to-Head Duel. Two queued humans with bots OFF
+	-- start instantly as a 2-racer duel; nobody waits for backfill.
+	if mode == "duel" and RaceDepth.duelReady(#queue, first.wantsBots) then
+		humansToTake = balance.RACES.DUEL_RACERS
+		botCount = 0
+	elseif mode == "duel" then
+		if
+			allowBackfillNow
+			and first.autoBackfill
+			and now - first.queuedAt >= balance.RACES.LOBBY_BACKFILL_SECONDS
+		then
+			humansToTake = math.min(#queue, balance.RACES.DUEL_RACERS)
+			botCount = math.max(0, balance.RACES.DUEL_RACERS - humansToTake)
+		else
+			return nil
+		end
+	elseif humansToTake >= target then
 		humansToTake = if mode == "team_2v2" then target else math.min(humansToTake, target + 2)
 	elseif allowBackfillNow and first.autoBackfill then
 		local elapsed = now - first.queuedAt
@@ -484,6 +524,11 @@ local function tryStartRaceLobby(
 			specializationId: string?,
 			isBot: boolean?,
 			skill: number?,
+			personality: string?,
+			loadoutId: string?,
+			equippedSkin: string?,
+			equippedTrail: string?,
+			rating: number?,
 		}
 	} =
 		{}
@@ -498,13 +543,19 @@ local function tryStartRaceLobby(
 				condemnLevel = math.floor((sess.profile.CondemnLevel :: number?) or 0),
 				specializationId = entry.loanerSpecializationId
 					or sess.profile.ActiveSpecialization :: string?,
+				equippedSkin = (sess.profile.EquippedSkin :: string?) or "",
+				equippedTrail = (sess.profile.EquippedTrail :: string?) or "",
+				rating = math.floor((sess.profile.RaceRating :: number?) or 1000),
 			})
 		end
 	end
 	if botCount > 0 then
 		appendBotRoster(roster, botCount)
 	end
-	local raceMode: RaceCore.RaceMode = if mode == "team_2v2" then "team_2v2" else "ffa"
+	local raceMode: RaceCore.RaceMode = if mode == "team_2v2"
+		then "team_2v2"
+		elseif mode == "duel" then "duel"
+		else "ffa"
 	local started = startRaceMatch(core, raceMode, first.raceKind, first.openBuilds, roster, now)
 	local remaining: { RaceQueueEntry } = {}
 	for i = humansToTake + 1, #queue do
@@ -533,6 +584,8 @@ function GameCore.getRaceLobbySnapshot(
 		anyQueuedCount += #queueAny
 	end
 	snap.anyQueuedCount = anyQueuedCount
+	-- Item 142: shareable party code for the Race Lobby modal.
+	snap.partyCode = RaceDepth.partyCodeFor(snap.mode or "ffa", userId)
 	if session.raceInviteFromUserId ~= nil then
 		snap.pendingInvite = {
 			fromUserId = session.raceInviteFromUserId,
@@ -577,6 +630,9 @@ function GameCore.getRaceLobbySnapshot(
 				snap.raceKind = entry.raceKind
 				snap.position = idx
 				snap.queuedCount = #queue
+				snap.partyCode = RaceDepth.partyCodeFor(mode, queue[1].userId)
+				snap.wantsBots = entry.wantsBots
+				snap.duelReady = RaceDepth.duelReady(#queue, entry.wantsBots)
 				snap.targetCount = raceTargetCount(mode)
 				snap.startsInSeconds = startsIn
 				snap.members = members
@@ -645,7 +701,36 @@ function GameCore.getRaceSpectateState(core: CoreState, userId: number): { [stri
 	local leaderPos: { number } = { 0, 22, 0 }
 	local leaderName = "Leader"
 	local leaderSpeed = 56
-	if leader ~= nil then
+	-- Item 146: a crashed 2v2 racer spectates their TEAMMATE (auto-camera)
+	-- instead of the overall leader, so they can cheer the partner home.
+	local spectateUserId: number? = nil
+	local spectateName: string? = nil
+	local isTeammateSpectate = false
+	local myRacerSpec = match.racers[userId]
+	if match.mode == "team_2v2" and myRacerSpec ~= nil and myRacerSpec.finished then
+		for _, uidSpec in match.racerOrder do
+			local mate = match.racers[uidSpec]
+			if
+				mate ~= nil
+				and uidSpec ~= userId
+				and mate.teamId == myRacerSpec.teamId
+				and not mate.finished
+			then
+				spectateUserId = uidSpec
+				spectateName = mate.name
+				isTeammateSpectate = true
+				break
+			end
+		end
+	end
+	local targetRacer = if spectateUserId ~= nil
+		then match.racers[spectateUserId :: number]
+		else nil
+	if targetRacer ~= nil then
+		leaderName = targetRacer.name
+		leaderPos = targetRacer.run.pos
+		leaderSpeed = targetRacer.run.speed
+	elseif leader ~= nil then
 		local lr = match.racers[leader.userId]
 		leaderName = leader.name
 		if lr ~= nil then
@@ -655,6 +740,9 @@ function GameCore.getRaceSpectateState(core: CoreState, userId: number): { [stri
 	end
 	return {
 		matchId = match.matchId,
+		isTeammateSpectate = isTeammateSpectate,
+		spectateUserId = spectateUserId,
+		spectateName = spectateName,
 		leaderName = leaderName,
 		leaderPos = leaderPos,
 		leaderSpeed = leaderSpeed,
@@ -710,6 +798,8 @@ function GameCore.handleQueueRace(
 	local mode: RaceCore.RaceMode
 	if modeRaw == "team_2v2" then
 		mode = "team_2v2"
+	elseif modeRaw == "duel" then
+		mode = "duel"
 	elseif modeRaw == "ffa" or botPractice then
 		mode = "ffa"
 	else
@@ -733,6 +823,9 @@ function GameCore.handleQueueRace(
 	if payload.autoBackfill ~= nil and type(payload.autoBackfill) ~= "boolean" then
 		return false, "wrong_type", nil
 	end
+	if payload.wantsBots ~= nil and type(payload.wantsBots) ~= "boolean" then
+		return false, "wrong_type", nil
+	end
 	local raceKind: RaceCore.RaceKind = "sprint"
 	if payload.raceKind ~= nil then
 		if payload.raceKind == "sprint" or payload.raceKind == "blitz" then
@@ -745,6 +838,8 @@ function GameCore.handleQueueRace(
 	local autoBackfill = if payload.autoBackfill ~= nil
 		then payload.autoBackfill == true
 		else botPractice
+	-- Item 137: duel hosts who do not want bots queue with wantsBots=false.
+	local wantsBots = if payload.wantsBots ~= nil then payload.wantsBots == true else autoBackfill
 	if session.raceMatchId ~= nil then
 		local existing = core.raceMatches[session.raceMatchId]
 		if existing ~= nil and not existing.finished then
@@ -765,6 +860,11 @@ function GameCore.handleQueueRace(
 				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
+				personality: string?,
+				loadoutId: string?,
+				equippedSkin: string?,
+				equippedTrail: string?,
+				rating: number?,
 			}
 		} =
 			{
@@ -775,6 +875,9 @@ function GameCore.handleQueueRace(
 					condemnLevel = math.floor((session.profile.CondemnLevel :: number?) or 0),
 					specializationId = loanerSpecPick
 						or session.profile.ActiveSpecialization :: string?,
+					equippedSkin = (session.profile.EquippedSkin :: string?) or "",
+					equippedTrail = (session.profile.EquippedTrail :: string?) or "",
+					rating = math.floor((session.profile.RaceRating :: number?) or 1000),
 				},
 			}
 		appendBotRoster(roster, 3)
@@ -798,6 +901,7 @@ function GameCore.handleQueueRace(
 			raceKind = raceKind,
 			ready = false,
 			queuedAt = now,
+			wantsBots = wantsBots,
 			loanerSpecializationId = loanerSpecPick,
 		} :: RaceQueueEntry
 	)
@@ -870,6 +974,8 @@ function GameCore.handleInviteRacer(
 	local mode = "ffa"
 	if payload.mode == "team_2v2" then
 		mode = "team_2v2"
+	elseif payload.mode == "duel" then
+		mode = "duel"
 	end
 	target.raceInviteFromUserId = userId
 	target.raceInviteFromName = session.name
@@ -901,6 +1007,14 @@ function GameCore.handleRaceEmote(
 		end
 	end
 	if not valid then
+		for _, emote in balance.RACES.QUICK_CHAT do
+			if emote == payload.emote then
+				valid = true
+				break
+			end
+		end
+	end
+	if not valid then
 		return false, "invalid_emote", nil
 	end
 	if GameCore.getRaceMatchForUser(core, userId) == nil and session.lastRaceMatchId == nil then
@@ -919,7 +1033,7 @@ function GameCore.tickRaceLobbies(
 	now: number
 ): { { userId: number, info: { [string]: any } } }
 	local startedAll: { { userId: number, info: { [string]: any } } } = {}
-	for _, mode in { "ffa", "team_2v2" } do
+	for _, mode in { "ffa", "team_2v2", "duel" } do
 		local started = tryStartRaceLobby(core, mode, now, true)
 		if started ~= nil then
 			for _, entry in started do
@@ -998,6 +1112,11 @@ function GameCore.handleRaceRematch(
 				specializationId: string?,
 				isBot: boolean?,
 				skill: number?,
+				personality: string?,
+				loadoutId: string?,
+				equippedSkin: string?,
+				equippedTrail: string?,
+				rating: number?,
 			}
 		} =
 			{}
@@ -1010,6 +1129,9 @@ function GameCore.handleRaceRematch(
 					levels = other.profile.TrackLevels,
 					condemnLevel = math.floor((other.profile.CondemnLevel :: number?) or 0),
 					specializationId = other.profile.ActiveSpecialization :: string?,
+					equippedSkin = (other.profile.EquippedSkin :: string?) or "",
+					equippedTrail = (other.profile.EquippedTrail :: string?) or "",
+					rating = math.floor((other.profile.RaceRating :: number?) or 1000),
 				})
 			end
 		end
@@ -1018,6 +1140,7 @@ function GameCore.handleRaceRematch(
 		end
 		local mode: RaceCore.RaceMode = if session.lastRaceMode == "team_2v2"
 			then "team_2v2"
+			elseif session.lastRaceMode == "duel" then "duel"
 			else "ffa"
 		local kind: RaceCore.RaceKind = if session.lastRaceKind == "blitz"
 			then "blitz"
@@ -1375,6 +1498,7 @@ function GameCore.handleFlightIntent(
 	end
 
 	local inRaceCountdown = raceMatch ~= nil and not RaceCore.isLive(raceMatch, now)
+	local fuelBeforeStep = run.fuel
 	if isTerminalRedelivery or inRaceCountdown then
 		run.stepEvents = {
 			impacts = {},
@@ -1569,6 +1693,12 @@ function GameCore.handleFlightIntent(
 	local raceCountdownNow = 0
 	local raceLiveNow = true
 	local raceSpectateNow = false
+	-- FP5 items 130/131/132/133: drafting, rival pip, leader crown, blitz clock.
+	local raceDraftingNow: any = nil
+	local racePipNow: any = nil
+	local raceCrownNow: any = nil
+	local raceBlitzLeftNow: any = nil
+	local raceHeartbeatNow = false
 	if raceMatch ~= nil then
 		local rmNow = raceMatch :: RaceCore.RaceMatch
 		local standingsNow = RaceCore.getStandings(rmNow)
@@ -1584,6 +1714,20 @@ function GameCore.handleFlightIntent(
 		fairPlayNow = raceFairPlayTag(rmNow.openBuilds)
 		raceCountdownNow = RaceCore.countdownRemaining(rmNow, now)
 		raceLiveNow = RaceCore.isLive(rmNow, now)
+		raceDraftingNow = RaceCore.draftingStateFor(rmNow, userId)
+		-- Item 131: drafting refunds 5% of this tick's fuel burn.
+		local draftNow = raceDraftingNow
+		if draftNow ~= nil and draftNow.active and not run.ended and not inRaceCountdown then
+			local burnedNow = math.max(0, fuelBeforeStep - run.fuel)
+			run.fuel =
+				math.min(run.maxFuel, run.fuel + burnedNow * balance.RACES.DRAFTING_EFFICIENCY)
+		end
+		racePipNow = RaceCore.rivalPipFor(rmNow, userId)
+		raceCrownNow = RaceCore.crownUserIdFor(rmNow)
+		if rmNow.kind == "blitz" then
+			raceBlitzLeftNow = math.max(0, rmNow.blitzSeconds - (now - rmNow.startedAt))
+			raceHeartbeatNow = RaceDepth.blitzHeartbeatActive(rmNow.kind, raceBlitzLeftNow)
+		end
 		raceSpectateNow = run.ended and not rmNow.finished
 		local myRacerNow = rmNow.racers[userId]
 		if myRacerNow ~= nil then
@@ -1700,6 +1844,20 @@ function GameCore.handleFlightIntent(
 			raceProgress = raceProgressNow,
 			raceClaimEvents = raceClaimEvents,
 			raceOrbClaims = raceOrbClaims,
+			draftingActive = if raceDraftingNow ~= nil then raceDraftingNow.active else false,
+			draftingLeaderName = if raceDraftingNow ~= nil then raceDraftingNow.leaderName else nil,
+			draftingLeaderUserId = if raceDraftingNow ~= nil
+				then raceDraftingNow.leaderUserId
+				else nil,
+			draftingGapStuds = if raceDraftingNow ~= nil then raceDraftingNow.gapStuds else 0,
+			draftingEfficiency = balance.RACES.DRAFTING_EFFICIENCY,
+			raceRivalPip = racePipNow,
+			raceLeaderUserId = raceCrownNow,
+			raceBlitzSecondsLeft = raceBlitzLeftNow,
+			raceHeartbeatActive = raceHeartbeatNow,
+			raceGridLocked = if raceMatch ~= nil
+				then RaceCore.isGridLocked(raceMatch, now)
+				else false,
 			spectateRemaining = raceSpectateNow,
 		}
 end
@@ -1755,11 +1913,24 @@ function GameCore.handleReportImpact(
 	end
 	if raceMatchImp ~= nil then
 		local rmImp = raceMatchImp :: RaceCore.RaceMatch
+		-- Item 128: explicit-impact core cracks feed the Team Combo window.
+		if type(outcome.crackedChanges) == "table" then
+			for _, crackImp in outcome.crackedChanges do
+				RaceCore.noteCoreCrack(
+					rmImp,
+					userId,
+					math.floor(payload.segmentIndex),
+					crackImp.partId,
+					now
+				)
+			end
+		end
 		local brokenIds = outcome.newlyBrokenIds
 		local shareImp = outcome.effectiveScoreDamage / math.max(1, #brokenIds)
 		local segIdxImp = math.floor(payload.segmentIndex)
+		local claimRacerImp = rmImp.racers[userId]
 		for _, partId in brokenIds do
-			local claimedImp, pointsImp, _rubbleImp, orbImp =
+			local claimedImp, pointsImp, _rubbleImp, orbImp, bonusImp =
 				RaceCore.reconcileBreak(rmImp, userId, segIdxImp, partId, shareImp, now)
 			if claimedImp and pointsImp > 0 then
 				local segImp = RaceCore.ensureMatchSegment(rmImp, segIdxImp)
@@ -1787,6 +1958,11 @@ function GameCore.handleReportImpact(
 					points = pointsImp,
 					orbId = if orbImp ~= nil then orbImp.id else nil,
 					orbKind = if orbImp ~= nil then orbImp.kind else nil,
+					teamId = if claimRacerImp ~= nil then claimRacerImp.teamId else nil,
+					trailColor = if claimRacerImp ~= nil then claimRacerImp.trailColor else nil,
+					firstBlood = if bonusImp ~= nil then bonusImp.firstBlood else false,
+					teamCombo = if bonusImp ~= nil then bonusImp.teamCombo else false,
+					teamComboBonus = if bonusImp ~= nil then bonusImp.teamComboBonus else 0,
 				})
 			end
 		end
@@ -1977,9 +2153,26 @@ function GameCore.handleSettleRun(
 		summary.finalRubble += racePlacementBonusSettle + raceStreakBonusSettle
 		summary.racePlacementBonus = racePlacementBonusSettle
 		summary.raceStreakBonus = raceStreakBonusSettle
-		if RaceCore.isRaceWin(rmSettle, userId) then
+		local raceWonSettle = RaceCore.isRaceWin(rmSettle, userId)
+		if raceWonSettle then
 			session.profile.RacesWon = math.floor((session.profile.RacesWon :: number?) or 0) + 1
+			-- Item 148: Weekly Race Wins board counter (Monday week key).
+			local winWeek = RaceDepth.weekKeyForDate(utcDate)
+			if session.profile.WeeklyRaceWinsWeek ~= winWeek then
+				session.profile.WeeklyRaceWinsWeek = winWeek
+				session.profile.WeeklyRaceWins = 0
+			end
+			session.profile.WeeklyRaceWins = math.floor(
+				(session.profile.WeeklyRaceWins :: number?) or 0
+			) + 1
 		end
+		-- Item 141: Race Rating moves on every race finish (podium bonus).
+		local myRankSettle = racePodiumSettle.myRank or 0
+		session.profile.RaceRating = RaceDepth.clampRating(
+			math.floor((session.profile.RaceRating :: number?) or 1000)
+				+ RaceDepth.ratingDeltaForRank(myRankSettle, #rmSettle.racerOrder, raceWonSettle)
+		)
+		summary.raceRating = session.profile.RaceRating
 		session.profile.RacesFinished = math.floor((session.profile.RacesFinished :: number?) or 0)
 			+ 1
 	end
@@ -2088,6 +2281,7 @@ function GameCore.handleSettleRun(
 			racePodium = racePodiumSettle,
 			racePlacementBonus = racePlacementBonusSettle,
 			raceStreakBonus = raceStreakBonusSettle,
+			raceRating = summary.raceRating,
 		}
 end
 
