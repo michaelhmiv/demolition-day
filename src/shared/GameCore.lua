@@ -1549,6 +1549,27 @@ function GameCore.handleFlightIntent(
 		end
 	end
 
+	-- FP5 items 17/20/21/22/24: reticle HUD telemetry (PB score, next
+	-- gate distance, core-lock range, updraft + ablative flags).
+	local pbScoreNow = if type(session.profile.BestScore) == "number"
+		then session.profile.BestScore
+		else 0
+	local pbDistNow = if type(session.profile.BestDistance) == "number"
+		then session.profile.BestDistance
+		else 0
+	local nextGateMetersNow = 0
+	if pbDistNow > run.distance then
+		nextGateMetersNow = pbDistNow - run.distance
+	end
+	if nextRivalAhead ~= nil and (nextGateMetersNow == 0 or nextGateMetersNow > nextRivalAhead) then
+		nextGateMetersNow = nextRivalAhead
+	end
+	local coreLockDistanceNow = 0
+	if run.coreLockTargetPos ~= nil then
+		coreLockDistanceNow = math.abs(run.pos[3] - run.coreLockTargetPos[3])
+	end
+	local liveScoreNow = math.floor(run.damageDealt + run.distance * 2 + 0.5)
+
 	return true,
 		"ok",
 		{
@@ -1577,6 +1598,13 @@ function GameCore.handleFlightIntent(
 			nearestFuelAhead = nearestFuelAhead,
 			coreLockTargetPos = run.coreLockTargetPos,
 			ablativeAvailable = run.ablativeAvailable and run.stats.behaviors.hull_ablative == true,
+			ablativeEquipped = run.stats.behaviors.hull_ablative == true,
+			coreLockUnlocked = run.stats.behaviors.guidance_core_lock == true,
+			coreLockDistance = coreLockDistanceNow,
+			inUpdraft = run.inUpdraft == true,
+			personalBestScore = pbScoreNow,
+			liveScore = liveScoreNow,
+			nextGateMeters = nextGateMetersNow,
 			-- FP4 Section 8 rows 227/228/240: client audio/camera feel telemetry.
 			throttle = run.throttleCurrent or 1.0,
 			airBrakeActive = run.airBrakeActive == true,

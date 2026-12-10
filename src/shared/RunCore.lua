@@ -164,6 +164,7 @@ export type RunState = {
 	shockwaveAvailable: boolean,
 	ricochetCount: number,
 	airBrakeActive: boolean,
+	inUpdraft: boolean,
 	coreLockTargetPos: { number }?,
 	-- Scoring & telemetry accumulators
 	damageDealt: number,
@@ -319,6 +320,7 @@ function RunCore.createRun(
 		shockwaveAvailable = true,
 		ricochetCount = 0,
 		airBrakeActive = false,
+		inUpdraft = false,
 		coreLockTargetPos = nil,
 		damageDealt = 0,
 		damageDealtByBand = {},
@@ -551,6 +553,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 	end
 
+	run.inUpdraft = inUpdraft
 	-- Decay ricochet velocity kick (#15, #47) and updraft boost (#48)
 	local kickDecay = math.exp(-safeDt * 6.5)
 	run.ricochetVelOffset[1] *= kickDecay

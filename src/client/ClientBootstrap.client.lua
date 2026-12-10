@@ -254,6 +254,21 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(out.hullCost) == "number" and out.hullCost > 0.5 then
 				HudController.triggerDamageFlash()
 			end
+			-- FP5 items 4/5/8/10/14: reticle hitmarker (gold core/weak,
+			-- cyan ricochet), ablative shield pop, GRAZE! stamp on scrapes.
+			HudController.triggerHitmarker(
+				out.isCorePart == true,
+				out.isWeakPoint == true,
+				isRicochet,
+				isCore,
+				if type(payload.normal) == "table" then payload.normal else nil
+			)
+			if out.usedAblative == true then
+				HudController.triggerShieldPop()
+			end
+			if payload.isRooftopScrape == true then
+				HudController.triggerStatusStamp("GRAZE!")
+			end
 			if type(payload.hitPos) == "table" then
 				EffectsController.spawnImpactVfx(
 					payload.hitPos,

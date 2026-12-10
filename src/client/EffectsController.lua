@@ -20,6 +20,7 @@ local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CosmeticShop"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 
 local EffectsController = {}
 
@@ -50,6 +51,28 @@ local MILESTONE_DISTANCES = { 1000, 2500, 5000, 10000 }
 -- Live rocket world position + magnet radius for visual pickup pull & CoreBullseye near-hide (v2.3 Rows 201, 214)
 local rocketWorldPosRef: Vector3? = nil
 local rocketMagnetRadiusRef = 12
+-- FP5 item 16: magnet-pull tether part (lazy, reused every pull).
+local magnetTetherPart: Part? = nil
+local magnetTetherUntilClock = 0
+
+local function ensureMagnetTether(): Part
+	if magnetTetherPart ~= nil then
+		return magnetTetherPart
+	end
+	local tether = Instance.new("Part")
+	tether.Name = "MagnetTether"
+	tether.Size = Vector3.new(0.14, 0.14, 1)
+	tether.Color = Color3.fromRGB(120, 240, 255)
+	tether.Material = Enum.Material.Neon
+	tether.Anchored = true
+	tether.CanCollide = false
+	tether.CanQuery = false
+	tether.CanTouch = false
+	tether.Transparency = 1
+	tether.Parent = Workspace
+	magnetTetherPart = tether
+	return tether
+end
 -- Row 124: floating world BillboardGuis hide while Run Complete / Settings is up.
 local worldTagsHidden = false
 
@@ -985,6 +1008,9 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 
 		-- Bob & spin 3D pickups + magnet lerp pull (Row 214) + hide CoreBullseye within 25 studs (Row 201)
 		-- + horizon fade-in (Row 183) + blinking rooftop beacons (Row 199) + fade exploding debris within 12 studs
+		if magnetTetherPart ~= nil and os.clock() >= magnetTetherUntilClock then
+			magnetTetherPart.Transparency = 1
+		end
 		local focusPos = rocketWorldPosRef or camPos
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
@@ -1050,6 +1076,21 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									and distToRocket > 0.5
 								then
 									targetPos = targetPos:Lerp(rocketWorldPosRef, 0.22)
+									if
+										ReticleHud.magnetTetherVisible(
+											distToRocket,
+											rocketMagnetRadiusRef
+										)
+									then
+										local tether = ensureMagnetTether()
+										local midPos = (targetPos + rocketWorldPosRef) * 0.5
+										tether.Size =
+											Vector3.new(0.14, 0.14, math.max(0.5, distToRocket))
+										tether.CFrame = CFrame.lookAt(midPos, rocketWorldPosRef)
+										tether.Transparency = 0.45
+										magnetTetherUntilClock = t
+											+ ReticleHud.MAGNET_TETHER_SECONDS
+									end
 								end
 							end
 							body.CFrame = CFrame.new(targetPos)

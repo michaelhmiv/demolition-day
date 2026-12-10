@@ -97,6 +97,8 @@ export type ImpactOutcome = {
 	usedShockwave: boolean,
 	usedIgnition: boolean,
 	usedCoreLock: boolean,
+	isCorePart: boolean?,
+	isWeakPoint: boolean?,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -370,6 +372,9 @@ function DamageModel.applyImpact(
 			usedShockwave = false,
 			usedIgnition = false,
 			usedCoreLock = false,
+			isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core")
+				or false,
+			isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
 		}
 	end
 
@@ -414,6 +419,9 @@ function DamageModel.applyImpact(
 			usedShockwave = false,
 			usedIgnition = false,
 			usedCoreLock = false,
+			isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core")
+				or false,
+			isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
 		}
 	end
 
@@ -574,6 +582,8 @@ function DamageModel.applyImpact(
 		usedShockwave = false,
 		usedIgnition = usedIgnition,
 		usedCoreLock = false,
+		isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core") or false,
+		isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
 	}
 end
 

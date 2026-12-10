@@ -18,6 +18,7 @@ local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChil
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local LaunchReadiness =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaunchReadiness"))
 
@@ -72,6 +73,7 @@ local latestSpeed = balance.FLIGHT.BASE_CRUISE_SPEED
 local latestHullRatio = 1.0
 local latestGlidingEmpty = false
 local latestAblativeReady = false
+local latestInUpdraft = false
 local latestCoreLockWorldPos: Vector3? = nil
 local smoothedSteerX = 0
 local smoothedSteerY = 0
@@ -445,7 +447,8 @@ function FlightController.init()
 				latestAblativeReady,
 				latestCoreLockWorldPos,
 				latestAfterburnerUnlocked,
-				latestFuelRatio
+				latestFuelRatio,
+				latestInUpdraft
 			)
 			RocketVisuals.updateBoundaryShimmer(
 				activeRig,
@@ -809,13 +812,32 @@ function FlightController.onFlightTick(state: { [string]: any })
 	sputterActive = state.sputterActive == true
 	latestGlidingEmpty = state.glidingEmpty == true
 	latestAblativeReady = state.ablativeAvailable == true
+	latestInUpdraft = state.inUpdraft == true
 	latestAfterburnerUnlocked = state.afterburnerUnlocked == true
 	if type(state.fuel) == "number" and type(state.maxFuel) == "number" then
 		latestFuelRatio = math.clamp(state.fuel / math.max(1, state.maxFuel), 0, 1)
 	end
 	if type(state.coreLockTargetPos) == "table" then
 		local cw = LaneLayout.toWorld(activeCourseIndex, state.coreLockTargetPos)
-		latestCoreLockWorldPos = Vector3.new(cw[1], cw[2], cw[3])
+		local cwPos = Vector3.new(cw[1], cw[2], cw[3])
+		local rocketNow = targetRocketPos
+		if type(state.pos) == "table" then
+			local wpNow = LaneLayout.toWorld(activeCourseIndex, state.pos)
+			rocketNow = Vector3.new(wpNow[1], wpNow[2], wpNow[3])
+		end
+		local coreDistNow = (cwPos - rocketNow).Magnitude
+		-- FP5 item 20: diamond only within 90 studs (unlocked + brake).
+		if
+			ReticleHud.coreLockDiamondVisible(
+				state.coreLockUnlocked == true,
+				state.airBrakeActive == true,
+				coreDistNow
+			)
+		then
+			latestCoreLockWorldPos = cwPos
+		else
+			latestCoreLockWorldPos = nil
+		end
 	else
 		latestCoreLockWorldPos = nil
 	end

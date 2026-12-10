@@ -25,6 +25,7 @@ local ShopSurface = require(script.Parent.ui.ShopSurface)
 local UiTheme = require(script.Parent.ui.UiTheme)
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local Workspace = game:GetService("Workspace")
 
 local HudController = {}
@@ -63,6 +64,22 @@ local sensitivityLevel = "MEDIUM"
 local currentIsRace = false
 -- Forward-declared: assigned in init() once the settings modal exists.
 local setSettingsOpen: (boolean) -> () = function(_open: boolean) end
+
+-- FP5 item 12: non-essential HUD (settings gear here; Distance + Mode
+-- pill inside RunHudSurface) dims to 45% during active flight and
+-- restores to full on pause (Settings) or run end.
+local function updateFlightDim()
+	local settingsOpen = settingsPopoverRef ~= nil and settingsPopoverRef.Visible == true
+	local paused = settingsOpen and UiLayout.settingsPausesRun(currentIsRace, isSpectating)
+	local dimmed = ReticleHud.shouldDimNonEssential(isFlying, paused == true, isRunEndVisible)
+	if runHud ~= nil then
+		runHud.setFlightDimmed(dimmed)
+	end
+	if settingsGearRef ~= nil then
+		settingsGearRef.BackgroundTransparency = if dimmed then 0.55 else 0
+		settingsGearRef.TextTransparency = if dimmed then 0.55 else 0
+	end
+end
 
 -- Row 124: world BillboardGuis hide under Run Complete / Settings.
 local function updateWorldTagsHidden()
@@ -390,6 +407,7 @@ function HudController.init()
 		local paused = open and isFlying and UiLayout.settingsPausesRun(currentIsRace, isSpectating)
 		FlightController.setPausedBySettings(paused)
 		updateWorldTagsHidden()
+		updateFlightDim()
 	end
 	backdropDismissBtn.Activated:Connect(function()
 		setSettingsOpen(false)
@@ -1008,6 +1026,7 @@ function HudController.setInFlight(
 			runHud.setVisible(false)
 		end
 	end
+	updateFlightDim()
 end
 
 function HudController.triggerDamageFlash()
@@ -1025,6 +1044,37 @@ end
 function HudController.triggerChainDrop()
 	if runHud ~= nil then
 		runHud.triggerChainDrop()
+	end
+end
+
+-- FP5 items 4/5/8/10/14: reticle hitmarker + status stamp + shield pop.
+function HudController.triggerHitmarker(
+	isCorePart: boolean,
+	isWeakPoint: boolean,
+	isRicochet: boolean,
+	destroyedCore: boolean,
+	normal: any?
+)
+	if runHud ~= nil then
+		local kind = ReticleHud.hitmarkerKind(
+			isCorePart == true,
+			isWeakPoint == true,
+			isRicochet == true,
+			destroyedCore == true
+		)
+		runHud.triggerHitmarker(kind, isCorePart == true or destroyedCore == true, normal)
+	end
+end
+
+function HudController.triggerStatusStamp(text: string)
+	if runHud ~= nil then
+		runHud.triggerStatusStamp(text)
+	end
+end
+
+function HudController.triggerShieldPop()
+	if runHud ~= nil then
+		runHud.triggerShieldPop()
 	end
 end
 
@@ -1166,6 +1216,7 @@ end
 function HudController.onRunSettled(res: { [string]: any })
 	HudController.setInFlight(false)
 	isRunEndVisible = true
+	updateFlightDim()
 	-- v2.3 Row 23: Hide Settings gear while full-screen RUN COMPLETE modal is open
 	updateSettingsVisibility(false)
 	updateWorldTagsHidden()

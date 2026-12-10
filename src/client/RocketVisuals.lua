@@ -16,6 +16,7 @@ local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChi
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
 local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 
 local RocketVisuals = {}
 
@@ -63,6 +64,12 @@ export type RocketRig = {
 	wrecked: boolean,
 	reticleBarH: Part,
 	reticleBarV: Part,
+	wingTipLedL: Part,
+	wingTipLedR: Part,
+	wingTipLedOffsetX: number,
+	wingTipLedOffsetZ: number,
+	updraftArrowGui: BillboardGui,
+	coreLockSmoothPos: Vector3?,
 	sonicCone: Part,
 	destroyed: boolean,
 }
@@ -1046,6 +1053,43 @@ function RocketVisuals.create(
 	)
 	coreLockPart.Transparency = 1
 
+	-- FP5 item 11: wingtip LED balls (diegetic hull/fuel status lamps).
+	local wingTipLedL = makePart(
+		"WingTipLedL",
+		Vector3.new(0.55, 0.55, 0.55),
+		Color3.fromRGB(74, 222, 128),
+		Enum.Material.Neon,
+		folder,
+		Enum.PartType.Ball
+	)
+	wingTipLedL.Transparency = 0.25
+	local wingTipLedR = makePart(
+		"WingTipLedR",
+		Vector3.new(0.55, 0.55, 0.55),
+		Color3.fromRGB(74, 222, 128),
+		Enum.Material.Neon,
+		folder,
+		Enum.PartType.Ball
+	)
+	wingTipLedR.Transparency = 0.25
+
+	-- FP5 item 21: green up-arrow floating beside the rocket in updrafts.
+	local updraftArrowGui = Instance.new("BillboardGui")
+	updraftArrowGui.Name = "UpdraftArrow"
+	updraftArrowGui.Size = UDim2.fromOffset(44, 44)
+	updraftArrowGui.StudsOffset = Vector3.new(4.5, 2.5, 0)
+	updraftArrowGui.Enabled = false
+	updraftArrowGui.Parent = root
+	local updraftArrowLabel = Instance.new("TextLabel")
+	updraftArrowLabel.Name = "Arrow"
+	updraftArrowLabel.Size = UDim2.fromScale(1, 1)
+	updraftArrowLabel.BackgroundTransparency = 1
+	updraftArrowLabel.Font = Enum.Font.Arcade
+	updraftArrowLabel.Text = "▲"
+	updraftArrowLabel.TextColor3 = Color3.fromRGB(74, 255, 140)
+	updraftArrowLabel.TextSize = 30
+	updraftArrowLabel.Parent = updraftArrowGui
+
 	-- FP4 row 236: expanding shockwave pulse ring (hidden until fired).
 	local behaviorRing = makePart(
 		"BehaviorPulseRing",
@@ -1178,6 +1222,16 @@ function RocketVisuals.create(
 		sonicWasMach = false,
 		launchBoostTimer = 0,
 		wrecked = false,
+		wingTipLedL = wingTipLedL,
+		wingTipLedR = wingTipLedR,
+		wingTipLedOffsetX = FlightFeel.wingTipOffsetX(
+			morph.chassisTier,
+			morph.guidanceStabilizers,
+			ribbonFuseDiam
+		),
+		wingTipLedOffsetZ = ribbonFuseLen * 0.32 + 0.55,
+		updraftArrowGui = updraftArrowGui,
+		coreLockSmoothPos = nil,
 		reticleBarH = reticleBarH,
 		reticleBarV = reticleBarV,
 		sonicCone = sonicCone,
@@ -1223,7 +1277,8 @@ function RocketVisuals.update(
 	ablativeReady: boolean?,
 	coreLockWorldPos: Vector3?,
 	afterburnerUnlocked: boolean?,
-	fuelRatio: number?
+	fuelRatio: number?,
+	inUpdraft: boolean?
 )
 	if rig.destroyed then
 		return
@@ -1261,6 +1316,9 @@ function RocketVisuals.update(
 		rig.reticlePart.Transparency = 1
 		rig.reticleBarH.Transparency = 1
 		rig.reticleBarV.Transparency = 1
+		rig.wingTipLedL.Transparency = 1
+		rig.wingTipLedR.Transparency = 1
+		rig.updraftArrowGui.Enabled = false
 		rig.sonicCone.Transparency = 1
 		rig.behaviorRing.Transparency = 1
 		return
@@ -1402,12 +1460,38 @@ function RocketVisuals.update(
 	rig.reticlePart.CFrame = reticleCF * CFrame.Angles(0, math.rad(90), 0)
 	rig.reticleBarH.CFrame = reticleCF
 	rig.reticleBarV.CFrame = reticleCF
+	-- FP5 item 11: wingtip LEDs (solid green healthy, blinking amber
+	-- under 33% hull, rapid red strobe under 15% fuel).
+	local ledFuel = fuelRatio or (if sputterActive then FlightFeel.SPUTTER_FUEL_RATIO else 1)
+	local ledState = ReticleHud.wingtipLedState(hullRatio, ledFuel, os.clock())
+	local ledColor = Color3.fromRGB(ledState.rgb[1], ledState.rgb[2], ledState.rgb[3])
+	local ledTransp = if ledState.on then 0.25 else 0.92
+	rig.wingTipLedL.Color = ledColor
+	rig.wingTipLedL.Transparency = ledTransp
+	rig.wingTipLedR.Color = ledColor
+	rig.wingTipLedR.Transparency = ledTransp
+	rig.wingTipLedL.CFrame = rocketCF
+		* CFrame.new(-rig.wingTipLedOffsetX, -0.08, rig.wingTipLedOffsetZ)
+	rig.wingTipLedR.CFrame = rocketCF
+		* CFrame.new(rig.wingTipLedOffsetX, -0.08, rig.wingTipLedOffsetZ)
+	-- FP5 item 21: green up-arrow beside the rocket inside updrafts.
+	rig.updraftArrowGui.Enabled = ReticleHud.updraftArrowVisible(inUpdraft == true)
 
 	-- Core Lock target bracket; row 236 snap-pops while the pulse lives.
 	local lockSnap = rig.behaviorKind == "core_lock" and rig.behaviorPulseTimer > 0
 	if coreLockWorldPos ~= nil then
-		rig.coreLockPart.CFrame = CFrame.new(coreLockWorldPos)
-			* CFrame.Angles(0, os.clock() * 2.5, 0)
+		-- FP5 item 20: diamond bracket smoothly snaps onto the core.
+		if
+			rig.coreLockSmoothPos == nil
+			or (coreLockWorldPos - rig.coreLockSmoothPos).Magnitude > 90
+		then
+			rig.coreLockSmoothPos = coreLockWorldPos
+		else
+			rig.coreLockSmoothPos =
+				rig.coreLockSmoothPos:Lerp(coreLockWorldPos, math.clamp(dt * 10, 0, 1))
+		end
+		rig.coreLockPart.CFrame = CFrame.new(rig.coreLockSmoothPos :: Vector3)
+			* CFrame.Angles(0, os.clock() * 2.5, math.rad(45))
 		if lockSnap then
 			local snapScale = 1.5
 				- (
@@ -1430,6 +1514,7 @@ function RocketVisuals.update(
 		rig.coreLockPart.Size = Vector3.new(4.5, 4.5, 4.5)
 		rig.coreLockPart.Transparency = 0.45
 	else
+		rig.coreLockSmoothPos = nil
 		rig.coreLockPart.Transparency = 1
 	end
 
@@ -1591,6 +1676,9 @@ function RocketVisuals.setWrecked(rig: RocketRig)
 	rig.behaviorRing.Transparency = 1
 	rig.groundSparkEmitter.Enabled = false
 	rig.coreLockPart.Transparency = 1
+	rig.wingTipLedL.Transparency = 1
+	rig.wingTipLedR.Transparency = 1
+	rig.updraftArrowGui.Enabled = false
 	rig.ablativeShieldPart.Transparency = 1
 	rig.boundaryShimmer.Transparency = 1
 	for _, cell in rig.boundaryHexCells do

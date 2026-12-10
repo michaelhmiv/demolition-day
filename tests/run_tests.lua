@@ -30,6 +30,7 @@ local specs = {
 	require("./v24_landscape.spec"),
 	require("./v24_pickups_juice.spec"),
 	require("./v24_prepublish.spec"),
+	require("./v25_reticle_hud.spec"),
 }
 
 local passed = 0
