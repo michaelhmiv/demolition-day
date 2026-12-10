@@ -195,6 +195,43 @@ function HitDetection.sweepBodySamples(
 	return true, bestT, bestPos, bestNormal
 end
 
+-- FP5 item 32: impact angle from the surface plane (0 = skimming
+-- graze, 90 = dead head-on). Shallow under 30deg deflects cleanly with
+-- minimal hull; head-on over 60deg takes full hull cost.
+function HitDetection.impactAngleFromSurfaceDeg(vel: { number }, normal: { number }): number
+	local vLen = math.max(0.00001, math.sqrt(vel[1] * vel[1] + vel[2] * vel[2] + vel[3] * vel[3]))
+	local nLen = math.max(
+		0.00001,
+		math.sqrt(normal[1] * normal[1] + normal[2] * normal[2] + normal[3] * normal[3])
+	)
+	local dot = -(vel[1] * normal[1] + vel[2] * normal[2] + vel[3] * normal[3]) / (vLen * nLen)
+	local fromNormal = math.deg(math.acos(math.clamp(dot, -1, 1)))
+	return 90 - fromNormal
+end
+
+function HitDetection.classifyImpactAngle(angleDeg: number): string
+	local fm = balance.FLIGHT_MECHANICS
+	if angleDeg < fm.RICOCHET_SHALLOW_DEG then
+		return "shallow"
+	elseif angleDeg > fm.RICOCHET_HEADON_DEG then
+		return "headon"
+	end
+	return "mid"
+end
+
+-- FP5 item 36: roof-skip needs a flat rooftop, an upward normal, and
+-- a shallow skim angle so the rocket bounces up instead of dying.
+function HitDetection.isRoofSkip(vel: { number }, normal: { number }, kind: string): boolean
+	if kind ~= "roof" then
+		return false
+	end
+	if 0.7 > normal[2] then
+		return false
+	end
+	local angle = HitDetection.impactAngleFromSurfaceDeg(vel, normal)
+	return HitDetection.classifyImpactAngle(angle) == "shallow"
+end
+
 function HitDetection.resolveVelocity(
 	vel: { number },
 	normal: { number },
@@ -210,6 +247,11 @@ function HitDetection.resolveVelocity(
 		local bonus = if materialId == "glass" or materialId == "wood"
 			then (penetrationBonus or 0)
 			else 0
+		-- FP5 item 35: Glass Piercing Momentum. At the piercing bonus
+		-- threshold a shattered glass panel preserves 100% velocity.
+		if materialId == "glass" and bonus >= balance.FLIGHT_MECHANICS.GLASS_PIERCING_MIN_BONUS then
+			return { vx, vy, vz }
+		end
 		local damp = math.min(0.99, mat.breakDamping + bonus * (1 - mat.breakDamping))
 		return { vx * damp, vy * damp, vz * damp }
 	end

@@ -754,6 +754,11 @@ function GameServer.start()
 							normal = imp.normal,
 							isRicochet = imp.isRicochet,
 							isRooftopScrape = imp.isRooftopScrape,
+							bankText = imp.bankText,
+							bankMultiplier = imp.bankMultiplier,
+							isRoofSkip = imp.isRoofSkip,
+							usedCorePierce = imp.usedCorePierce,
+							usedAirBrakePrecision = imp.usedAirBrakePrecision,
 							rubbleGain = imp.rubbleGain,
 							chainMultiplier = state.chainMultiplier,
 							fuel = state.fuel,
@@ -774,6 +779,8 @@ function GameServer.start()
 							maxFuel = state.maxFuel,
 							integrity = state.integrity,
 							maxIntegrity = state.maxIntegrity,
+							clutchSave = pk.clutchSave,
+							reignition = pk.reignition,
 						})
 					end
 				end
@@ -789,6 +796,16 @@ function GameServer.start()
 				end
 				if ev.chainDropped == true then
 					serverEvent:FireClient(player, "ChainDropped", {})
+				end
+				-- FP5 Section 2: launch boost, updraft slingshot, near-miss.
+				if ev.launchBoost == true then
+					serverEvent:FireClient(player, "LaunchBoost", {})
+				end
+				if ev.updraftSlingshot == true then
+					serverEvent:FireClient(player, "UpdraftSlingshot", {})
+				end
+				if type(ev.nearMiss) == "table" then
+					serverEvent:FireClient(player, "NearMiss", ev.nearMiss)
 				end
 			end
 			if type(state.raceOrbClaims) == "table" and built ~= nil then

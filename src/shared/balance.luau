@@ -292,6 +292,65 @@ balance.JUICE = {
 	SPUTTER_HAPTIC_GAP_SECONDS = 0.14, -- row 300: rhythmic double pulse
 }
 
+-- FP5 Section 2 (items 26-50): flight-mechanics skill ceiling. Pure rules
+-- live in FlightMechanics.lua; server RunCore, DamageModel, HitDetection
+-- and client FlightController all read these single-source values. Level
+-- cruise defaults (vy=0, no ground effect) leave the Monte Carlo burn
+-- inputs untouched, so the anti-infinite gate stays exactly as tuned.
+balance.FLIGHT_MECHANICS = {
+	AIR_BRAKE_CAPACITOR_SECONDS = 3.0, -- item 27: the precious 3-second capacitor
+	AIR_BRAKE_REGEN_PER_SEC = 1.5, -- item 26: feathered release regens immediately
+	AIR_BRAKE_OVERHEAT_SECONDS = 2.0, -- only a full drain to 0% overheats (items 3/23/26)
+	AIR_BRAKE_PRECISION_MULT = 1.15, -- item 27: +15% precision while braking
+	NEAR_MISS_SURFACE_STUDS = 4.0, -- item 28: skim within 4 studs of stone/steel
+	NEAR_MISS_CHARGE_SECONDS = 0.30, -- item 28: +10% of the 3s capacitor
+	NEAR_MISS_CHAIN_REFRESH_SECONDS = 0.5, -- item 28: chain timer +0.5s
+	DIVE_MIN_VY = -4.0, -- item 29: descent faster than this earns free speed
+	DIVE_BONUS_PER_VY = 0.70, -- item 29: bonus studs/s per stud/s of excess descent
+	DIVE_BONUS_MAX = 18.0,
+	CLIMB_MIN_VY = 8.0, -- item 29: steep climb starts costing a little extra fuel
+	CLIMB_FUEL_PER_VY = 0.002, -- item 29: +0.2% burn per stud/s of climb intent
+	CLIMB_FUEL_MAX_MULT = 1.12,
+	GROUND_EFFECT_MIN_ALTITUDE = 6.0, -- item 30: low lane band 6-10 studs
+	GROUND_EFFECT_MAX_ALTITUDE = 10.0,
+	GROUND_EFFECT_FUEL_MULT = 0.92, -- item 30: -8% burn in ground effect
+	GROUND_EFFECT_STEADY_SECONDS = 0.5, -- item 30: must fly steady to earn it
+	UPDRAFT_SLINGSHOT_SECONDS = 1.5, -- item 31: horizontal burst after vent exit
+	UPDRAFT_SLINGSHOT_SPEED_MULT = 1.18,
+	UPDRAFT_SLINGSHOT_MIN_THROTTLE = 1.10, -- item 31: THROTTLE held on exit
+	RICOCHET_SHALLOW_DEG = 30, -- item 32: skim angle from surface plane (0=graze, 90=head-on)
+	RICOCHET_HEADON_DEG = 60, -- item 32
+	RICOCHET_SHALLOW_HULL_MULT = 0.35, -- item 32: shallow graze keeps hull loss minimal
+	BANKING_WINDOW_SECONDS = 0.35, -- item 33: post-ricochet steering window
+	BANKING_STEER_MULT = 1.40, -- item 33: +40% steering authority while banking
+	BANKING_VECTOR_WINDOW_SECONDS = 0.50, -- item 33: Vectored tier extends the window
+	BANKING_VECTOR_STEER_MULT = 1.60, -- item 33: Vectored tier strengthens it
+	DOUBLE_BANK_MULT = 1.5, -- item 34: second consecutive ricochet
+	TRIPLE_BANK_MULT = 2.25, -- item 34: third and later consecutive ricochet
+	GLASS_PIERCING_MIN_BONUS = 0.20, -- item 35: penetration bonus (~12 levels) for 100% velocity
+	ROOF_SKIP_BOUNCE_VY = 16.0, -- item 36: upward skip off a flat rooftop
+	STALL_BUFFET_MARGIN = 5.0, -- item 37: buffet band above the air-brake floor speed
+	STRAFE_TRIM_MAX_STUDS = 5.0, -- item 38: extra lateral trim while banked
+	STRAFE_TRIM_MIN_STEER = 0.25, -- item 38: bank threshold on |steerX|
+	LAUNCH_BOOST_WINDOW_SECONDS = 1.0, -- item 39: tap THROTTLE on IGNITION inside 1s
+	LAUNCH_BOOST_SECONDS = 2.0, -- item 39: free 2-second starting surge
+	LAUNCH_BOOST_SPEED_MULT = 1.22,
+	LAUNCH_BOOST_MIN_THROTTLE = 1.10,
+	LAUNCH_PITCH_GUARD_SECONDS = 3.0, -- item 40: gentle upward pitch out of the pad
+	LAUNCH_PITCH_GUARD_MAX_ALTITUDE = 12.0,
+	LAUNCH_PITCH_MIN_VY = 10.0,
+	WALL_KICK_DEG = 8.0, -- item 41: heading nudged 8 degrees back toward centre
+	CORE_PIERCE_MIN_SPEED = 130.0, -- item 42: Landmark Core destroyed above 130 m/s pierces
+	THROTTLE_RAMP_SECONDS = 0.35, -- item 43: throttle slews over 0.35s, never snaps
+	AIR_BRAKE_DEPLOY_SECONDS = 0.15, -- item 44: crisp 0.15s deceleration bite
+	INPUT_BUFFER_SECONDS = 0.2, -- item 45: 0.2s grace on THROTTLE/AIR-BRAKE transitions
+	PITCH_CAP_DEG = 38.0, -- item 46: vertical pitch capped at +/-38 degrees
+	GLIDE_LEVEL_SINK_VY = -2.5, -- item 47: last-gasp glide trims nose near level
+	REIGNITION_KICK_SPEED = 15.0, -- item 48: +15 m/s kick on fuel-cell reignition
+	CLUTCH_SAVE_RUBBLE = 25, -- item 49: tiny Rubble bonus for a sub-5% fuel grab
+	CLUTCH_SAVE_FUEL_RATIO = 0.05, -- item 49: below 5% remaining counts as clutch
+}
+
 balance.EMERGENCY_REFUEL = {
 	MAX_PER_RUN = 1, -- BRIEF §6.6 hard cap
 	FUEL_RESTORE_FRACTION = 0.55,

@@ -16,6 +16,8 @@ local balance = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("b
 local LaneLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaneLayout"))
 local TrackSystem = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("TrackSystem"))
 local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightFeel"))
+local FlightMechanics =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightMechanics"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
@@ -33,6 +35,38 @@ local touchSteerY = 0
 local invertY = false
 -- Row 117: thumbstick sensitivity level (Settings slider Low/Med/High).
 local steerSensitivityLevel = "MEDIUM"
+-- FP5 item 50: steering feel config, exposed here for fast mobile tuning.
+-- The server applies the same deadzone/exponent canonically in
+-- FlightFeel.steerCurve; the client curve below mirrors it for visuals.
+FlightController.STEERING_DEADZONE = 0.08
+FlightController.STEER_CURVE_EXPONENT = 1.6
+
+local function clientSteerCurve(raw: number): number
+	local v = math.clamp(raw, -1, 1)
+	local mag = math.abs(v)
+	local dz = FlightController.STEERING_DEADZONE
+	if dz >= mag then
+		return 0
+	end
+	local scaled = (mag - dz) / (1 - dz)
+	local curved = 0.35 * scaled + 0.65 * (scaled ^ FlightController.STEER_CURVE_EXPONENT)
+	return math.sign(v) * curved
+end
+
+function FlightController.setSteerDeadzone(deadzone: number)
+	FlightController.STEERING_DEADZONE = math.clamp(deadzone, 0, 0.5)
+end
+
+function FlightController.setSteerCurveExponent(exponent: number)
+	FlightController.STEER_CURVE_EXPONENT = math.clamp(exponent, 0.5, 3)
+end
+
+function FlightController.getSteerConfig(): { [string]: number }
+	return {
+		deadzone = FlightController.STEERING_DEADZONE,
+		exponent = FlightController.STEER_CURVE_EXPONENT,
+	}
+end
 -- Row 95: solo Settings pause — intent sending halts, server run does not step.
 local pausedBySettings = false
 local touchThrottle = false
@@ -74,6 +108,11 @@ local latestHullRatio = 1.0
 local latestGlidingEmpty = false
 local latestAblativeReady = false
 local latestInUpdraft = false
+local latestGroundEffect = false
+local latestStallBuffet = false
+local latestBankingActive = false
+-- FP5 item 45: 0.2s input buffer for THROTTLE / AIR-BRAKE transitions.
+local inputBufferState = FlightMechanics.newInputBufferState()
 local latestCoreLockWorldPos: Vector3? = nil
 local smoothedSteerX = 0
 local smoothedSteerY = 0
@@ -221,10 +260,18 @@ function FlightController.init()
 		-- Row 242: Space/RT (or touch THROTTLE) = max throttle;
 		-- Shift/LT (or touch AIR-BRAKE) = air-brake. The payload steer is
 		-- sent RAW: RunCore applies the row-235 exponential curve itself.
-		local effectiveThrottle = if (touchThrottle or kbThrottle or gpThrottle)
+		local throttleHeldNow = touchThrottle or kbThrottle or gpThrottle
+		local brakeHeldNow = kbBrake or gpBrake or touchAirBrake
+		-- FP5 item 45: 0.2s input buffer so sliding a thumb between
+		-- THROTTLE and AIR-BRAKE never drops an input.
+		local effThrottleHeld: boolean
+		local effBrakeHeld: boolean
+		inputBufferState, effThrottleHeld, effBrakeHeld =
+			FlightMechanics.stepInputBuffer(inputBufferState, throttleHeldNow, brakeHeldNow, dt)
+		local effectiveThrottle = if effThrottleHeld
 			then balance.FLIGHT.MAX_THROTTLE
 			else balance.FLIGHT.CRUISE_THROTTLE
-		local effectiveBrake = kbBrake or gpBrake or touchAirBrake
+		local effectiveBrake = effBrakeHeld
 		lastEffectiveThrottle = effectiveThrottle
 		lastAirBrakeHeld = effectiveBrake
 
@@ -345,8 +392,9 @@ function FlightController.init()
 
 		-- Smooth steering for camera lag (#2), banking (#3), and nose pitch (#43)
 		local steerAlpha = math.min(1, dt * 8)
-		smoothedSteerX += (FlightFeel.steerCurve(rawSteerX) - smoothedSteerX) * steerAlpha
-		smoothedSteerY += (FlightFeel.steerCurve(rawSteerY) - smoothedSteerY) * steerAlpha
+		local bankVisualMult = if latestBankingActive then 1.4 else 1.0
+		smoothedSteerX += (clientSteerCurve(math.clamp(rawSteerX * bankVisualMult, -1, 1)) - smoothedSteerX) * steerAlpha
+		smoothedSteerY += (clientSteerCurve(rawSteerY) - smoothedSteerY) * steerAlpha
 
 		-- Dynamic FOV (70 -> 84 on throttle, 64 on air-brake) & pull-back (v2.3 Row 136)
 		local speedNorm = FlightFeel.speedNorm(latestSpeed)
@@ -362,7 +410,9 @@ function FlightController.init()
 		cameraLagOffset = Vector3.new(lagNX, lagNY, 0)
 
 		-- Decay directional screen shake (#92)
-		local jitter = if sputterActive then 0.28 else 0
+		-- FP5 item 37: stall buffet adds a small wing-wobble jitter near
+		-- the air-brake floor (RocketVisuals carries the nose wobble).
+		local jitter = if sputterActive then 0.28 elseif latestStallBuffet then 0.16 else 0
 		local mag = shakeMagnitude + jitter
 		if shakeMagnitude > 0.01 then
 			shakeMagnitude = math.max(0, shakeMagnitude - dt * 11)
@@ -448,7 +498,9 @@ function FlightController.init()
 				latestCoreLockWorldPos,
 				latestAfterburnerUnlocked,
 				latestFuelRatio,
-				latestInUpdraft
+				latestInUpdraft,
+				latestGroundEffect,
+				latestStallBuffet
 			)
 			RocketVisuals.updateBoundaryShimmer(
 				activeRig,
@@ -688,6 +740,10 @@ function FlightController.onRunStarted(
 	launchElapsed = 0
 	latestFuelRatio = 1.0
 	latestAfterburnerUnlocked = false
+	latestGroundEffect = false
+	latestStallBuffet = false
+	latestBankingActive = false
+	inputBufferState = FlightMechanics.newInputBufferState()
 
 	local startWorld = LaneLayout.toWorld(courseIndex, { 0, 22, 0 })
 	targetRocketPos = Vector3.new(startWorld[1], startWorld[2], startWorld[3])
@@ -813,6 +869,9 @@ function FlightController.onFlightTick(state: { [string]: any })
 	latestGlidingEmpty = state.glidingEmpty == true
 	latestAblativeReady = state.ablativeAvailable == true
 	latestInUpdraft = state.inUpdraft == true
+	latestGroundEffect = state.groundEffectActive == true
+	latestStallBuffet = state.stallBuffetActive == true
+	latestBankingActive = state.bankingActive == true
 	latestAfterburnerUnlocked = state.afterburnerUnlocked == true
 	if type(state.fuel) == "number" and type(state.maxFuel) == "number" then
 		latestFuelRatio = math.clamp(state.fuel / math.max(1, state.maxFuel), 0, 1)

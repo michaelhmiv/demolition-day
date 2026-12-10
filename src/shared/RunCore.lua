@@ -13,6 +13,7 @@ local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
 local FlightFeel = require("./FlightFeel")
+local FlightMechanics = require("./FlightMechanics")
 local HitDetection = require("./HitDetection")
 local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
@@ -70,6 +71,12 @@ export type RunSummary = {
 	isRace: boolean?,
 	racePlacementBonus: number?,
 	raceStreakBonus: number?,
+	-- FP5 Section 2 skill counters (optional for hand-built summaries).
+	nearMisses: number?,
+	clutchSaves: number?,
+	reignitions: number?,
+	doubleBanks: number?,
+	tripleBanks: number?,
 }
 
 export type StepImpactEvent = {
@@ -80,7 +87,14 @@ export type StepImpactEvent = {
 	outcome: DamageModel.ImpactOutcome,
 	isRicochet: boolean,
 	isRooftopScrape: boolean,
-	rubbleGain: number,
+	-- FP5 items 27/32/34/36/42: air-brake precision, bank rewards,
+	-- roof-skip, core-pierce and impact-angle classification.
+	usedAirBrakePrecision: boolean?,
+	bankMultiplier: number?,
+	bankText: string?,
+	ricochetAngleClass: string?,
+	isRoofSkip: boolean?,
+	usedCorePierce: boolean?,
 }
 
 export type StepPickupEvent = {
@@ -89,17 +103,29 @@ export type StepPickupEvent = {
 	kind: CanyonGenerator.PickupKind,
 	applied: number,
 	pos: { number },
+	-- FP5 items 48/49: reignition kick and clutch-save flags.
+	clutchSave: boolean?,
+	reignition: boolean?,
 }
 
 export type StepWallBounceEvent = {
 	pos: { number },
 	normal: { number },
+	-- FP5 item 41: soft wall-kick heading nudge in degrees.
+	kickDeg: number?,
 }
 
 export type StepSkyBonusEvent = {
 	segmentIndex: number,
 	pos: { number },
 	rubble: number,
+}
+
+export type StepNearMissEvent = {
+	segmentIndex: number,
+	partId: string,
+	pos: { number },
+	chargeBonus: number,
 }
 
 export type StepEvents = {
@@ -110,6 +136,11 @@ export type StepEvents = {
 	chainDropped: boolean,
 	-- FP4 row 302: a Sky Bonus Ring was flown through this step.
 	skyBonus: StepSkyBonusEvent?,
+	-- FP5 Section 2 one-step events (items 26/28/31/39).
+	airBrakeFeathered: boolean?,
+	launchBoost: boolean?,
+	updraftSlingshot: boolean?,
+	nearMiss: StepNearMissEvent?,
 }
 
 export type RunState = {
@@ -166,6 +197,29 @@ export type RunState = {
 	airBrakeActive: boolean,
 	inUpdraft: boolean,
 	coreLockTargetPos: { number }?,
+	-- FP5 Section 2 flight-mechanics state (items 26-49).
+	airBrakeCharge: number,
+	airBrakeOverheatedRemaining: number,
+	airBrakeWasHeld: boolean,
+	airBrakeDeploy01: number,
+	throttleSmoothed: number,
+	bankingUntil: number,
+	launchBoostRemaining: number,
+	launchBoostClaimed: boolean,
+	slingshotRemaining: number,
+	wasInUpdraft: boolean,
+	groundEffectTimer: number,
+	groundEffectActive: boolean,
+	stallBuffetActive: boolean,
+	diveMomentumActive: boolean,
+	nearMissAwarded: { [string]: boolean },
+	nearMisses: number,
+	clutchSaves: number,
+	reignitions: number,
+	doubleBanks: number,
+	tripleBanks: number,
+	lastPickupClutchSave: boolean,
+	lastPickupReignition: boolean,
 	-- Scoring & telemetry accumulators
 	damageDealt: number,
 	-- FP4 row 27: damage attributed per distance band for band-scaled payout.
@@ -311,6 +365,10 @@ function RunCore.createRun(
 			updraftEntered = false,
 			chainDropped = false,
 			skyBonus = nil,
+			airBrakeFeathered = false,
+			launchBoost = false,
+			updraftSlingshot = false,
+			nearMiss = nil,
 		},
 		chainHits = 0,
 		chainMultiplier = 1,
@@ -322,6 +380,28 @@ function RunCore.createRun(
 		airBrakeActive = false,
 		inUpdraft = false,
 		coreLockTargetPos = nil,
+		airBrakeCharge = balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
+		airBrakeOverheatedRemaining = 0,
+		airBrakeWasHeld = false,
+		airBrakeDeploy01 = 0,
+		throttleSmoothed = balance.FLIGHT.CRUISE_THROTTLE,
+		bankingUntil = 0,
+		launchBoostRemaining = 0,
+		launchBoostClaimed = false,
+		slingshotRemaining = 0,
+		wasInUpdraft = false,
+		groundEffectTimer = 0,
+		groundEffectActive = false,
+		stallBuffetActive = false,
+		diveMomentumActive = false,
+		nearMissAwarded = {},
+		nearMisses = 0,
+		clutchSaves = 0,
+		reignitions = 0,
+		doubleBanks = 0,
+		tripleBanks = 0,
+		lastPickupClutchSave = false,
+		lastPickupReignition = false,
 		damageDealt = 0,
 		damageDealtByBand = {},
 		distanceByBand = {},
@@ -360,7 +440,11 @@ function RunCore.computeFuelBurnPerSec(
 	stats: RocketStats,
 	throttle: number,
 	airBrake: boolean,
-	inUpdraft: boolean
+	inUpdraft: boolean,
+	-- FP5 item 29/30 (optional, level cruise defaults keep Monte Carlo
+	-- inputs identical): vertical intent and ground-effect state.
+	vyIntent: number?,
+	groundEffectActive: boolean?
 ): number
 	local f = balance.FLIGHT
 	local clampedThrottle = math.clamp(throttle, f.MIN_THROTTLE, f.MAX_THROTTLE)
@@ -383,6 +467,12 @@ function RunCore.computeFuelBurnPerSec(
 	end
 	if inUpdraft then
 		burn *= f.UPDRAFT_FUEL_SAVE_FACTOR
+	end
+	-- FP5 items 29/30: steep climbs burn slightly more; steady
+	-- ground-effect flight at 6-10 studs burns 8% less.
+	burn *= FlightMechanics.climbFuelMult(vyIntent or 0)
+	if groundEffectActive == true then
+		burn *= balance.FLIGHT_MECHANICS.GROUND_EFFECT_FUEL_MULT
 	end
 	return burn
 end
@@ -503,7 +593,16 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		f.MAX_THROTTLE
 	)
 	local airBrake = intent.airBrake == true
-	run.throttleCurrent = throttle
+	-- FP5 item 43: THROTTLE slews over 0.35s instead of snapping.
+	run.throttleSmoothed = FlightMechanics.stepThrottle(run.throttleSmoothed, throttle, safeDt)
+	local smoothedThrottle = run.throttleSmoothed
+	run.throttleCurrent = smoothedThrottle
+	-- FP5 item 39: tap THROTTLE on IGNITION inside the 1s pad window.
+	if FlightMechanics.launchBoostEligible(run.elapsed, throttle, run.launchBoostClaimed) then
+		run.launchBoostClaimed = true
+		run.launchBoostRemaining = balance.FLIGHT_MECHANICS.LAUNCH_BOOST_SECONDS
+		run.stepEvents.launchBoost = true
+	end
 
 	run.elapsed += safeDt
 
@@ -554,6 +653,29 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	end
 
 	run.inUpdraft = inUpdraft
+	-- FP5 item 31: Updraft Slingshot on a THROTTLE-held vent exit.
+	if FlightMechanics.slingshotEligible(run.wasInUpdraft, inUpdraft, throttle, run.vel[2]) then
+		run.slingshotRemaining = balance.FLIGHT_MECHANICS.UPDRAFT_SLINGSHOT_SECONDS
+		run.stepEvents.updraftSlingshot = true
+	end
+	run.wasInUpdraft = inUpdraft
+	-- FP5 item 26: capacitor. Feathered releases regen immediately with
+	-- zero lockout; only a drain to 0% overheats and suppresses braking.
+	local capState, capEffective, _justOver, feathered = FlightMechanics.stepCapacitor({
+		charge = run.airBrakeCharge,
+		overheatedRemaining = run.airBrakeOverheatedRemaining,
+		wasHeld = run.airBrakeWasHeld,
+	}, airBrake, safeDt)
+	run.airBrakeCharge = capState.charge
+	run.airBrakeOverheatedRemaining = capState.overheatedRemaining
+	run.airBrakeWasHeld = capState.wasHeld
+	if feathered == true then
+		run.stepEvents.airBrakeFeathered = true
+	end
+	local effectiveBrake = capEffective
+	-- FP5 item 44: 0.15s air-brake deploy bite.
+	run.airBrakeDeploy01 =
+		FlightMechanics.stepBrakeDeploy(run.airBrakeDeploy01, effectiveBrake, safeDt)
 	-- Decay ricochet velocity kick (#15, #47) and updraft boost (#48)
 	local kickDecay = math.exp(-safeDt * 6.5)
 	run.ricochetVelOffset[1] *= kickDecay
@@ -562,14 +684,37 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	if run.updraftBoostRemaining > 0 then
 		run.updraftBoostRemaining = math.max(0, run.updraftBoostRemaining - safeDt)
 	end
+	if run.launchBoostRemaining > 0 then
+		run.launchBoostRemaining = math.max(0, run.launchBoostRemaining - safeDt)
+	end
+	if run.slingshotRemaining > 0 then
+		run.slingshotRemaining = math.max(0, run.slingshotRemaining - safeDt)
+	end
 
-	-- Target forward speed (#44 throttle burst, #45 air-brake, #50 fuel-empty glide)
-	local glidingEmpty = run.fuel <= 0
-	local targetSpeed = stats.cruiseSpeed * throttle
+	local glidingEmpty = run.fuel == 0
+	local bankingActive = run.bankingUntil > run.elapsed
+	local bankingMult =
+		FlightMechanics.bankingSteerMult(bankingActive, stats.behaviors.guidance_vectored == true)
+	local pitchRate = (f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5) * bankingMult
+	local pitchIntentVy = steerY * pitchRate + f.GRAVITY_DRAG_Y
+	if 0.05 > math.abs(rawSteerY) and not glidingEmpty then
+		local desiredSink = f.GRAVITY_DRAG_Y * 0.35
+		pitchIntentVy = run.vel[2]
+			+ (desiredSink - run.vel[2]) * math.min(1, safeDt * f.AUTO_LEVEL_RATE)
+	elseif glidingEmpty then
+		pitchIntentVy = FlightMechanics.glidePitchAssistVy(steerY, pitchRate)
+	end
+	pitchIntentVy = FlightMechanics.launchPitchAssistVy(run.elapsed, run.pos[2], pitchIntentVy)
+	run.diveMomentumActive = FlightMechanics.diveMomentumBonus(pitchIntentVy) > 0
+	run.groundEffectTimer, run.groundEffectActive =
+		FlightMechanics.stepGroundEffect(run.groundEffectTimer, run.pos[2], pitchIntentVy, safeDt)
+	-- Target forward speed (FP5 items 29/31/39/43/44 layered on the
+	-- throttle burst, air-brake bite and fuel-empty glide).
+	local targetSpeed = stats.cruiseSpeed * smoothedThrottle
 	if glidingEmpty then
 		targetSpeed = stats.cruiseSpeed * 0.62
 	else
-		if stats.behaviors.engine_afterburner and throttle > 1.1 then
+		if stats.behaviors.engine_afterburner and smoothedThrottle > 1.1 then
 			targetSpeed *= 1.12
 		end
 		if
@@ -577,15 +722,26 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		then
 			targetSpeed *= 1.08
 		end
-		if airBrake then
-			targetSpeed *= stats.airBrakeStrength
+		if run.airBrakeDeploy01 > 0 then
+			targetSpeed *= 1 + (stats.airBrakeStrength - 1) * run.airBrakeDeploy01
 		end
+		if run.launchBoostRemaining > 0 then
+			targetSpeed *= balance.FLIGHT_MECHANICS.LAUNCH_BOOST_SPEED_MULT
+		end
+		if run.slingshotRemaining > 0 then
+			targetSpeed *= balance.FLIGHT_MECHANICS.UPDRAFT_SLINGSHOT_SPEED_MULT
+		end
+		targetSpeed += FlightMechanics.diveMomentumBonus(pitchIntentVy)
 	end
 
-	local blendRate = if airBrake then 10.5 else 6.0
+	local blendRate = if effectiveBrake then 10.5 else 6.0
 	local blend = math.min(1, safeDt * blendRate * stats.throttleResponse)
 	run.speed = run.speed + (targetSpeed - run.speed) * blend
-	run.airBrakeActive = airBrake and not glidingEmpty
+	run.airBrakeActive = effectiveBrake and not glidingEmpty
+	run.stallBuffetActive = FlightMechanics.stallBuffetActive(
+		run.speed,
+		FlightMechanics.brakeFloorSpeed(stats.cruiseSpeed, stats.airBrakeStrength)
+	)
 
 	-- Core Lock precision assist when air-braking (v2.3 Row 173/232)
 	run.coreLockTargetPos = nil
@@ -602,16 +758,12 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 	end
 
-	local vx = steerX * stats.turnRate + coreLockNudgeX + run.ricochetVelOffset[1]
-	local pitchRate = f.BASE_PITCH_RATE + (stats.turnRate - f.BASE_TURN_RATE) * 0.5
-	local targetVy = steerY * pitchRate + coreLockNudgeY + f.GRAVITY_DRAG_Y
-	-- Gentle auto-leveling when vertical stick is released (#46)
-	if math.abs(rawSteerY) < 0.05 and not glidingEmpty then
-		local desiredSink = f.GRAVITY_DRAG_Y * 0.35
-		targetVy = run.vel[2] + (desiredSink - run.vel[2]) * math.min(1, safeDt * f.AUTO_LEVEL_RATE)
-	elseif glidingEmpty then
-		targetVy = steerY * (pitchRate * 0.5) - 7.5
-	end
+	local turnRateEff = stats.turnRate * bankingMult
+	local vx = steerX * turnRateEff
+		+ FlightMechanics.strafeTrimVelocity(rawSteerX, FlightMechanics.isBanked(rawSteerX))
+		+ coreLockNudgeX
+		+ run.ricochetVelOffset[1]
+	local targetVy = pitchIntentVy + coreLockNudgeY
 	if inUpdraft or run.updraftBoostRemaining > 0 then
 		local lift = if inUpdraft then f.UPDRAFT_LIFT_PER_SEC else (f.UPDRAFT_LIFT_PER_SEC * 0.55)
 		if stats.behaviors.engine_thermal_surge then
@@ -619,7 +771,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 		targetVy += lift
 	end
-	local vy = targetVy + run.ricochetVelOffset[2]
+	local vy = FlightMechanics.clampPitchVelocity(targetVy, run.speed) + run.ricochetVelOffset[2]
 	local vz = -run.speed + run.ricochetVelOffset[3]
 
 	local p0 = { run.pos[1], run.pos[2], run.pos[3] }
@@ -642,17 +794,31 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		run.pos[1] = -f.CANYON_HALF_WIDTH + 0.5
 		run.ricochetVelOffset[1] = f.WALL_BOUNCE_IMPULSE
 		run.vel[1] = math.abs(run.vel[1]) * 0.5 + f.WALL_BOUNCE_IMPULSE * 0.5
+		local kickX, kickZ = FlightMechanics.wallKickVelocity(run.vel[1], run.vel[3], run.pos[1])
+		-- Persist the 8-degree nudge into the decaying ricochet offset so
+		-- next step's rebuilt velocity actually carries the kick.
+		run.ricochetVelOffset[1] += kickX - run.vel[1]
+		run.ricochetVelOffset[3] += kickZ - run.vel[3]
+		run.vel[1] = kickX
+		run.vel[3] = kickZ
 		run.stepEvents.wallBounce = {
 			pos = { run.pos[1], run.pos[2], run.pos[3] },
 			normal = { 1, 0, 0 },
+			kickDeg = balance.FLIGHT_MECHANICS.WALL_KICK_DEG,
 		}
 	elseif run.pos[1] > f.CANYON_HALF_WIDTH then
 		run.pos[1] = f.CANYON_HALF_WIDTH - 0.5
 		run.ricochetVelOffset[1] = -f.WALL_BOUNCE_IMPULSE
 		run.vel[1] = -math.abs(run.vel[1]) * 0.5 - f.WALL_BOUNCE_IMPULSE * 0.5
+		local kickX2, kickZ2 = FlightMechanics.wallKickVelocity(run.vel[1], run.vel[3], run.pos[1])
+		run.ricochetVelOffset[1] += kickX2 - run.vel[1]
+		run.ricochetVelOffset[3] += kickZ2 - run.vel[3]
+		run.vel[1] = kickX2
+		run.vel[3] = kickZ2
 		run.stepEvents.wallBounce = {
 			pos = { run.pos[1], run.pos[2], run.pos[3] },
 			normal = { -1, 0, 0 },
+			kickDeg = balance.FLIGHT_MECHANICS.WALL_KICK_DEG,
 		}
 	end
 	if run.pos[2] > f.CANYON_CEILING_Y then
@@ -725,6 +891,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 			break
 		end
 		local invulnKey = string.format("%d:%s", h.segmentIndex, h.partId)
+		local stepVel = { p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3] }
+		local stepRoofSkip = HitDetection.isRoofSkip(stepVel, h.normal, h.partSpec.kind)
 		local outcome = RunCore.reportImpact(run, h.segmentIndex, h.partId, nil, h.normal)
 		if outcome ~= nil then
 			resolvedCount += 1
@@ -740,7 +908,10 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				if run.pos[2] < roofTop then
 					run.pos[2] = roofTop
 				end
-				run.ricochetVelOffset[2] = math.max(run.ricochetVelOffset[2], 12)
+				local skipLift = if stepRoofSkip
+					then balance.FLIGHT_MECHANICS.ROOF_SKIP_BOUNCE_VY
+					else 12
+				run.ricochetVelOffset[2] = math.max(run.ricochetVelOffset[2], skipLift)
 				run.rooftopGraceUntil = run.elapsed + f.ROOFTOP_GRACE_SECONDS
 			end
 
@@ -771,12 +942,80 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 				isRicochet = isRicochet,
 				isRooftopScrape = isRooftopScrape,
 				rubbleGain = rubbleGain,
+				usedAirBrakePrecision = outcome.usedAirBrakePrecision,
+				bankMultiplier = outcome.bankMultiplier,
+				bankText = outcome.bankText,
+				ricochetAngleClass = outcome.ricochetAngleClass,
+				isRoofSkip = stepRoofSkip,
+				usedCorePierce = outcome.usedCorePierce,
 			})
 		end
 	end
 
+	-- FP5 item 28: Near-Miss / Close Shave. Skimming a stone/steel tower
+	-- within 4 studs without hitting it pays capacitor charge and
+	-- refreshes the chain timer by 0.5s (once per part per run).
+	if run.speed >= 40 and not run.ended then
+		for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
+			local runtime = run.runtimes[checkIdx]
+			if runtime ~= nil and run.stepEvents.nearMiss == nil then
+				for _, partId in runtime.partOrder do
+					local ps = runtime.parts[partId]
+					if ps ~= nil and not ps.broken and run.stepEvents.nearMiss == nil then
+						local key = string.format("%d:%s", checkIdx, partId)
+						local gap = FlightMechanics.surfaceGapStuds(
+							p1,
+							ps.spec.position,
+							ps.spec.size,
+							f.ROCKET_RADIUS
+						)
+						if
+							FlightMechanics.isNearMiss(
+								gap,
+								ps.spec.materialId,
+								run.nearMissAwarded[key]
+							)
+						then
+							run.nearMissAwarded[key] = true
+							run.nearMisses += 1
+							run.airBrakeCharge = math.min(
+								balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
+								run.airBrakeCharge
+									+ balance.FLIGHT_MECHANICS.NEAR_MISS_CHARGE_SECONDS
+							)
+							if run.chainHits > 0 then
+								run.lastHitTime = math.min(
+									run.elapsed,
+									run.lastHitTime
+										+ balance.FLIGHT_MECHANICS.NEAR_MISS_CHAIN_REFRESH_SECONDS
+								)
+							end
+							run.stepEvents.nearMiss = {
+								segmentIndex = checkIdx,
+								partId = partId,
+								pos = { p1[1], p1[2], p1[3] },
+								chargeBonus = balance.FLIGHT_MECHANICS.NEAR_MISS_CHARGE_SECONDS,
+							}
+						end
+					end
+				end
+			end
+		end
+	end
+
 	-- Fuel burn + 15% sputter flag (BRIEF §6.6, #50)
-	local burn = RunCore.computeFuelBurnPerSec(stats, throttle, airBrake, inUpdraft) * safeDt
+	local burn = RunCore.computeFuelBurnPerSec(
+		stats,
+		smoothedThrottle,
+		effectiveBrake,
+		inUpdraft,
+		pitchIntentVy,
+		run.groundEffectActive
+	) * safeDt
+	-- FP5 item 39: the launch surge itself costs zero fuel.
+	if run.launchBoostRemaining > 0 then
+		burn = 0
+	end
 	run.fuel = math.max(0, run.fuel - burn)
 	run.sputterActive = (run.fuel / math.max(1, run.maxFuel)) <= f.SPUTTER_FUEL_RATIO
 
@@ -794,6 +1033,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 					local d = distPointToSegment(p0, p1, slot.position)
 					-- Generous +20% pickup collection sphere margin for responsive high-speed fly-bys (v2.3 Row 225)
 					if d <= PickupJuice.pickupCatchRadius(stats.magnetRadius) then -- FP4 row 304: +20% margin
+						run.lastPickupClutchSave = false
+						run.lastPickupReignition = false
 						local collected, kind, applied =
 							RunCore.collectPickup(run, slot.id, checkIdx)
 						if collected then
@@ -803,6 +1044,8 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 								kind = kind :: CanyonGenerator.PickupKind,
 								applied = applied,
 								pos = slot.position,
+								clutchSave = run.lastPickupClutchSave,
+								reignition = run.lastPickupReignition,
 							})
 						end
 					end
@@ -896,10 +1139,28 @@ function RunCore.collectPickup(
 	run.collectedPickups[pickupId] = true
 	run.pickupsCollected += 1
 
+	run.lastPickupClutchSave = false
+	run.lastPickupReignition = false
 	local applied = 0
 	if foundSlot.kind == "fuel" then
+		local fuelBefore = run.fuel
 		applied = foundSlot.value * run.stats.cellPotencyMult
 		run.fuel = math.min(run.maxFuel, run.fuel + applied)
+		-- FP5 items 48/49: reignition cancels the engine-out glide with
+		-- a +15 m/s kick; a sub-5% grab is a CLUTCH SAVE! with a tiny
+		-- Rubble bonus banked into the run payout.
+		run.lastPickupReignition = FlightMechanics.isReignition(fuelBefore)
+		run.lastPickupClutchSave = FlightMechanics.isClutchSave(fuelBefore, run.maxFuel)
+		if run.lastPickupReignition == true then
+			run.reignitions += 1
+			run.fuelGraceRemaining = balance.FLIGHT.FUEL_GRACE_GLIDE_SECONDS
+			run.speed += balance.FLIGHT_MECHANICS.REIGNITION_KICK_SPEED
+			run.ricochetVelOffset[3] -= balance.FLIGHT_MECHANICS.REIGNITION_KICK_SPEED
+		end
+		if run.lastPickupClutchSave == true then
+			run.clutchSaves += 1
+			run.bankedScorePickups += balance.FLIGHT_MECHANICS.CLUTCH_SAVE_RUBBLE
+		end
 	elseif foundSlot.kind == "shield" then
 		applied = foundSlot.value * run.stats.shieldPotencyMult
 		run.integrity = math.min(run.maxIntegrity, run.integrity + applied)
@@ -945,6 +1206,10 @@ function RunCore.reportImpact(
 	local projectedChainMult = RunCore.computeChainMultiplier(nextChainHits, run.specializationId)
 
 	local isRicochetHit = run.ricochetCount > 0
+	local impactNormal = hitNormal or { 0, 0, 1 }
+	local angleClass = HitDetection.classifyImpactAngle(
+		HitDetection.impactAngleFromSurfaceDeg(run.vel, impactNormal)
+	)
 	local outcome = DamageModel.applyImpact(
 		runtime,
 		partId,
@@ -954,7 +1219,9 @@ function RunCore.reportImpact(
 		projectedChainMult,
 		run.ablativeAvailable,
 		isRicochetHit,
-		run.distance
+		run.distance,
+		angleClass,
+		run.speed
 	)
 
 	if outcome.appliedDamage > 0 then
@@ -964,14 +1231,24 @@ function RunCore.reportImpact(
 		if run.chainMultiplier > run.maxChainMultiplier then
 			run.maxChainMultiplier = run.chainMultiplier
 		end
-		-- Core Lock air-brake precision bonus (+15% on Core hits, v2.3 Row 232)
+		-- FP5 item 27: +15% Precision Multiplier during active Air-Brake
+		-- on core/weak-point hits (Core Lock keeps its snap flag without
+		-- stacking a second copy of the same bonus).
+		local isPrecisionHit = outcome.isCorePart == true
+			or outcome.isWeakPoint == true
+			or outcome.destroyedCore == true
+		local precisionMult =
+			FlightMechanics.airBrakePrecisionMult(run.airBrakeActive, isPrecisionHit)
+		if precisionMult > 1 then
+			outcome.effectiveScoreDamage *= precisionMult
+			outcome.usedAirBrakePrecision = true
+		end
 		if
 			run.airBrakeActive
 			and run.stats.behaviors.guidance_core_lock
 			and (partState.spec.isCore or partState.spec.kind == "core")
 		then
-			outcome.effectiveScoreDamage *= 1.15
-			outcome.usedCoreLock = true -- FP4 row 236: lock-on snap feedback
+			outcome.usedCoreLock = true
 		end
 	end
 
@@ -988,6 +1265,28 @@ function RunCore.reportImpact(
 		run.shockwaveAvailable = false
 		outcome.effectiveScoreDamage *= 1.25
 		outcome.usedShockwave = true -- FP4 row 236: expanding pulse ring
+	end
+
+	outcome.ricochetAngleClass = angleClass
+	-- FP5 items 33/34: Banking Window opens on any stone/steel ricochet;
+	-- consecutive ricochets escalate DOUBLE BANK! / TRIPLE BANK! rewards.
+	local isRicochetOutcome = (outcome.reaction == "deflect" or outcome.reaction == "crack")
+		and (outcome.materialId == "stone" or outcome.materialId == "steel")
+	if isRicochetOutcome then
+		local bounceIndex = run.ricochetCount + 1
+		local bankMult, bankText = FlightMechanics.bankReward(bounceIndex)
+		if bankMult > 1 and run.stats.ricochetMaxBounces >= bounceIndex then
+			outcome.effectiveScoreDamage *= bankMult
+			outcome.bankMultiplier = bankMult
+			outcome.bankText = bankText
+			if bounceIndex >= 3 then
+				run.tripleBanks += 1
+			else
+				run.doubleBanks += 1
+			end
+		end
+		run.bankingUntil = run.elapsed
+			+ FlightMechanics.bankingDuration(run.stats.behaviors.guidance_vectored == true)
 	end
 
 	run.damageDealt += outcome.effectiveScoreDamage
@@ -1259,6 +1558,11 @@ function RunCore.settleRun(
 		isFirstRun = run.isFirstRun,
 		specializationId = run.specializationId,
 		isRace = run.isRace,
+		nearMisses = run.nearMisses,
+		clutchSaves = run.clutchSaves,
+		reignitions = run.reignitions,
+		doubleBanks = run.doubleBanks,
+		tripleBanks = run.tripleBanks,
 	}
 end
 

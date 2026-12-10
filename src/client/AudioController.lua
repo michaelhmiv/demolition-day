@@ -379,6 +379,26 @@ function AudioController.playGateShatter()
 	playOneShot(AudioController.SOUND_IDS.gateChime, 0.55, 1.2)
 end
 
+-- FP5 item 48: dramatic reignition roar when a fuel cell cancels the
+-- 0% engine-out glide.
+function AudioController.playReignitionRoar()
+	playOneShot(AudioController.SOUND_IDS.thrusterLoop, 0.7, 0.55)
+	playOneShot(AudioController.SOUND_IDS.explosion, 0.4, 0.8)
+end
+
+-- FP5 item 49: celebratory chime for a CLUTCH SAVE! sub-5% fuel grab.
+function AudioController.playClutchSave()
+	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.5)
+	task.delay(0.09, function()
+		playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.5, 1.7)
+	end)
+end
+
+-- FP5 item 39: launch-boost timing sting.
+function AudioController.playLaunchBoost()
+	playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.55, 1.8)
+end
+
 -- Fix Pass 4 row 25: celebratory purchase chime (bright gate chime + pickup).
 function AudioController.playPurchaseChime()
 	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.45)

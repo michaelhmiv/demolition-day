@@ -1,0 +1,35 @@
+{
+  "publishedVersion": 13,
+  "task": {
+    "path": "universes/10781248815/places/93527447120514/versions/13/luau-execution-sessions/fdbc123f-f497-413c-a0d6-c73d57f8ec2d/tasks/fdbc123f-f497-413c-a0d6-c73d57f8ec2d",
+    "createTime": "2026-12-09T20:15:20.085Z",
+    "updateTime": "2026-12-09T20:15:22.975Z",
+    "user": "12118355702",
+    "state": "COMPLETE",
+    "output": {
+      "results": [
+        {
+          "failed": 2,
+          "passed": 21,
+          "failures": [
+            "v2.2 Landscape Performance Check: seg 13 failed: exterior_budget_exceeded (count=18)",
+            "FP4 Pre-Publish QA (rows 310-316): row 315: audit failed seg 13: exterior_budget_exceeded"
+          ]
+        }
+      ]
+    },
+    "enableBinaryOutput": false
+  },
+  "logs": {
+    "luauExecutionSessionTaskLogs": [
+      {
+        "path": "universes/10781248815/places/93527447120514/versions/13/luau-execution-sessions/fdbc123f-f497-413c-a0d6-c73d57f8ec2d/tasks/fdbc123f-f497-413c-a0d6-c73d57f8ec2d/logs/1",
+        "messages": [
+          "[SelfTest] 21 passed, 2 failed",
+          "[SelfTest] FAIL v2.2 Landscape Performance Check: seg 13 failed: exterior_budget_exceeded (count=18)",
+          "[SelfTest] FAIL FP4 Pre-Publish QA (rows 310-316): row 315: audit failed seg 13: exterior_budget_exceeded"
+        ]
+      }
+    ]
+  }
+}

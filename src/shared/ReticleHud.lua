@@ -352,7 +352,21 @@ end
 
 -- Item 14: one-word status stamps under the reticle (0.6s, allowlist only).
 ReticleHud.STATUS_STAMP_SECONDS = 0.6
-ReticleHud.STATUS_STAMPS = { "GRAZE!", "RICOCHET!", "CORE BREAK!", "DOMINO!" }
+ReticleHud.STATUS_STAMPS = {
+	"GRAZE!",
+	"RICOCHET!",
+	"CORE BREAK!",
+	"DOMINO!",
+	-- FP5 Section 2 flight-mechanics stamps (items 28/31/34/36/39/42/49).
+	"CLOSE SHAVE!",
+	"DOUBLE BANK!",
+	"TRIPLE BANK!",
+	"ROOF-SKIP!",
+	"SLINGSHOT!",
+	"LAUNCH BOOST!",
+	"CORE PIERCE!",
+	"CLUTCH SAVE!",
+}
 
 function ReticleHud.isStatusStamp(text: string): boolean
 	for _, stamp in ReticleHud.STATUS_STAMPS do
@@ -372,6 +386,22 @@ function ReticleHud.statusStampForEvent(kind: string): string
 		return "CORE BREAK!"
 	elseif kind == "domino" then
 		return "DOMINO!"
+	elseif kind == "near_miss" then
+		return "CLOSE SHAVE!"
+	elseif kind == "double_bank" then
+		return "DOUBLE BANK!"
+	elseif kind == "triple_bank" then
+		return "TRIPLE BANK!"
+	elseif kind == "roof_skip" then
+		return "ROOF-SKIP!"
+	elseif kind == "slingshot" then
+		return "SLINGSHOT!"
+	elseif kind == "launch_boost" then
+		return "LAUNCH BOOST!"
+	elseif kind == "core_pierce" then
+		return "CORE PIERCE!"
+	elseif kind == "clutch_save" then
+		return "CLUTCH SAVE!"
 	end
 	return ""
 end

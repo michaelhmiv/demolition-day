@@ -99,6 +99,13 @@ export type ImpactOutcome = {
 	usedCoreLock: boolean,
 	isCorePart: boolean?,
 	isWeakPoint: boolean?,
+	-- FP5 items 27/32/34/42: populated by RunCore/DamageModel on the
+	-- main impact path (optional so early-return outcomes stay valid).
+	usedAirBrakePrecision: boolean?,
+	bankMultiplier: number?,
+	bankText: string?,
+	ricochetAngleClass: string?,
+	usedCorePierce: boolean?,
 }
 
 function DamageModel.computeCrackState(health: number, maxHealth: number): number
@@ -344,7 +351,11 @@ function DamageModel.applyImpact(
 	chainMultiplier: number,
 	ablativeAvailable: boolean,
 	isRicochetHit: boolean?,
-	distanceMeters: number?
+	distanceMeters: number?,
+	-- FP5 items 32/42: optional trailing classifications (existing
+	-- positional callers are unaffected).
+	impactAngleClass: string?,
+	pierceSpeed: number?
 ): ImpactOutcome
 	local newlyBrokenIds: { string } = {}
 	local crackedChanges: { { partId: string, crackState: number } } = {}
@@ -396,6 +407,15 @@ function DamageModel.applyImpact(
 		ablativeAvailable,
 		distanceMeters
 	)
+
+	-- FP5 item 32: shallow stone/steel grazes keep hull loss minimal;
+	-- head-on hits keep the full honestly-priced hull cost.
+	if
+		impactAngleClass == "shallow"
+		and (target.spec.materialId == "stone" or target.spec.materialId == "steel")
+	then
+		eval.hullCost *= balance.FLIGHT_MECHANICS.RICOCHET_SHALLOW_HULL_MULT
+	end
 
 	if eval.damage <= 0 then
 		return {
@@ -479,6 +499,7 @@ function DamageModel.applyImpact(
 	local depotsBrokenCount = 0
 	local explosivesBrokenCount = 0
 	local coresBrokenCount = 0
+	local usedCorePierce = false
 
 	local function breakPart(pState: PartRuntimeState, pId: string, bonusMult: number)
 		if pState.broken then
@@ -509,6 +530,42 @@ function DamageModel.applyImpact(
 
 	if remainingHealth <= 0 then
 		breakPart(target, partId, precisionMult)
+
+		-- FP5 item 42: Core Pierce. A Landmark Core destroyed above
+		-- 130 m/s sends the shockwave straight ahead (more negative Z)
+		-- and collapses the next structure in line within the corridor.
+		if
+			(target.spec.isCore or target.spec.kind == "core")
+			and runtime.themeId == "landmark"
+			and pierceSpeed ~= nil
+			and pierceSpeed > balance.FLIGHT_MECHANICS.CORE_PIERCE_MIN_SPEED
+		then
+			local bestId: string? = nil
+			local bestGap = math.huge
+			for _, otherId in runtime.partOrder do
+				local other = runtime.parts[otherId]
+				if other ~= nil and not other.broken and otherId ~= partId then
+					local okKind = other.spec.kind ~= "tanker"
+						and other.spec.kind ~= "depot"
+						and other.spec.kind ~= "explosive"
+					local gap = target.spec.position[3] - other.spec.position[3]
+					local dx = other.spec.position[1] - target.spec.position[1]
+					local dy = other.spec.position[2] - target.spec.position[2]
+					local lateral = math.sqrt(dx * dx + dy * dy)
+					if okKind and gap > 0 and 40 >= gap and 14 >= lateral and bestGap > gap then
+						bestGap = gap
+						bestId = otherId
+					end
+				end
+			end
+			if bestId ~= nil then
+				local bp = runtime.parts[bestId :: string]
+				if bp ~= nil then
+					breakPart(bp, bestId :: string, 1.0)
+					usedCorePierce = true
+				end
+			end
+		end
 
 		-- Explosive prop blast wipes nearby structures at low hull cost (BRIEF §6.4b)
 		if isExplosive then
@@ -584,6 +641,8 @@ function DamageModel.applyImpact(
 		usedCoreLock = false,
 		isCorePart = target ~= nil and (target.spec.isCore or target.spec.kind == "core") or false,
 		isWeakPoint = target ~= nil and target.spec.isWeakPoint or false,
+		ricochetAngleClass = impactAngleClass or "mid",
+		usedCorePierce = usedCorePierce,
 	}
 end
 

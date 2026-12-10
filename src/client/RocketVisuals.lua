@@ -1278,7 +1278,10 @@ function RocketVisuals.update(
 	coreLockWorldPos: Vector3?,
 	afterburnerUnlocked: boolean?,
 	fuelRatio: number?,
-	inUpdraft: boolean?
+	inUpdraft: boolean?,
+	-- FP5 items 30/37: ground-effect dust gate and stall buffet wobble.
+	groundEffectActive: boolean?,
+	stallBuffetActive: boolean?
 )
 	if rig.destroyed then
 		return
@@ -1289,6 +1292,11 @@ function RocketVisuals.update(
 		then FlightFeel.glideWobblePitchRad(os.clock())
 		else 0
 	local wobbleRoll = if glidingEmpty == true then FlightFeel.glideWobbleRollRad(os.clock()) else 0
+	-- FP5 item 37: stall buffet wing wobble near the air-brake floor.
+	if stallBuffetActive == true then
+		wobblePitch += math.sin(os.clock() * 26) * math.rad(2.5)
+		wobbleRoll += math.cos(os.clock() * 22) * math.rad(3.5)
+	end
 	local rocketCF = CFrame.new(rocketPos)
 		* CFrame.Angles(pitchRad + wobblePitch, yawRad, rollRad + wobbleRoll)
 	RocketVisuals.pivotModularChassis(rig.model, rig.root, rocketCF)
@@ -1539,7 +1547,8 @@ function RocketVisuals.update(
 
 	-- FP4 row 237: ground-skim dust + spark wake near the road.
 	rig.groundDustPart.CFrame = CFrame.new(rocketPos.X, 0.8, rocketPos.Z + 3)
-	rig.groundDustEmitter.Enabled = FlightFeel.groundSkimActive(alt, speed)
+	rig.groundDustEmitter.Enabled = groundEffectActive == true
+		or FlightFeel.groundSkimActive(alt, speed)
 	rig.groundSparkEmitter.Enabled = FlightFeel.groundSkimSparkActive(alt, speed)
 
 	-- FP4 row 240: brief sonic-boom vapor cone crossing Mach 1+

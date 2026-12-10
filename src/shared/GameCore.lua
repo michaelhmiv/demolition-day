@@ -1608,6 +1608,17 @@ function GameCore.handleFlightIntent(
 			-- FP4 Section 8 rows 227/228/240: client audio/camera feel telemetry.
 			throttle = run.throttleCurrent or 1.0,
 			airBrakeActive = run.airBrakeActive == true,
+			-- FP5 Section 2 flight-mechanics telemetry for client feel.
+			airBrakeCharge = run.airBrakeCharge,
+			airBrakeChargeRatio = run.airBrakeCharge
+				/ balance.FLIGHT_MECHANICS.AIR_BRAKE_CAPACITOR_SECONDS,
+			airBrakeOverheatedRemaining = run.airBrakeOverheatedRemaining,
+			bankingActive = run.bankingUntil > run.elapsed,
+			launchBoostActive = run.launchBoostRemaining > 0,
+			slingshotActive = run.slingshotRemaining > 0,
+			groundEffectActive = run.groundEffectActive == true,
+			stallBuffetActive = run.stallBuffetActive == true,
+			diveMomentumActive = run.diveMomentumActive == true,
 			afterburnerUnlocked = run.stats.behaviors.engine_afterburner == true,
 			frenzyActive = Monetization.isFrenzyActive(core.frenzy, now),
 			-- Row 119: live timer for the flight frenzy mini-pill. activeUntil is

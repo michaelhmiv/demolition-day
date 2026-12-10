@@ -269,6 +269,15 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if payload.isRooftopScrape == true then
 				HudController.triggerStatusStamp("GRAZE!")
 			end
+			-- FP5 items 34/36/42: multi-bank, roof-skip and core-pierce stamps.
+			if payload.isRoofSkip == true then
+				HudController.triggerStatusStamp("ROOF-SKIP!")
+			elseif type(payload.bankText) == "string" and payload.bankText ~= "" then
+				HudController.triggerStatusStamp(payload.bankText)
+			end
+			if payload.usedCorePierce == true then
+				HudController.triggerStatusStamp("CORE PIERCE!")
+			end
 			if type(payload.hitPos) == "table" then
 				EffectsController.spawnImpactVfx(
 					payload.hitPos,
@@ -284,6 +293,15 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	elseif kind == "PickupCollected" then
 		local pKind = tostring(payload.kind or "score")
 		local applied = if type(payload.applied) == "number" then payload.applied else 0
+		-- FP5 items 48/49: reignition roar cancels the glide; a clutch
+		-- save rings its celebratory chime and stamp.
+		if payload.reignition == true then
+			AudioController.playReignitionRoar()
+		end
+		if payload.clutchSave == true then
+			AudioController.playClutchSave()
+			HudController.triggerStatusStamp("CLUTCH SAVE!")
+		end
 		AudioController.playPickup(pKind)
 		HudController.triggerPickupFlash(pKind, applied)
 		if type(payload.pos) == "table" then
@@ -305,6 +323,14 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			EffectsController.spawnUpdraftWhoosh(payload.pos)
 		end
 		AudioController.playUpdraftWhoosh() -- row 283 whoosh
+	elseif kind == "LaunchBoost" then
+		-- FP5 item 39: perfect IGNITION throttle tap.
+		AudioController.playLaunchBoost()
+		HudController.triggerStatusStamp("LAUNCH BOOST!")
+	elseif kind == "UpdraftSlingshot" then
+		HudController.triggerStatusStamp("SLINGSHOT!")
+	elseif kind == "NearMiss" then
+		HudController.triggerStatusStamp("CLOSE SHAVE!")
 	elseif kind == "ChainDropped" then
 		HudController.triggerChainDrop()
 	elseif kind == "ContractToast" then

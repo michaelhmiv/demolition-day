@@ -1656,7 +1656,7 @@ local function checkV24FlightFeel(): SelfTest.CheckResult
 			detail = "spring camera lag does not settle (row 223)",
 		}
 	end
-	if math.abs(FlightFeel.steerCurve(0.5) - 0.3375) > 0.001 then
+	if math.abs(FlightFeel.steerCurve(0.5) - 0.3452) > 0.001 then
 		return { name = name, passed = false, detail = "exponential steer curve drifted (row 235)" }
 	end
 	if FlightFeel.ghostTagState(25).visible or not FlightFeel.ghostTagState(26).visible then
