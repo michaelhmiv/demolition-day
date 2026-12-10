@@ -20,6 +20,7 @@ local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local MetaSystem = require("./MetaSystem")
 local RunCore = require("./RunCore")
+local CosmeticShop = require("./CosmeticShop")
 
 type RunState = RunCore.RunState
 
@@ -87,27 +88,9 @@ local function grantCosmetic(profile: { [string]: any }, slot: string?, cosmetic
 	if type(slot) ~= "string" or type(cosmeticId) ~= "string" then
 		return
 	end
-	if slot == "skin" then
-		if type(profile.OwnedSkins) ~= "table" then
-			profile.OwnedSkins = {}
-		end
-		profile.OwnedSkins[cosmeticId] = true
-	elseif slot == "trail" then
-		if type(profile.OwnedTrails) ~= "table" then
-			profile.OwnedTrails = {}
-		end
-		profile.OwnedTrails[cosmeticId] = true
-	elseif slot == "shatter_fx" then
-		if type(profile.OwnedShatterFX) ~= "table" then
-			profile.OwnedShatterFX = {}
-		end
-		profile.OwnedShatterFX[cosmeticId] = true
-	elseif slot == "audio_fx" then
-		if type(profile.OwnedAudioFX) ~= "table" then
-			profile.OwnedAudioFX = {}
-		end
-		profile.OwnedAudioFX[cosmeticId] = true
-	end
+	-- FP5 items 176-179: every slot (skin/trail/FX/audio/decal/wreck/pad/
+	-- gate) grants through the single CosmeticShop owned-key mapping.
+	CosmeticShop.grantCosmetic(profile, slot, cosmeticId)
 end
 
 -- Processes a developer product or gamepass grant with strict idempotency.
@@ -295,9 +278,31 @@ function Monetization.processReceipt(ctx: ReceiptContext): ReceiptOutcome
 		}
 	end
 
-	-- 6. Cosmetics (Skins, Trails, Shatter FX, Audio FX)
+	-- 6. Cosmetics (Skins, Trails, Shatter FX, Audio FX + FP5 decal /
+	-- wreck / launch-pad / gate-style slots)
 	if item.category == "cosmetic" then
 		grantCosmetic(profile, item.cosmeticSlot, item.cosmeticId)
+		CosmeticShop.evaluateCollectionMilestones(profile)
+		profile.ProcessedReceipts[ctx.receiptId] = true
+		return {
+			granted = true,
+			reason = "ok",
+			rubbleGranted = 0,
+			triggeredFrenzy = false,
+			triggeredRefuel = false,
+		}
+	end
+
+	-- FP5 item 191: Daily Pedestal Combo Bundle (-20%): grants all three
+	-- bundled cosmetics once per receipt; replay never re-grants.
+	if ctx.itemId == CosmeticShop.COMBO_BUNDLE.id then
+		for _, bundleItemId in CosmeticShop.COMBO_BUNDLE.itemIds do
+			local bundleItem = balance.MONETIZATION[bundleItemId]
+			if bundleItem ~= nil then
+				grantCosmetic(profile, bundleItem.cosmeticSlot, bundleItem.cosmeticId)
+			end
+		end
+		CosmeticShop.evaluateCollectionMilestones(profile)
 		profile.ProcessedReceipts[ctx.receiptId] = true
 		return {
 			granted = true,

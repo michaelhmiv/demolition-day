@@ -33,6 +33,8 @@ local onGateShatterCb: ((string?) -> ())? = nil
 local lowGraphicsMode = false
 -- FP4 row 197: equipped Shatter FX cosmetic tints every comic burst.
 local equippedShatterFxId = ""
+-- FP5 item 177: equipped Wreck Style recolors crash/core explosions.
+local equippedWreckStyleId = ""
 local activePopupCount = 0
 local popupSlotIndex = 0
 local MAX_CONCURRENT_POPUPS = 4
@@ -720,7 +722,10 @@ function EffectsController.spawnImpactVfx(
 
 	-- Row 290: Landmark Core detonations get the same punchy radial
 	-- fireball ring as propane (the material emitter above still fires).
-	if isCore and not isExplosive then
+	if isCore and not isExplosive and equippedWreckStyleId ~= "" then
+		-- FP5 item 177: an equipped Wreck Style plays on Core smashes too.
+		EffectsController.spawnWreckStyle(localPos)
+	elseif isCore and not isExplosive then
 		local coreRing = Instance.new("Part")
 		coreRing.Name = "ShockwaveRing"
 		coreRing.Anchored = true
@@ -774,7 +779,8 @@ function EffectsController.spawnImpactVfx(
 	elseif isRicochet then
 		spawnComicStarburst(
 			pos,
-			"CRUNCH!",
+			-- FP5 item 196: steel rings POW!, stone/wood crunch.
+			if materialId == "steel" then "POW!" else "CRUNCH!",
 			Color3.fromRGB(246, 178, 34),
 			Color3.fromRGB(255, 255, 255)
 		)
@@ -924,6 +930,194 @@ end
 -- FP4 row 197: set by ClientBootstrap from the run-start payload.
 function EffectsController.setEquippedShatterFX(fxId: string)
 	equippedShatterFxId = fxId
+end
+
+-- FP5 item 177: set by ClientBootstrap from the run-start payload.
+function EffectsController.setEquippedWreckStyle(styleId: string)
+	equippedWreckStyleId = styleId
+end
+
+-- FP5 item 177: Custom Explosion / Wreck Style burst at a course-local
+-- position (rocket crash or Core smash). Pixel Shatter crackles cyan
+-- squares, Golden Fireworks pops three gold bursts, Plasma Implosion
+-- sucks its ring inward, Comic Confetti rains color, Toxic Smoke puffs
+-- slow green clouds. The default (no cosmetic) is the classic fireball.
+function EffectsController.spawnWreckStyle(localPos: { number })
+	local vis = CosmeticShop.wreckVisual(equippedWreckStyleId)
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local ringCol = Color3.fromRGB(vis.ringRgb[1], vis.ringRgb[2], vis.ringRgb[3])
+	local function burstAt(burstPos: Vector3, count: number)
+		local host = makeFxHost(burstPos, 1.1)
+		local pe = Instance.new("ParticleEmitter")
+		local keys: { ColorSequenceKeypoint } = {}
+		local n = #vis.colorsRgb
+		for i, rgb in vis.colorsRgb do
+			table.insert(
+				keys,
+				ColorSequenceKeypoint.new(
+					if n > 1 then (i - 1) / (n - 1) else 0,
+					Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+				)
+			)
+		end
+		pe.Color = ColorSequence.new(keys)
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.1),
+			NumberSequenceKeypoint.new(1, 0.25),
+		})
+		pe.Lifetime = NumberRange.new(0.4, 0.9)
+		pe.Speed = NumberRange.new(vis.speedMin, vis.speedMax)
+		pe.SpreadAngle = Vector2.new(180, 180)
+		pe.LightEmission = 0.7
+		pe.Enabled = false
+		pe.Parent = host
+		pe:Emit(PickupJuice.particleCount(count, lowGraphicsMode))
+	end
+	burstAt(pos, vis.particleCount)
+	if vis.ringMode == "fireworks" then
+		for burstIdx = 1, 2 do
+			local offset = Vector3.new((burstIdx - 1) * 6 - 3, 3 + burstIdx * 2, 0)
+			task.delay(burstIdx * 0.16, function()
+				burstAt(pos + offset, math.floor(vis.particleCount * 0.5))
+			end)
+		end
+	end
+	local ring = Instance.new("Part")
+	ring.Name = "WreckStyleRing"
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Shape = Enum.PartType.Ball
+	ring.Material = Enum.Material.Neon
+	ring.Color = ringCol
+	ring.Transparency = 0.5
+	ring.CFrame = CFrame.new(pos)
+	ring.Parent = Workspace
+	Debris:AddItem(ring, 0.5)
+	if vis.ringMode == "implode" then
+		ring.Size = Vector3.new(26, 26, 26)
+		TweenService:Create(
+			ring,
+			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Size = Vector3.new(2, 2, 2), Transparency = 1 }
+		):Play()
+	else
+		ring.Size = Vector3.new(3, 3, 3)
+		TweenService:Create(
+			ring,
+			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
+		):Play()
+	end
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		vis.word,
+		ringCol,
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 197: Cosmetic Gift Wrap — a supply crate parachutes into the
+-- hub in front of the recipient; tap (ClickDetector) to pop it open.
+function EffectsController.spawnGiftWrapCrate(worldPos: Vector3, itemName: string)
+	local spec = CosmeticShop.giftWrapSpec()
+	local crate = Instance.new("Part")
+	crate.Name = "GiftWrapCrate"
+	crate.Anchored = true
+	crate.CanCollide = false
+	crate.CanQuery = true
+	crate.CastShadow = false
+	crate.Size = Vector3.new(spec.crateSizeStuds, spec.crateSizeStuds, spec.crateSizeStuds)
+	crate.Color = Color3.fromRGB(150, 96, 52)
+	crate.Material = Enum.Material.WoodPlanks
+	crate.CFrame = CFrame.new(worldPos)
+	crate.Parent = Workspace
+	Debris:AddItem(crate, 14)
+	local ribbon = Instance.new("Part")
+	ribbon.Name = "GiftWrapRibbon"
+	ribbon.Anchored = true
+	ribbon.CanCollide = false
+	ribbon.CanQuery = false
+	ribbon.Size = Vector3.new(spec.crateSizeStuds + 0.3, spec.crateSizeStuds + 0.3, 0.7)
+	ribbon.Color = Color3.fromRGB(252, 212, 44)
+	ribbon.Material = Enum.Material.Neon
+	ribbon.CFrame = crate.CFrame
+	ribbon.Parent = Workspace
+	Debris:AddItem(ribbon, 14)
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "GiftWrapLabel"
+	bb.Size = UDim2.fromOffset(220, 40)
+	bb.StudsOffset = Vector3.new(0, 3.4, 0)
+	bb.MaxDistance = 120
+	bb.Parent = crate
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromRGB(18, 24, 40)
+	lbl.BackgroundTransparency = 0.25
+	lbl.Font = Enum.Font.FredokaOne
+	lbl.Text = CosmeticShop.giftWrapLabel(itemName)
+	lbl.TextColor3 = Color3.fromRGB(252, 212, 44)
+	lbl.TextScaled = true
+	lbl.Parent = bb
+	local lblCorner = Instance.new("UICorner")
+	lblCorner.CornerRadius = UDim.new(0, 8)
+	lblCorner.Parent = lbl
+	local detector = Instance.new("ClickDetector")
+	detector.MaxActivationDistance = 60
+	detector.Parent = crate
+	local opened = false
+	detector.MouseClick:Connect(function()
+		if opened then
+			return
+		end
+		opened = true
+		local burstPos = crate.Position
+		crate:Destroy()
+		ribbon:Destroy()
+		local host = makeFxHost(burstPos, 1.0)
+		local pe = Instance.new("ParticleEmitter")
+		pe.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(252, 212, 44)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 105, 180)),
+		})
+		pe.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.9),
+			NumberSequenceKeypoint.new(1, 0.2),
+		})
+		pe.Lifetime = NumberRange.new(0.4, 0.8)
+		pe.Speed = NumberRange.new(14, 30)
+		pe.SpreadAngle = Vector2.new(180, 180)
+		pe.LightEmission = 0.8
+		pe.Enabled = false
+		pe.Parent = host
+		pe:Emit(40)
+		spawnComicStarburst(
+			burstPos + Vector3.new(0, 3, 0),
+			spec.burstWord,
+			Color3.fromRGB(252, 212, 44),
+			Color3.fromRGB(255, 255, 255)
+		)
+	end)
+	-- Falling supply-crate descent (crate + ribbon ride together).
+	local groundPos = Vector3.new(worldPos.X, math.max(3, worldPos.Y - 16), worldPos.Z)
+	TweenService:Create(
+		crate,
+		TweenInfo.new(spec.crateFallSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		{ CFrame = CFrame.new(groundPos) }
+	):Play()
+	task.spawn(function()
+		while crate.Parent ~= nil do
+			task.wait()
+			if ribbon.Parent ~= nil then
+				ribbon.CFrame = crate.CFrame
+			else
+				break
+			end
+		end
+	end)
 end
 
 -- FP5 item 158: warm sunset hub lighting restored on return to hub.

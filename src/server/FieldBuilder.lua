@@ -22,6 +22,7 @@ local MetaSystem = require(game:GetService("ReplicatedStorage").Shared.MetaSyste
 local TrackSystem = require(game:GetService("ReplicatedStorage").Shared.TrackSystem)
 local PickupJuice = require(game:GetService("ReplicatedStorage").Shared.PickupJuice)
 local DestructionPhysics = require(game:GetService("ReplicatedStorage").Shared.DestructionPhysics)
+local CosmeticShop = require(game:GetService("ReplicatedStorage").Shared.CosmeticShop)
 
 type SegmentPlan = CanyonGenerator.SegmentPlan
 type FieldPartSpec = DamageModel.FieldPartSpec
@@ -2841,10 +2842,28 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		local worldPos = LaneLayout.toWorld(built.courseIndex, { 0, 22, -gate.distance })
 		local gx, _, gz = worldPos[1], worldPos[2], worldPos[3]
 
-		local gateColor = if gate.kind == "personal_best"
-			then Color3.fromRGB(250, 204, 21)
+		-- FP5 item 179: PB / hub-leader gates wear their owner's equipped
+		-- Distance Gate style theme (CotD markers keep their canonical colors).
+		local gateStyleVis = if gate.gateStyleId ~= nil
+			then CosmeticShop.gateStyleVisual(gate.gateStyleId :: string)
+			else nil
+		local gateColor = if gateStyleVis ~= nil
+			then Color3.fromRGB(
+				gateStyleVis.ribbonRgb[1],
+				gateStyleVis.ribbonRgb[2],
+				gateStyleVis.ribbonRgb[3]
+			)
+			elseif gate.kind == "personal_best" then Color3.fromRGB(250, 204, 21)
 			elseif gate.kind == "cotd_top1" then Color3.fromRGB(244, 63, 94)
 			else Color3.fromRGB(56, 189, 248)
+		-- FP5 item 179: pylons wear the style pylon tint when themed.
+		local pylonColor = if gateStyleVis ~= nil
+			then Color3.fromRGB(
+				gateStyleVis.pylonRgb[1],
+				gateStyleVis.pylonRgb[2],
+				gateStyleVis.pylonRgb[3]
+			)
+			else gateColor
 
 		local gateModel = Instance.new("Model")
 		gateModel.Name = gate.id
@@ -2852,6 +2871,9 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 		gateModel:SetAttribute("GateDistance", gate.distance)
 		gateModel:SetAttribute("IsDistanceGate", true)
 		gateModel:SetAttribute("GateKind", gate.kind) -- row 276
+		if gate.gateStyleId ~= nil then
+			gateModel:SetAttribute("GateStyleId", gate.gateStyleId :: string) -- FP5 item 179
+		end
 		gateModel.Parent = gateFolder
 
 		-- Sleek thin translucent side pylons + overhead holographic ribbon (never blocks view #65)
@@ -2862,7 +2884,7 @@ function FieldBuilder.buildDistanceGates(built: BuiltCourse, gates: { DistanceGa
 				if side < 0 then "PylonL" else "PylonR",
 				Vector3.new(PickupJuice.GATE_PYLON_WIDTH, 52, PickupJuice.GATE_PYLON_WIDTH),
 				CFrame.new(gx + side * halfW, 26, gz),
-				gateColor,
+				pylonColor,
 				Enum.Material.Neon,
 				gateModel,
 				PickupJuice.GATE_PYLON_TRANSPARENCY
@@ -3383,7 +3405,9 @@ function FieldBuilder.buildRocketMorphModel(
 	originCFrame: CFrame,
 	levels: TrackSystem.TrackLevels,
 	equippedSkin: string,
-	condemnLevel: number
+	condemnLevel: number,
+	-- FP5 item 176: equipped Nose Art decal id (hub pad rockets stamp it too).
+	equippedDecal: string?
 ): Model
 	local morph: MorphDescriptor = TrackSystem.computeMorph(levels, condemnLevel) -- FP5 item 114: Tier 5 Prestige chassis on pads
 	local model = Instance.new("Model")
@@ -3429,6 +3453,24 @@ function FieldBuilder.buildRocketMorphModel(
 	nose.Material = if morph.warheadTipScale >= 1.3 then Enum.Material.Neon else Enum.Material.Metal
 	nose.CFrame = originCFrame * CFrame.new(0, 8.8, 0)
 	nose.Parent = model
+
+	-- FP5 item 176: Nose Art decal band stamped cleanly under the nose
+	-- cone on EVERY chassis tier (skin-independent cosmetic layer).
+	local decalVis = if equippedDecal ~= nil
+		then CosmeticShop.decalVisual(equippedDecal :: string)
+		else nil
+	if decalVis ~= nil then
+		local decalBand = Instance.new("Part")
+		decalBand.Name = "NoseArtDecal"
+		decalBand.Anchored = true
+		decalBand.CanCollide = false
+		decalBand.Size = Vector3.new(2.4, 0.7, 2.4)
+		decalBand.Color = Color3.fromRGB(decalVis.rgb[1], decalVis.rgb[2], decalVis.rgb[3])
+		decalBand.Material = Enum.Material.Neon
+		decalBand.CFrame = originCFrame * CFrame.new(0, 7.1, 0)
+		decalBand:SetAttribute("DecalKind", decalVis.kind)
+		decalBand.Parent = model
+	end
 
 	for i = 1, morph.engineNozzleCount do
 		local angle = (i - 1) * (math.pi * 2 / math.max(1, morph.engineNozzleCount))

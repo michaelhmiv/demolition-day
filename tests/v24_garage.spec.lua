@@ -186,7 +186,7 @@ return {
 			local visuals = readSrc("src/client/RocketVisuals.lua")
 			contains(
 				visuals,
-				"RocketVisuals.buildModularChassis(folder, morph, skin, condemn)",
+				'RocketVisuals.buildModularChassis(folder, morph, skin, condemn, equippedDecal or "")',
 				"row 163: in-flight rocket builds via the same builder"
 			)
 			-- Row 170 fittings exist as named parts in the shared builder.

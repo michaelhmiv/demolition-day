@@ -95,6 +95,11 @@ LaunchReadiness.COSMETIC_PRICE_BANDS = {
 	trail = { 49, 199 },
 	shatter_fx = { 49, 199 },
 	audio_fx = { 29, 79 },
+	-- FP5 items 176-179: decal / wreck FX / launch pad / gate style slots.
+	decal = { 29, 99 },
+	wreck_fx = { 49, 199 },
+	launch_pad = { 49, 199 },
+	gate_style = { 49, 199 },
 }
 
 export type CreatorHubEntry = {

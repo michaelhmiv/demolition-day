@@ -149,6 +149,24 @@ function ProfileCore.defaultData(): ProfileData
 		EquippedShatterFX = "",
 		OwnedAudioFX = {},
 		EquippedAudioFX = "",
+		-- FP5 items 176-179: decal / wreck-style / launch-pad / gate-style slots.
+		OwnedDecals = {},
+		EquippedDecal = "",
+		OwnedWreckStyles = {},
+		EquippedWreckStyle = "",
+		OwnedLaunchPads = {},
+		EquippedLaunchPad = "",
+		OwnedGateStyles = {},
+		EquippedGateStyle = "",
+		-- FP5 item 186: Randomize-equipped toggle; item 199: wishlist pin.
+		RandomizeCosmetics = false,
+		WishlistItemId = "",
+		-- FP5 item 180: collection milestone claimed flags (collect_5/15/25).
+		CollectionMilestonesClaimed = {},
+		-- FP5 item 187: lifetime glass broken (Glass Breaker mastery metric).
+		LifetimeGlassBroken = 0,
+		-- FP5 item 194: VIP daily bonus chest claimed date (UTC).
+		VIPDailyBonusDate = "",
 		BestScore = 0,
 		BestDistance = 0,
 		BestSingleStructurePayout = 0,
@@ -266,6 +284,18 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 	data.RaceStreakCount = math.max(0, math.floor(data.RaceStreakCount))
 	data.LifetimeBestChainMultiplier =
 		math.clamp(math.floor(data.LifetimeBestChainMultiplier), 0, 8)
+	-- FP5 items 176-199: new cosmetic fields survive repair sanitized.
+	data.LifetimeGlassBroken = math.max(0, math.floor(data.LifetimeGlassBroken))
+	data.RandomizeCosmetics = data.RandomizeCosmetics == true
+	if type(data.WishlistItemId) ~= "string" then
+		data.WishlistItemId = ""
+	end
+	if type(data.VIPDailyBonusDate) ~= "string" then
+		data.VIPDailyBonusDate = ""
+	end
+	if type(data.CollectionMilestonesClaimed) ~= "table" then
+		data.CollectionMilestonesClaimed = {}
+	end
 	if type(data.CosmeticTrialDate) ~= "string" then
 		data.CosmeticTrialDate = ""
 	end
@@ -282,6 +312,10 @@ function ProfileCore.repair(data: ProfileData): ProfileData
 				or slot == "trail"
 				or slot == "shatter_fx"
 				or slot == "audio_fx"
+				or slot == "decal"
+				or slot == "wreck_fx"
+				or slot == "launch_pad"
+				or slot == "gate_style"
 			if validSlot and type(cid) == "string" and cid ~= "" and type(itemId) == "string" then
 				clean = {
 					itemId = itemId,

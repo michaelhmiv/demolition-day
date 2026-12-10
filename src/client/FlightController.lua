@@ -774,7 +774,9 @@ function FlightController.onRunStarted(
 	levels: TrackSystem.TrackLevels?,
 	equippedSkin: string?,
 	condemnLevel: number?,
-	equippedTrail: string?
+	equippedTrail: string?,
+	-- FP5 item 176: equipped Nose Art decal stamps the live rocket.
+	equippedDecal: string?
 )
 	activeRunId = runId
 	activeCourseIndex = courseIndex
@@ -834,7 +836,8 @@ function FlightController.onRunStarted(
 		RocketVisuals.destroy(spectateRig)
 		spectateRig = nil
 	end
-	local launchedRig = RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail)
+	local launchedRig =
+		RocketVisuals.create(levels, equippedSkin, condemnLevel, nil, equippedTrail, equippedDecal)
 	activeRig = launchedRig
 	RocketVisuals.setLaunching(launchedRig)
 end

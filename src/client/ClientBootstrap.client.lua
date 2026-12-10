@@ -5,6 +5,7 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -22,6 +23,7 @@ local requestStateFn = Remotes:WaitForChild("RequestState") :: RemoteFunction
 local settleRunEv = Remotes:WaitForChild("SettleRun") :: RemoteEvent
 local serverEvent = Remotes:WaitForChild("ServerEvent") :: RemoteEvent
 
+local lastChainMult = 1
 local activeRunId: number? = nil
 local activeCourseIndex = 1
 local activeRunIsCotD = false
@@ -103,6 +105,10 @@ local function handleRunEnded(payload: any)
 	activeRunId = nil
 	activeRunIsRace = false
 	AudioController.setInFlight(false)
+	-- FP5 item 177: equipped Wreck Style plays when the rocket crashes.
+	if type(payload.pos) == "table" then
+		EffectsController.spawnWreckStyle(payload.pos :: { number })
+	end
 	FlightController.onRunCrashBeat(
 		if type(payload.endReason) == "string" then payload.endReason else ""
 	)
@@ -156,16 +162,25 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if type(payload.trackLevels) == "table" then payload.trackLevels else nil,
 			if type(payload.equippedSkin) == "string" then payload.equippedSkin else "",
 			if type(payload.condemnLevel) == "number" then payload.condemnLevel else 0,
-			if type(payload.equippedTrail) == "string" then payload.equippedTrail else ""
+			if type(payload.equippedTrail) == "string" then payload.equippedTrail else "",
+			if type(payload.equippedDecal) == "string" then payload.equippedDecal else ""
 		)
 		-- FP4 rows 197/198: equipped Shatter FX tints comic bursts and the
 		-- equipped horn pack blasts at ignition (trial equips ride along).
 		EffectsController.setEquippedShatterFX(
 			if type(payload.equippedShatterFX) == "string" then payload.equippedShatterFX else ""
 		)
+		-- FP5 items 177/193: equipped Wreck Style + Audio Pack stingers.
+		EffectsController.setEquippedWreckStyle(
+			if type(payload.equippedWreckStyle) == "string" then payload.equippedWreckStyle else ""
+		)
+		AudioController.setEquippedAudioFX(
+			if type(payload.equippedAudioFX) == "string" then payload.equippedAudioFX else ""
+		)
 		if type(payload.equippedAudioFX) == "string" and payload.equippedAudioFX ~= "" then
 			AudioController.playCosmeticPreview(payload.equippedAudioFX)
 		end
+		lastChainMult = 1
 		EffectsController.onRunStarted(courseIdx)
 		if type(payload.ghostWaypoints) == "table" and #payload.ghostWaypoints >= 2 then
 			EffectsController.startGoldenGhost(courseIdx, payload.ghostWaypoints)
@@ -223,6 +238,14 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				end
 			end
 		end
+		-- FP5 item 193: Chain Level-Up stinger when the multiplier climbs.
+		local tickChain = if type(payload.chainMultiplier) == "number"
+			then math.floor(payload.chainMultiplier :: number)
+			else 1
+		if tickChain > lastChainMult and tickChain >= 2 then
+			AudioController.playChainLevelUp(tickChain)
+		end
+		lastChainMult = tickChain
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
 			payload.airBrakeActive == true,
@@ -251,6 +274,19 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		end
 		if payload.ended == true then
 			handleRunEnded(payload)
+		end
+	elseif kind == "CosmeticGiftWrap" then
+		-- FP5 item 197: falling gift crate in front of the camera; tap it to open.
+		local cam = Workspace.CurrentCamera
+		if cam ~= nil then
+			local giftName = if type(payload.itemName) == "string"
+				then payload.itemName :: string
+				else "Cosmetic"
+			local ahead = cam.CFrame.Position + cam.CFrame.LookVector * 16
+			EffectsController.spawnGiftWrapCrate(
+				Vector3.new(ahead.X, math.max(10, ahead.Y + 18), ahead.Z),
+				giftName
+			)
 		end
 	elseif kind == "ImpactResolved" then
 		if type(payload.outcome) == "table" then

@@ -27,6 +27,7 @@ local Telemetry = require(Shared:WaitForChild("Telemetry"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
+local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
@@ -94,12 +95,43 @@ local function refreshHubRocketPad(userId: number)
 	if holo ~= nil then
 		holo:Destroy()
 	end
+	-- FP5 item 178: equipped Launch Pad skin recolors this pilot's pad;
+	-- FP5 item 194: VIP owners get gold pad trim over the hazard trim.
+	local padPart = pad :: BasePart
+	local padSkinId = (sess.profile.EquippedLaunchPad :: string?) or ""
+	local padVis = if padSkinId ~= "" then CosmeticShop.launchPadVisual(padSkinId) else nil
+	if padVis ~= nil and CosmeticShop.isOwned(sess.profile, "launch_pad", padSkinId) then
+		padPart.Color = Color3.fromRGB(padVis.rgb[1], padVis.rgb[2], padVis.rgb[3])
+		if padVis.material == "Neon" then
+			padPart.Material = Enum.Material.Neon
+		elseif padVis.material == "SmoothPlastic" then
+			padPart.Material = Enum.Material.SmoothPlastic
+		else
+			padPart.Material = Enum.Material.Metal
+		end
+	end
+	local vipKit = CosmeticShop.vipKit(sess.profile)
+	if vipKit.ownsVip then
+		local trim = padPart.Parent
+		if trim ~= nil then
+			local trimPart = trim:FindFirstChild("HazardTrim_" .. tostring(sess.courseIndex))
+			if trimPart ~= nil and trimPart:IsA("BasePart") then
+				local trimBase = trimPart :: BasePart
+				trimBase.Color =
+					Color3.fromRGB(vipKit.padTrimRgb[1], vipKit.padTrimRgb[2], vipKit.padTrimRgb[3])
+				trimBase.Material = Enum.Material.Neon
+				trimPart:SetAttribute("VipGoldTrim", true)
+			end
+		end
+	end
 	FieldBuilder.buildRocketMorphModel(
 		pad,
 		pad.CFrame * CFrame.new(0, 0.5, 0),
 		sess.profile.TrackLevels,
 		(sess.profile.EquippedSkin :: string?) or "",
-		(sess.profile.CondemnLevel :: number?) or 0
+		(sess.profile.CondemnLevel :: number?) or 0,
+		-- FP5 item 176: Nose Art decal stamps the hub pad rocket too.
+		(sess.profile.EquippedDecal :: string?) or ""
 	)
 	-- FP5 items 109/121: Build Archetype Label + Total Rocket Power badge
 	-- plaque floating over the pad rocket so rivals read the build at a glance.
@@ -125,7 +157,9 @@ local function refreshHubRocketPad(userId: number)
 		"%s\n%s\n%s",
 		string.upper(TrackSystem.buildArchetypeLabel(levels, specId)),
 		TrackSystem.powerBadgeText(levels, specId, condemnLv),
-		RaceDepth.ratingLabel(math.floor((sess.profile.RaceRating :: number?) or 1000))
+		-- FP5 item 194: animated VIP chat-tag prefix for VIP Pass owners.
+		(if vipKit.ownsVip then "★ VIP ★ " else "")
+			.. RaceDepth.ratingLabel(math.floor((sess.profile.RaceRating :: number?) or 1000))
 	)
 	plaqueLbl.TextColor3 = Color3.fromRGB(252, 212, 44)
 	plaqueLbl.TextScaled = true
@@ -1515,6 +1549,39 @@ function GameServer.start()
 				end
 			end
 			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "toggle_randomize_cosmetics" then
+			-- FP5 item 186: Randomize-equipped toggle.
+			local ok, reason, res =
+				GameCore.handleToggleRandomizeCosmetics(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "set_wishlist" then
+			-- FP5 item 199: Wishlist / Pin tracker.
+			local ok, reason, res =
+				GameCore.handleSetWishlist(core, player.UserId, payload, os.clock())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
+		elseif type(payload) == "table" and payload.action == "claim_vip_daily" then
+			-- FP5 item 194: VIP daily bonus chest.
+			local ok, reason, res =
+				GameCore.handleClaimVipDailyBonus(core, player.UserId, os.clock(), getUtcDate())
+			if ok then
+				local snap = makeStateSnapshot(player.UserId)
+				if snap ~= nil then
+					serverEvent:FireClient(player, "StateSync", snap)
+				end
+			end
+			return { ok = ok, reason = reason, data = res }
 		elseif type(payload) == "table" and payload.action == "equip_cosmetic" then
 			local slot = if type(payload.slot) == "string" then payload.slot else ""
 			local cid = if type(payload.cosmeticId) == "string" then payload.cosmeticId else ""
@@ -1590,6 +1657,18 @@ function GameServer.start()
 			-- Row 142: frenzy celebration fires once via flushCallouts below.
 			if buyer ~= nil and outcome.granted then
 				local grantedItem = balance.MONETIZATION[matchedItemId :: string]
+				-- FP5 item 197: a cosmetic receipt drops the Gift Wrap crate
+				-- in the hub for the recipient to tap open.
+				local grantedDef = balance.MONETIZATION[matchedItemId :: string]
+				if
+					grantedDef ~= nil
+					and (grantedDef.category == "cosmetic" or grantedDef.category == "bundle")
+				then
+					serverEvent:FireClient(buyer, "CosmeticGiftWrap", {
+						itemId = matchedItemId :: string,
+						itemName = grantedDef.name,
+					})
+				end
 				serverEvent:FireClient(buyer, "PurchaseCompleted", {
 					itemId = matchedItemId,
 					itemName = if grantedItem ~= nil

@@ -9,6 +9,7 @@ local balance = require("./balance")
 local CanyonGenerator = require("./CanyonGenerator")
 local RunCore = require("./RunCore")
 local TrackSystem = require("./TrackSystem")
+local CosmeticShop = require("./CosmeticShop")
 
 type RunSummary = RunCore.RunSummary
 type MilestoneDef = balance.MilestoneDef
@@ -36,6 +37,16 @@ export type DistanceGate = {
 	label: string,
 	distance: number,
 	ownerUserId: number?,
+	-- FP5 item 179: the gate owner's equipped Distance Gate style id
+	-- (Personal Best gates wear their owner's theme in every canyon).
+	gateStyleId: string?,
+}
+
+export type HubLeaderEntry = {
+	userId: number,
+	name: string,
+	bestDistance: number,
+	gateStyleId: string?,
 }
 
 export type MilestoneUnlock = {
@@ -481,6 +492,9 @@ function MetaSystem.tryCondemn(profile: { [string]: any }): (boolean, string, nu
 		profile.OwnedCondemnAuras[auraId] = true
 		profile.CondemnAuraId = auraId
 	end
+	-- FP5 item 187: the Condemn Legend Mastery Skin grants at Lv3+ right now.
+	CosmeticShop.evaluateMasterySkins(profile)
+	CosmeticShop.evaluateCollectionMilestones(profile)
 	-- Reset Rubble and four tracks
 	profile.Rubble = 0
 	profile.TrackLevels = TrackSystem.defaultLevels()
@@ -612,6 +626,9 @@ function MetaSystem.applyRunSummary(
 		math.floor((profile.LifetimePartsBroken or 0) + summary.partsBroken)
 	profile.LifetimeCoresDestroyed =
 		math.floor((profile.LifetimeCoresDestroyed or 0) + (summary.coresDestroyed or 0))
+	-- FP5 item 187: lifetime glass total feeds the Glass Breaker mastery.
+	profile.LifetimeGlassBroken =
+		math.floor(((profile.LifetimeGlassBroken :: number?) or 0) + (summary.glassBroken or 0))
 	-- FP4 row 209: lifetime best Destruction Chain (Badges tab source).
 	local bestChain = math.floor((profile.LifetimeBestChainMultiplier :: number?) or 0)
 	profile.LifetimeBestChainMultiplier =
@@ -666,6 +683,10 @@ function MetaSystem.applyRunSummary(
 
 	local completions, streakBonus = MetaSystem.applyRunToContracts(profile, summary)
 	local newMilestones = MetaSystem.evaluateMilestones(profile)
+	-- FP5 items 180/187: free Mastery Skins + collection milestone rewards
+	-- evaluate at every settle so grants land the moment metrics are met.
+	CosmeticShop.evaluateMasterySkins(profile)
+	CosmeticShop.evaluateCollectionMilestones(profile)
 
 	-- Conditional "2x This Run" impulse offer (v2.3 Row 229; Fix Pass 4 row 9:
 	-- any genuine new PB after Run 1 qualifies, OR >= 1.5x recent average)
@@ -707,7 +728,7 @@ end
 -- 3. On Course of the Day: #10 and #1 daily distance markers
 function MetaSystem.buildDistanceGates(
 	profile: { [string]: any },
-	hubLeaders: { { userId: number, name: string, bestDistance: number } },
+	hubLeaders: { HubLeaderEntry },
 	isCotD: boolean,
 	cotdTop10Distance: number?,
 	cotdTop1Distance: number?
@@ -717,12 +738,20 @@ function MetaSystem.buildDistanceGates(
 	if not isCotD then
 		local pb = (profile.BestDistance :: number?) or 0
 		if pb >= 100 then
+			-- FP5 item 179: your PB gate flies YOUR equipped gate style.
+			local pbStyle = if type(profile.EquippedGateStyle) == "string"
+				then profile.EquippedGateStyle :: string
+				else ""
 			table.insert(gates, {
 				id = "gate_pb",
 				kind = "personal_best",
 				label = string.format("YOUR BEST — %dm", math.floor(pb)),
 				distance = pb,
 				ownerUserId = nil,
+				gateStyleId = if pbStyle ~= ""
+						and CosmeticShop.isOwned(profile, "gate_style", pbStyle)
+					then pbStyle
+					else nil,
 			})
 		end
 		for idx, leader in hubLeaders do
@@ -737,6 +766,8 @@ function MetaSystem.buildDistanceGates(
 					),
 					distance = leader.bestDistance,
 					ownerUserId = leader.userId,
+					-- FP5 item 179: hub-leader gates wear THEIR owner's style.
+					gateStyleId = leader.gateStyleId,
 				})
 			end
 		end

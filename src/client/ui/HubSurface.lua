@@ -48,6 +48,10 @@ export type HubCallbacks = {
 	onBuyRubbleSink: ((string) -> ())?,
 	onPlayCosmeticSound: ((string) -> ())?,
 	onStartCosmeticTrial: ((string) -> ())?,
+	-- FP5 items 186/194/199: randomize toggle, VIP daily chest, wishlist pin.
+	onToggleRandomizeCosmetics: ((boolean) -> ())?,
+	onClaimVipDaily: (() -> ())?,
+	onSetWishlist: ((string) -> ())?,
 	onQueueRace: ((string, boolean, boolean?, string?, string?) -> ())?,
 	onRaceReady: ((boolean) -> ())?,
 	onInviteRacer: ((number) -> ())?,
@@ -100,6 +104,27 @@ local SLOT_VISUALS: { [string]: { label: string, color: Color3, border: Color3 }
 		color = UiTheme.COLORS.CYAN,
 		border = UiTheme.COLORS.CYAN,
 	},
+	-- FP5 items 176-179: decal / wreck / launch-pad / gate-style slots.
+	decal = {
+		label = "Nose Art Decal",
+		color = Color3.fromRGB(255, 224, 80),
+		border = Color3.fromRGB(255, 224, 80),
+	},
+	wreck_fx = {
+		label = "Wreck Style FX",
+		color = Color3.fromRGB(180, 90, 255),
+		border = Color3.fromRGB(180, 90, 255),
+	},
+	launch_pad = {
+		label = "Launch Pad Skin",
+		color = Color3.fromRGB(252, 212, 44),
+		border = Color3.fromRGB(252, 212, 44),
+	},
+	gate_style = {
+		label = "Distance Gate Style",
+		color = Color3.fromRGB(56, 224, 255),
+		border = Color3.fromRGB(56, 224, 255),
+	},
 }
 
 local function formatDailyCountdown(): string
@@ -125,6 +150,11 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	-- animation target here (spin / trail loop / shatter loop); the angles
 	-- persist per cosmetic across list refreshes.
 	local previewTargets: { PreviewTarget } = {}
+	-- FP5 item 198: 30Hz preview stepping accumulator (30-60 FPS budget).
+	local previewStepAcc = 0
+	-- FP5 item 188: Rarity Shine sweep frames on Epic+ cards, stepped in
+	-- the same capped preview loop and cleared with every drawer rebuild.
+	local rarityShineFrames: { { frame: Frame, delaySeconds: number, sweepSeconds: number } } = {}
 	local previewAngleByKey: { [string]: number } = {}
 	local previewDragTarget: PreviewTarget? = nil
 	local lastPreviewDragX = 0
@@ -348,6 +378,12 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	local function closeDrawer()
 		activeDrawerName = ""
 		drawerBackdrop.Visible = false
+		-- FP5 item 198: preview targets die with the modal (no stale
+		-- ViewportFrames animate behind the hub).
+		table.clear(previewTargets)
+		table.clear(rarityShineFrames)
+		previewDragTarget = nil
+		previewStepAcc = 0
 		UiTheme.setModalBlur(false)
 		-- Row 104: the mobile Jump button stays hidden under any modal.
 		UiTheme.hideJumpButtonAlways()
@@ -808,6 +844,28 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		if not drawerBackdrop.Visible then
 			return
 		end
+		-- FP5 item 198: step previews at a capped 30Hz with a hard active
+		-- target budget (oldest thumbnails drop first), keeping every
+		-- ViewportFrame in the smooth 30-60 FPS band on low-end phones.
+		previewStepAcc += dt
+		if not CosmeticShop.previewStepDue(previewStepAcc) then
+			return
+		end
+		dt = previewStepAcc
+		previewStepAcc = 0
+		while CosmeticShop.previewTargetOverflow(#previewTargets) > 0 do
+			table.remove(previewTargets, 1)
+		end
+		-- FP5 item 188: sweep each Rarity Shine strip across its card.
+		for shineIdx = #rarityShineFrames, 1, -1 do
+			local shine = rarityShineFrames[shineIdx]
+			if shine.frame.Parent == nil then
+				table.remove(rarityShineFrames, shineIdx)
+			else
+				local shinePhase = ((os.clock() + shine.delaySeconds) / shine.sweepSeconds) % 1
+				shine.frame.Position = UDim2.fromScale(-0.18 + shinePhase * 1.3, -0.05)
+			end
+		end
 		for i = #previewTargets, 1, -1 do
 			local target = previewTargets[i]
 			local model = target.model
@@ -1174,7 +1232,27 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			t = 0,
 			phase = (#previewTargets % 7) * 0.9,
 		}
-		local morph = TrackSystem.computeMorph(TrackSystem.getPresetBuild("median"))
+		-- FP5 item 190: previews ride the player CURRENT morphed build
+		-- (their live TrackLevels + Condemn tier), so a skin preview shows
+		-- exactly how it sits with their thrusters, armor and fins.
+		local previewLevels = TrackSystem.getPresetBuild("median")
+		local previewCondemn = 0
+		local previewDecal = ""
+		if type(lastState.profile) == "table" then
+			if type(lastState.profile.TrackLevels) == "table" then
+				previewLevels = lastState.profile.TrackLevels
+			end
+			if type(lastState.profile.CondemnLevel) == "number" then
+				previewCondemn = math.floor(lastState.profile.CondemnLevel)
+			end
+			if type(lastState.profile.EquippedDecal) == "string" then
+				previewDecal = lastState.profile.EquippedDecal
+			end
+		end
+		if slotKey == "decal" then
+			previewDecal = cosmeticId
+		end
+		local morph = TrackSystem.computeMorph(previewLevels, previewCondemn)
 		local profileSkin = ""
 		if
 			type(lastState.profile) == "table"
@@ -1184,7 +1262,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 		end
 
 		if slotKey == "trail" then
-			local m, r = RocketVisuals.buildModularChassis(world, morph, profileSkin, 0)
+			local m, r = RocketVisuals.buildModularChassis(
+				world,
+				morph,
+				profileSkin,
+				previewCondemn,
+				previewDecal
+			)
 			-- Streaming ribbon (attachments ride the root part).
 			local a0 = Instance.new("Attachment")
 			a0.Position = Vector3.new(-3.2, -0.3, 0)
@@ -1239,7 +1323,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			target.model = m
 			target.root = r
 		elseif slotKey == "shatter_fx" then
-			local m, r = RocketVisuals.buildModularChassis(world, morph, profileSkin, 0)
+			local m, r = RocketVisuals.buildModularChassis(
+				world,
+				morph,
+				profileSkin,
+				previewCondemn,
+				previewDecal
+			)
 			RocketVisuals.pivotModularChassis(
 				m,
 				r,
@@ -1294,7 +1384,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			target.burstDirs = burstDirs
 			target.burstGui = bb
 		elseif slotKey == "audio_fx" then
-			local m, r = RocketVisuals.buildModularChassis(world, morph, profileSkin, 0)
+			local m, r = RocketVisuals.buildModularChassis(
+				world,
+				morph,
+				profileSkin,
+				previewCondemn,
+				previewDecal
+			)
 			-- Speaker horn cone beside the spinning rocket.
 			local cone = Instance.new("Part")
 			cone.Name = "HornCone"
@@ -1311,7 +1407,13 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 			target.model = m
 			target.root = r
 		else
-			local m, r = RocketVisuals.buildModularChassis(world, morph, cosmeticId, 0)
+			local m, r = RocketVisuals.buildModularChassis(
+				world,
+				morph,
+				cosmeticId,
+				previewCondemn,
+				previewDecal
+			)
 			target.model = m
 			target.root = r
 		end
@@ -1361,6 +1463,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 
 	refreshDrawerContent = function()
 		table.clear(previewTargets)
+		table.clear(rarityShineFrames)
 		previewDragTarget = nil
 		-- Row 93: shop header is the short title + its own ROTATES pill;
 		-- other drawers keep the wide title and hide the pill.
@@ -2435,10 +2538,197 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					end
 				end
 
+				-- FP5 items 180/186/194/199: Cosmetic Collection progress bar
+				-- with the next free milestone reward, the Randomize-equipped
+				-- toggle, the VIP daily bonus chest, and the Wishlist /
+				-- Next Milestone Skin goal tracker (all style-only).
+				local collectionProg = CosmeticShop.collectionProgress(profile)
+				local collectCard = Instance.new("Frame")
+				collectCard.Name = "CosmeticCollectionCard"
+				collectCard.LayoutOrder = 1
+				collectCard.Size = UDim2.new(1, 0, 0, 96)
+				collectCard.BackgroundColor3 = C.CARD_DARK
+				collectCard.ZIndex = 19
+				collectCard.Parent = drawerBody
+				UiTheme.styleCard(collectCard, C.GOLD, 12, 1.5)
+				local collectLbl = Instance.new("TextLabel")
+				collectLbl.Name = "CollectionProgressText"
+				collectLbl.Size = UDim2.new(1, -16, 0, 20)
+				collectLbl.Position = UDim2.fromOffset(8, 4)
+				collectLbl.BackgroundTransparency = 1
+				collectLbl.Font = UiTheme.FONT_DISPLAY
+				collectLbl.Text = "COLLECTION: " .. collectionProg.text
+				collectLbl.TextColor3 = C.GOLD
+				collectLbl.TextSize = 14
+				collectLbl.TextXAlignment = Enum.TextXAlignment.Left
+				collectLbl.ZIndex = 20
+				collectLbl.Parent = collectCard
+				local collectBarBg = Instance.new("Frame")
+				collectBarBg.Name = "CollectionProgressBar"
+				collectBarBg.Size = UDim2.new(1, -16, 0, 10)
+				collectBarBg.Position = UDim2.fromOffset(8, 26)
+				collectBarBg.BackgroundColor3 = C.CARD_ROW
+				collectBarBg.ZIndex = 20
+				collectBarBg.Parent = collectCard
+				UiTheme.addCorner(collectBarBg, 5)
+				local collectBarFill = Instance.new("Frame")
+				collectBarFill.Name = "CollectionProgressFill"
+				collectBarFill.Size =
+					UDim2.fromScale(math.clamp(collectionProg.fraction, 0.02, 1), 1)
+				collectBarFill.BackgroundColor3 = C.GOLD
+				collectBarFill.BorderSizePixel = 0
+				collectBarFill.ZIndex = 21
+				collectBarFill.Parent = collectBarBg
+				UiTheme.addCorner(collectBarFill, 5)
+				local nextCollect = CosmeticShop.nextCollectionMilestone(profile)
+				local wishStatus = CosmeticShop.wishlistStatus(profile)
+				local goalText = ""
+				if wishStatus.itemId ~= "" then
+					goalText = "PINNED GOAL: "
+						.. wishStatus.name
+						.. (if wishStatus.owned then " (owned!)" else "")
+				else
+					local nextSkin = CosmeticShop.nextMilestoneSkin(profile)
+					if nextSkin ~= nil then
+						goalText = string.format(
+							"NEXT SKIN GOAL: %s (%d/%d %s)",
+							nextSkin.name,
+							math.floor(nextSkin.value),
+							math.floor(nextSkin.target),
+							nextSkin.metric
+						)
+					else
+						goalText = "All Mastery + Milestone skins owned!"
+					end
+				end
+				local collectSub = Instance.new("TextLabel")
+				collectSub.Name = "CollectionNextText"
+				collectSub.Size = UDim2.new(1, -16, 0, 28)
+				collectSub.Position = UDim2.fromOffset(8, 38)
+				collectSub.BackgroundTransparency = 1
+				collectSub.Font = UiTheme.FONT_BOLD
+				collectSub.Text = goalText
+					.. " | Next reward at "
+					.. (
+						if nextCollect ~= nil
+							then string.format(
+								"%d owned (+%s RBL)",
+								nextCollect.owned,
+								UiTheme.formatNumber(nextCollect.rewardRubble)
+							)
+							else "COLLECTION COMPLETE!"
+					)
+				collectSub.TextColor3 = C.TEXT_WHITE
+				collectSub.TextSize = 11
+				collectSub.TextWrapped = true
+				collectSub.TextXAlignment = Enum.TextXAlignment.Left
+				collectSub.ZIndex = 20
+				collectSub.Parent = collectCard
+				local randomizeOn = profile.RandomizeCosmetics == true
+				local canRandomize = CosmeticShop.canRandomizeCosmetics(profile)
+				local randomizeBtn = Instance.new("TextButton")
+				randomizeBtn.Name = "RandomizeCosmeticsButton"
+				randomizeBtn.Size = UDim2.new(0.48, -4, 0, 24)
+				randomizeBtn.Position = UDim2.fromOffset(8, 68)
+				randomizeBtn.Font = UiTheme.FONT_DISPLAY
+				randomizeBtn.Text = if randomizeOn
+					then "RANDOMIZE LOOK: ON"
+					elseif canRandomize then "RANDOMIZE LOOK: OFF"
+					else "RANDOMIZE (OWN 5+)"
+				randomizeBtn.TextColor3 = C.TEXT_WHITE
+				randomizeBtn.TextSize = 11
+				randomizeBtn.ZIndex = 20
+				randomizeBtn.Parent = collectCard
+				UiTheme.styleButton(
+					randomizeBtn,
+					if randomizeOn then C.GOLD else C.CYAN_DARK,
+					C.GOLD,
+					8
+				)
+				randomizeBtn.Activated:Connect(function()
+					if callbacks.onToggleRandomizeCosmetics ~= nil then
+						callbacks.onToggleRandomizeCosmetics(not randomizeOn)
+					end
+				end)
+				local vipBtn = Instance.new("TextButton")
+				vipBtn.Name = "VipDailyChestButton"
+				vipBtn.Size = UDim2.new(0.5, -10, 0, 24)
+				vipBtn.Position = UDim2.new(0.5, 2, 0, 68)
+				vipBtn.Font = UiTheme.FONT_DISPLAY
+				vipBtn.Text = if profile.OwnsVIP == true
+					then string.format(
+						"VIP CHEST +%s RBL",
+						UiTheme.formatNumber(CosmeticShop.VIP_DAILY_BONUS_RUBBLE)
+					)
+					else "VIP CHEST: VIP PASS"
+				vipBtn.TextColor3 = C.TEXT_WHITE
+				vipBtn.TextSize = 11
+				vipBtn.ZIndex = 20
+				vipBtn.Parent = collectCard
+				UiTheme.styleButton(vipBtn, C.CYAN_DARK, C.GOLD, 8)
+				vipBtn.Activated:Connect(function()
+					if profile.OwnsVIP == true then
+						if callbacks.onClaimVipDaily ~= nil then
+							callbacks.onClaimVipDaily()
+						end
+					else
+						callbacks.onNotice(
+							"The VIP Pass unlocks an animated VIP tag, gold pad trim and a daily Rubble chest!"
+						)
+					end
+				end)
+
+				-- FP5 item 191: Daily Pedestal Combo Bundle at 20% off the
+				-- three individual Robux prices (featured pedestals only).
+				if selectedShopTab == "featured" then
+					local bundle = CosmeticShop.comboBundle()
+					local bundleCard = Instance.new("Frame")
+					bundleCard.Name = "ComboBundleCard"
+					bundleCard.LayoutOrder = 2
+					bundleCard.Size = UDim2.new(1, 0, 0, 54)
+					bundleCard.BackgroundColor3 = C.CARD_DARK
+					bundleCard.ZIndex = 19
+					bundleCard.Parent = drawerBody
+					UiTheme.styleCard(bundleCard, C.CRIMSON, 12, 1.5)
+					local bundleLbl = Instance.new("TextLabel")
+					bundleLbl.Name = "ComboBundleText"
+					bundleLbl.Size = UDim2.new(0.72, -8, 0, 46)
+					bundleLbl.Position = UDim2.fromOffset(10, 4)
+					bundleLbl.BackgroundTransparency = 1
+					bundleLbl.Font = UiTheme.FONT_DISPLAY
+					bundleLbl.Text = string.format(
+						"%s -%d%%! %d R$ (was %d R$)",
+						string.upper(bundle.name),
+						bundle.discountPct,
+						CosmeticShop.comboBundlePrice(),
+						CosmeticShop.comboBundleIndividualTotal()
+					)
+					bundleLbl.TextColor3 = C.TEXT_WHITE
+					bundleLbl.TextSize = 13
+					bundleLbl.TextWrapped = true
+					bundleLbl.TextXAlignment = Enum.TextXAlignment.Left
+					bundleLbl.ZIndex = 20
+					bundleLbl.Parent = bundleCard
+					local bundleBtn = Instance.new("TextButton")
+					bundleBtn.Name = "ComboBundleButton"
+					bundleBtn.Size = UDim2.new(0.26, -8, 0, 38)
+					bundleBtn.Position = UDim2.new(0.72, 0, 0.5, -19)
+					bundleBtn.Font = UiTheme.FONT_DISPLAY
+					bundleBtn.Text = UiTheme.formatRobux(CosmeticShop.comboBundlePrice())
+					bundleBtn.TextColor3 = C.TEXT_WHITE
+					bundleBtn.TextSize = 13
+					bundleBtn.ZIndex = 20
+					bundleBtn.Parent = bundleCard
+					UiTheme.styleRobuxButton(bundleBtn, 10)
+					bundleBtn.Activated:Connect(function()
+						UiTheme.promptMonetizationItem(bundle.id, callbacks.onNotice, bundleBtn)
+					end)
+				end
+
 				-- Row 200: ALL / OWNED / EQUIPPED filter bar.
 				local filterBar = Instance.new("Frame")
 				filterBar.Name = "CosmeticFilterBar"
-				filterBar.LayoutOrder = 2
+				filterBar.LayoutOrder = 3
 				filterBar.Size = UDim2.new(1, 0, 0, 34)
 				filterBar.BackgroundTransparency = 1
 				filterBar.ZIndex = 19
@@ -2497,7 +2787,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 					local weekKey = os.date("!%Y-W%W")
 					local gridFrame = Instance.new("Frame")
 					gridFrame.Name = "CosmeticGrid"
-					gridFrame.LayoutOrder = 3
+					gridFrame.LayoutOrder = 4
 					gridFrame.Size =
 						UDim2.new(1, 0, 0, CosmeticShop.gridContentHeightPx(#filteredItems))
 					gridFrame.BackgroundTransparency = 1
@@ -2531,6 +2821,55 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						card.Parent = gridFrame
 						UiTheme.styleCard(card, rarityCol, 12, rarityStroke)
 
+						-- FP5 item 188: tiny Rarity Shine sweep on Epic+ cards.
+						local shineSpec =
+							CosmeticShop.rarityShineForItem(item :: balance.MonetizationItem)
+						if shineSpec.eligible then
+							card.ClipsDescendants = true
+							local shineFrame = Instance.new("Frame")
+							shineFrame.Name = "RarityShine"
+							shineFrame.Size = UDim2.fromScale(0.14, 1.15)
+							shineFrame.Position = UDim2.fromScale(-0.18, -0.05)
+							shineFrame.Rotation = 18
+							shineFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+							shineFrame.BackgroundTransparency = 0.78
+							shineFrame.BorderSizePixel = 0
+							shineFrame.Active = false
+							shineFrame.ZIndex = 22
+							shineFrame.Parent = card
+							table.insert(rarityShineFrames, {
+								frame = shineFrame,
+								delaySeconds = shineSpec.delaySeconds,
+								sweepSeconds = shineSpec.sweepSeconds,
+							})
+						end
+
+						-- FP5 item 199: Wishlist / Pin tracker button.
+						local pinnedItem = profile.WishlistItemId == itemId
+						local pinBtn = Instance.new("TextButton")
+						pinBtn.Name = "WishlistPinButton"
+						pinBtn.Size = UDim2.fromOffset(48, 20)
+						pinBtn.Position = UDim2.new(1, -54, 0, 6)
+						pinBtn.Font = UiTheme.FONT_DISPLAY
+						pinBtn.Text = if pinnedItem then "PINNED" else "PIN"
+						pinBtn.TextColor3 = C.TEXT_WHITE
+						pinBtn.TextSize = 10
+						pinBtn.ZIndex = 22
+						pinBtn.Parent = card
+						UiTheme.styleButton(
+							pinBtn,
+							if pinnedItem then C.GOLD else C.CARD_ROW,
+							C.GOLD,
+							6
+						)
+						local capPinId = itemId
+						local capPinned = pinnedItem
+						pinBtn.Activated:Connect(function()
+							if callbacks.onSetWishlist ~= nil then
+								callbacks.onSetWishlist(if capPinned then "" else capPinId)
+							end
+						end)
+
 						buildCosmeticViewport(
 							card,
 							slotKey,
@@ -2560,7 +2899,11 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 						rarLbl.Position = UDim2.fromOffset(72, 38)
 						rarLbl.BackgroundTransparency = 1
 						rarLbl.Font = UiTheme.FONT_BOLD
+						local popText, _popPct = CosmeticShop.popularityBadge(itemId)
 						rarLbl.Text = string.format("%s - %s", rarityName, vis.label)
+						if popText ~= "" then
+							rarLbl.Text ..= " - " .. popText
+						end
 						rarLbl.TextColor3 = rarityCol
 						rarLbl.TextSize = 11
 						rarLbl.TextTruncate = Enum.TextTruncate.AtEnd

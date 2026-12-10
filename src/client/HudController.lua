@@ -905,6 +905,70 @@ function HudController.init()
 				end
 			end)
 		end,
+		-- FP5 item 186: Randomize-equipped toggle (server enforces 5+ owned).
+		onToggleRandomizeCosmetics = function(enabled: boolean)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "toggle_randomize_cosmetics",
+						enabled = enabled,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout(
+						if enabled
+							then "RANDOMIZE LOOK ON - fresh cosmetics every run!"
+							else "Randomize look off."
+					)
+				else
+					HudController.showServerCallout(
+						"Randomize needs 5+ owned skins/trails - keep collecting!"
+					)
+				end
+			end)
+		end,
+		-- FP5 item 199: Wishlist / Pin tracker.
+		onSetWishlist = function(itemId: string)
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({
+						action = "set_wishlist",
+						itemId = itemId,
+					})
+				end)
+				if ok and type(res) == "table" and res.ok then
+					HudController.showServerCallout(
+						if itemId == ""
+							then "Wishlist goal cleared."
+							else "Cosmetic goal pinned - chase it!"
+					)
+				else
+					HudController.showServerCallout("Could not pin that cosmetic goal.")
+				end
+			end)
+		end,
+		-- FP5 item 194: VIP daily bonus chest (once per UTC day).
+		onClaimVipDaily = function()
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return redeemCodeFn:InvokeServer({ action = "claim_vip_daily" })
+				end)
+				if ok and type(res) == "table" and res.ok then
+					local amount = 0
+					if type(res.data) == "table" then
+						amount = math.floor((res.data.rubbleGranted :: number?) or 0)
+					end
+					HudController.showServerCallout(
+						"VIP DAILY CHEST OPENED! " .. UiTheme.formatRubbleDelta(amount) .. "!"
+					)
+				else
+					local reason = if type(res) == "table"
+						then tostring(res.reason)
+						else "unavailable"
+					HudController.showServerCallout("VIP chest unavailable: " .. reason)
+				end
+			end)
+		end,
 		onBuyRubbleSink = function(sinkId: string)
 			task.spawn(function()
 				local ok, res = pcall(function()

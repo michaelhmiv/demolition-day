@@ -56,6 +56,8 @@ local musicMuted = false
 local sfxMuted = false
 local duckUntil = 0
 local inFlight = false
+-- FP5 item 193: equipped Audio Pack drives Chain Level-Up stingers.
+local equippedAudioFxId = ""
 
 local function makeSound(name: string, id: string, looped: boolean, volume: number): Sound
 	local s = Instance.new("Sound")
@@ -510,6 +512,33 @@ function AudioController.playCosmeticPreview(cosmeticId: string)
 		else
 			task.delay(delaySec, function()
 				playOneShot(soundId, vis.volume, vis.pitch)
+			end)
+		end
+	end
+end
+
+-- FP5 item 193: set by ClientBootstrap from the run-start payload.
+function AudioController.setEquippedAudioFX(fxId: string)
+	equippedAudioFxId = fxId
+end
+
+-- FP5 item 193: custom Chain Level-Up stinger per equipped Audio Pack
+-- (Sci-Fi synth arpeggio, Airhorn brass stabs, Jet whoosh, Train whistle).
+function AudioController.playChainLevelUp(chainMult: number)
+	if sfxMuted then
+		return
+	end
+	local stinger = CosmeticShop.chainStinger(equippedAudioFxId, chainMult)
+	for _, note in stinger.notes do
+		local soundId = AudioController.SOUND_IDS[note.soundKey]
+		if type(soundId) ~= "string" then
+			soundId = AudioController.SOUND_IDS.gateChime
+		end
+		if note.delaySeconds <= 0.01 then
+			playOneShot(soundId, note.volume, note.pitch)
+		else
+			task.delay(note.delaySeconds, function()
+				playOneShot(soundId, note.volume, note.pitch)
 			end)
 		end
 	end

@@ -1278,16 +1278,25 @@ end
 function GameCore.getHubLeaders(
 	core: CoreState,
 	excludeUserId: number
-): { { userId: number, name: string, bestDistance: number } }
-	local list: { { userId: number, name: string, bestDistance: number } } = {}
+): { MetaSystem.HubLeaderEntry }
+	local list: { MetaSystem.HubLeaderEntry } = {}
 	for uid, sess in core.sessions do
 		if uid ~= excludeUserId then
 			local pb = (sess.profile.BestDistance :: number?) or 0
 			if pb >= 100 then
+				-- FP5 item 179: carry the leader's equipped gate style so
+				-- their gate wears their theme in your canyon.
+				local styleId = if type(sess.profile.EquippedGateStyle) == "string"
+					then sess.profile.EquippedGateStyle :: string
+					else ""
 				table.insert(list, {
 					userId = uid,
 					name = sess.name,
 					bestDistance = pb,
+					gateStyleId = if styleId ~= ""
+							and CosmeticShop.isOwned(sess.profile, "gate_style", styleId)
+						then styleId
+						else nil,
 				})
 			end
 		end
@@ -1339,6 +1348,12 @@ function GameCore.handleStartRun(
 		then CanyonGenerator.dailySeedForDate(utcDate)
 		else (math.floor(now * 1000) + core.nextSeedCounter * 7919 + userId) % 2147483647
 	local isFirstRun = (session.profile.HasCompletedFirstRun ~= true) and not isCotD
+
+	-- FP5 item 186: Randomize-equipped toggle deals a fresh cosmetic look
+	-- for this run (owned picks only; zero stat effect by construction).
+	if session.profile.RandomizeCosmetics == true then
+		CosmeticShop.applyRandomizedEquipped(session.profile, seed)
+	end
 
 	-- FP5 item 122: loaner builds (CotD) let the pilot pick which of the 4
 	-- Specialization Cores to fly right before launching; the pick rides
@@ -1407,6 +1422,12 @@ function GameCore.handleStartRun(
 			equippedTrail = (session.profile.EquippedTrail :: string?) or "",
 			equippedShatterFX = (session.profile.EquippedShatterFX :: string?) or "",
 			equippedAudioFX = (session.profile.EquippedAudioFX :: string?) or "",
+			-- FP5 items 176/177/179: decal, wreck style and gate style ride
+			-- the run-start payload so client + gates render the loadout.
+			equippedDecal = (session.profile.EquippedDecal :: string?) or "",
+			equippedWreckStyle = (session.profile.EquippedWreckStyle :: string?) or "",
+			equippedGateStyle = (session.profile.EquippedGateStyle :: string?) or "",
+			equippedLaunchPad = (session.profile.EquippedLaunchPad :: string?) or "",
 			condemnLevel = (session.profile.CondemnLevel :: number?) or 0,
 			condemnAuraId = MetaSystem.getCondemnAuraId(
 				math.floor((session.profile.CondemnLevel :: number?) or 0)
@@ -2158,6 +2179,8 @@ function GameCore.handleSettleRun(
 		local raceWonSettle = RaceCore.isRaceWin(rmSettle, userId)
 		if raceWonSettle then
 			session.profile.RacesWon = math.floor((session.profile.RacesWon :: number?) or 0) + 1
+			-- FP5 item 187: Race Ace mastery grants the moment wins land.
+			CosmeticShop.evaluateMasterySkins(session.profile)
 			-- Item 148: Weekly Race Wins board counter (Monday week key).
 			local winWeek = RaceDepth.weekKeyForDate(utcDate)
 			if session.profile.WeeklyRaceWinsWeek ~= winWeek then
@@ -2842,18 +2865,10 @@ function GameCore.handleEquipCosmetic(
 	if not checkBurst(session, "EquipCosmetic", now) then
 		return false, "rate_limited", nil
 	end
-	local ownedKey = if slot == "skin"
-		then "OwnedSkins"
-		elseif slot == "trail" then "OwnedTrails"
-		elseif slot == "shatter_fx" then "OwnedShatterFX"
-		elseif slot == "audio_fx" then "OwnedAudioFX"
-		else nil
-	local equipKey = if slot == "skin"
-		then "EquippedSkin"
-		elseif slot == "trail" then "EquippedTrail"
-		elseif slot == "shatter_fx" then "EquippedShatterFX"
-		elseif slot == "audio_fx" then "EquippedAudioFX"
-		else nil
+	-- FP5 items 176-179: all eight cosmetic slots equip through the one
+	-- CosmeticShop owned/equipped key mapping (style only, never stats).
+	local ownedKey = CosmeticShop.ownedKeyForSlot(slot)
+	local equipKey = CosmeticShop.equipKeyForSlot(slot)
 	if ownedKey == nil or equipKey == nil then
 		return false, "invalid_slot", nil
 	end
@@ -2878,6 +2893,82 @@ function GameCore.handleEquipCosmetic(
 		end
 	end
 	return true, "ok", { slot = slot, cosmeticId = cosmeticId }
+end
+
+-- FP5 item 186: Randomize-equipped toggle (needs 5+ owned skins/trails
+-- to enable; disabling is always allowed).
+function GameCore.handleToggleRandomizeCosmetics(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "ToggleRandomizeCosmetics", now) then
+		return false, "rate_limited", nil
+	end
+	local enabled = session.profile.RandomizeCosmetics == true
+	if payload.enabled ~= nil then
+		if type(payload.enabled) ~= "boolean" then
+			return false, "wrong_type", nil
+		end
+		enabled = payload.enabled :: boolean
+	else
+		enabled = not enabled
+	end
+	if enabled and not CosmeticShop.canRandomizeCosmetics(session.profile) then
+		return false, "need_5_skins_or_trails", nil
+	end
+	session.profile.RandomizeCosmetics = enabled
+	return true, "ok", { randomizeCosmetics = enabled }
+end
+
+-- FP5 item 199: Wishlist pin (catalog cosmetic or mastery skin id).
+function GameCore.handleSetWishlist(
+	core: CoreState,
+	userId: number,
+	payload: any,
+	now: number
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if type(payload) ~= "table" or type(payload.itemId) ~= "string" then
+		return false, "wrong_type", nil
+	end
+	if not checkBurst(session, "SetWishlist", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason = CosmeticShop.setWishlistItem(session.profile, payload.itemId :: string)
+	if not ok then
+		return false, reason, nil
+	end
+	return true, "ok", { wishlistItemId = session.profile.WishlistItemId }
+end
+
+-- FP5 item 194: VIP daily bonus chest (once per UTC day, VIP owners).
+function GameCore.handleClaimVipDailyBonus(
+	core: CoreState,
+	userId: number,
+	now: number,
+	utcDate: string
+): (boolean, string, any)
+	local session = core.sessions[userId]
+	if session == nil or not session.alive then
+		return false, "no_session", nil
+	end
+	if not checkBurst(session, "ClaimVipDailyBonus", now) then
+		return false, "rate_limited", nil
+	end
+	local ok, reason, amount = CosmeticShop.claimVipDailyBonus(session.profile, utcDate)
+	return ok, reason, { rubbleGranted = amount }
 end
 
 -- FP4 row 211: TRY BEFORE YOU BUY. Claims the once-per-day free trial of a
