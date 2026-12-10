@@ -40,6 +40,7 @@ local specs = {
 	require("./v25_cosmetics_slice8.spec"),
 	require("./v25_monetization_slice9.spec"),
 	require("./v25_retention_slice10.spec"),
+	require("./v25_mobile_perf.spec"),
 }
 
 local passed = 0

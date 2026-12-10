@@ -16,7 +16,7 @@
           "$className": "RemoteEvent"
         },
         "FlightIntent": {
-          "$className": "RemoteEvent"
+          "$className": "UnreliableRemoteEvent"
         },
         "ReportImpact": {
           "$className": "RemoteEvent"
@@ -44,6 +44,9 @@
         },
         "ServerEvent": {
           "$className": "RemoteEvent"
+        },
+        "VisualTelemetry": {
+          "$className": "UnreliableRemoteEvent"
         }
       }
     },

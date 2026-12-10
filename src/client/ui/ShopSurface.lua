@@ -44,6 +44,7 @@ local balance = require(Shared:WaitForChild("balance"))
 local GarageLayout = require(Shared:WaitForChild("GarageLayout"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local UiLayout = require(Shared:WaitForChild("UiLayout"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -1396,7 +1397,8 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 
 	-- Turntable spin + drag + animated Rubble counter (rows 162/188).
 	RunService.RenderStepped:Connect(function(dt: number)
-		if not root.Visible then
+		-- FP5 item 272: the Garage turntable only spins while visible.
+		if not MobilePerf.viewportSpinActive(root.Visible) then
 			return
 		end
 		if previewModel ~= nil and previewRoot ~= nil then

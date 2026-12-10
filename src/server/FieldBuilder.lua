@@ -23,6 +23,7 @@ local TrackSystem = require(game:GetService("ReplicatedStorage").Shared.TrackSys
 local PickupJuice = require(game:GetService("ReplicatedStorage").Shared.PickupJuice)
 local DestructionPhysics = require(game:GetService("ReplicatedStorage").Shared.DestructionPhysics)
 local CosmeticShop = require(game:GetService("ReplicatedStorage").Shared.CosmeticShop)
+local MobilePerf = require(game:GetService("ReplicatedStorage").Shared.MobilePerf)
 
 type SegmentPlan = CanyonGenerator.SegmentPlan
 type FieldPartSpec = DamageModel.FieldPartSpec
@@ -241,6 +242,7 @@ function FieldBuilder.createCourseContainer(
 		return nil
 	end
 	FieldBuilder.ensureCollisionGroups()
+	FieldBuilder.prewarmSegmentPool()
 	FieldBuilder.clearCourse(courseIndex)
 
 	local folder = Instance.new("Folder")
@@ -260,6 +262,59 @@ function FieldBuilder.createCourseContainer(
 		activeDebris = {},
 		destroyed = false,
 	}
+end
+
+-- FP5 items 251-253: SegmentPool. Pooled scenery parts are pre-warmed
+-- at join/course creation and parked at (0, -10000, 0) inside one stable
+-- pool folder instead of toggling Parent = nil / Parent = workspace, so
+-- the replication/render tree never rebuilds for recycled scenery.
+local poolFolderCache: Folder? = nil
+
+local function segmentPoolFolder(): Folder
+	if poolFolderCache ~= nil and poolFolderCache.Parent == Workspace then
+		return poolFolderCache :: Folder
+	end
+	local existing = Workspace:FindFirstChild("SegmentPool")
+	if existing ~= nil and existing:IsA("Folder") then
+		poolFolderCache = existing
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "SegmentPool"
+	folder.Parent = Workspace
+	poolFolderCache = folder
+	return folder
+end
+
+local function parkedCFrame(): CFrame
+	local park = MobilePerf.parkPosition()
+	return CFrame.new(park[1], park[2], park[3])
+end
+
+function FieldBuilder.prewarmSegmentPool()
+	local folder = segmentPoolFolder()
+	local parkCF = parkedCFrame()
+	for poolKey, wantCount in MobilePerf.SEGMENT_POOL_PREWARM do
+		local bucket = exteriorPool[poolKey]
+		if bucket == nil then
+			bucket = {}
+			exteriorPool[poolKey] = bucket
+		end
+		while #bucket < wantCount do
+			local part = Instance.new("Part")
+			part.Name = "PoolPart_" .. poolKey
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.CastShadow = false
+			part.Transparency = 1
+			part.CFrame = parkCF
+			part:SetAttribute("PoolKey", poolKey)
+			part.Parent = folder
+			table.insert(bucket, part)
+		end
+	end
 end
 
 local function makeDecorPart(
@@ -330,6 +385,16 @@ local function acquireExteriorPart(
 	part.CanQuery = false
 	part.CastShadow = false
 	part.Transparency = 0
+	-- FP5 items 258/259: MeshParts get Box collision fidelity (Hull only
+	-- exists for complex rocket meshes in RocketVisuals); distant pooled
+	-- scenery also drops to Performance render fidelity. Primitive Parts
+	-- (all current scenery) are already CanCollide=false non-physics.
+	if part:IsA("MeshPart") then
+		part.CollisionFidelity = Enum.CollisionFidelity.Box
+		part.RenderFidelity = if MobilePerf.isDistantPoolKey(poolKey)
+			then Enum.RenderFidelity.Performance
+			else Enum.RenderFidelity.Automatic
+	end
 	part.Shape = shape or Enum.PartType.Block
 	part.Size = size
 	part.CFrame = cf
@@ -344,6 +409,13 @@ end
 local function recycleExteriorFolder(segFolder: Folder)
 	-- Row 274: road slabs, dashes, sidewalks and exterior scenery are all
 	-- pooled by PoolKey and recycled here instead of being destroyed.
+	-- FP5 items 252/253: survivors are reparented once into the stable
+	-- SegmentPool folder and parked at (0, -10000, 0) with one batched
+	-- Workspace:BulkMoveTo instead of Parent = nil toggles.
+	local poolFolder = segmentPoolFolder()
+	local parkCF = parkedCFrame()
+	local toPark: { Part } = table.create(16)
+	local parkCFs: { CFrame } = table.create(16)
 	for _, child in segFolder:GetDescendants() do
 		if child:IsA("Part") and child:GetAttribute("PoolKey") ~= nil then
 			local key = tostring(child:GetAttribute("PoolKey") or "generic")
@@ -353,8 +425,20 @@ local function recycleExteriorFolder(segFolder: Folder)
 				exteriorPool[key] = bucket
 			end
 			if #bucket < 48 then
-				child.Parent = nil
+				child.Parent = poolFolder
 				table.insert(bucket, child)
+				table.insert(toPark, child)
+				table.insert(parkCFs, parkCF)
+			end
+		end
+	end
+	if #toPark > 0 then
+		local moved = pcall(function()
+			Workspace:BulkMoveTo(toPark, parkCFs)
+		end)
+		if not moved then
+			for _, part in toPark do
+				part.CFrame = parkCF
 			end
 		end
 	end
@@ -2403,9 +2487,10 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			1
 		)
 
-		-- 3 vertical swirling Beam helices spiraling upward (Row 43)
-		for h = 1, 3 do
-			local ang = (h - 1) * (math.pi * 2 / 3)
+		-- FP5 item 260: exactly 2 opposing Beam helix segments (was 3
+		-- stacked ribbons + a translucent inner column = alpha overdraw).
+		for h = 1, 2 do
+			local ang = (h - 1) * math.pi
 			local r = u.radius * 0.72
 			local a0 = Instance.new("Attachment")
 			a0.Name = "HelixBot_" .. tostring(h)
@@ -2442,18 +2527,6 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 			beam.FaceCamera = true
 			beam.Parent = anchorHost
 		end
-
-		-- Row 283: inner translucent lift column so the vent reads at a glance.
-		local innerColumn = makeDecorPart(
-			"UpdraftInnerColumn",
-			Vector3.new(u.radius * 1.15, colHeight, u.radius * 1.15),
-			CFrame.new(ux, colHeight * 0.5 + 1.5, uz),
-			Color3.fromRGB(125, 245, 255),
-			Enum.Material.Neon,
-			upModel,
-			0.88
-		)
-		innerColumn.Shape = Enum.PartType.Cylinder
 
 		-- Rising chevron arrows (▲ ▲ ▲) BillboardGui (Row 43)
 		local chevBB = Instance.new("BillboardGui")
@@ -2653,12 +2726,24 @@ function FieldBuilder.buildWreckRefillOrb(
 		0.12
 	)
 	orb.Shape = Enum.PartType.Ball
-	local light = Instance.new("PointLight")
-	light.Name = "RefillGlow"
-	light.Color = orb.Color
-	light.Range = 14
-	light.Brightness = 1.6
-	light.Parent = orb
+	-- FP5 item 266: at most 2 RefillGlow lights per course window so
+	-- thruster + aura keep the flight total at or under 4.
+	local orbLightCount = 0
+	for _, sibling in orbFolder:GetChildren() do
+		if sibling:IsA("BasePart") and sibling:FindFirstChild("RefillGlow") ~= nil then
+			orbLightCount += 1
+		end
+	end
+	local refillLight: PointLight? = nil
+	if orbLightCount < 2 then
+		local light = Instance.new("PointLight")
+		refillLight = light
+		light.Name = "RefillGlow"
+		light.Color = orb.Color
+		light.Range = 14
+		light.Brightness = 1.6
+		light.Parent = orb
+	end
 	-- Item 135: unmistakable pulsing beacon + REFILL ORB! micro-icon so
 	-- trailing racers never miss the 8s per-player refill window.
 	local beaconColor = if isShield then orb.Color else Color3.fromRGB(150, 255, 70)
@@ -2690,11 +2775,13 @@ function FieldBuilder.buildWreckRefillOrb(
 	orbTagStroke.Color = Color3.fromRGB(10, 18, 8)
 	orbTagStroke.Thickness = 2
 	orbTagStroke.Parent = orbTagLbl
-	TweenService:Create(
-		light,
-		TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ Brightness = 3.2 }
-	):Play()
+	if refillLight ~= nil then
+		TweenService:Create(
+			refillLight,
+			TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Brightness = 3.2 }
+		):Play()
+	end
 	TweenService:Create(
 		beam,
 		TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),

@@ -50,6 +50,18 @@ local requiredRemotes = {
 for _, name in requiredRemotes do
 	check(remotes:FindFirstChild(name) ~= nil, "Missing remote: " .. name)
 end
+-- FP5 items 254/255: flight intent and visual telemetry are unreliable.
+check(remotes:FindFirstChild("VisualTelemetry") ~= nil, "Missing remote: VisualTelemetry")
+local flightIntent = remotes:FindFirstChild("FlightIntent")
+check(
+	flightIntent.ClassName == "UnreliableRemoteEvent",
+	"FlightIntent must be UnreliableRemoteEvent (got " .. flightIntent.ClassName .. ")"
+)
+local visualTelemetry = remotes:FindFirstChild("VisualTelemetry")
+check(
+	visualTelemetry.ClassName == "UnreliableRemoteEvent",
+	"VisualTelemetry must be UnreliableRemoteEvent (got " .. visualTelemetry.ClassName .. ")"
+)
 
 local ws = game:GetService("Workspace")
 local hub = ws:FindFirstChild("Hub")

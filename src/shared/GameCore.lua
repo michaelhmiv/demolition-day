@@ -23,6 +23,7 @@ local TrackSystem = require("./TrackSystem")
 local TextSafety = require("./TextSafety")
 local Retention = require("./Retention")
 local LiveEvents = require("./LiveEvents")
+local MobilePerf = require("./MobilePerf")
 
 type RunState = RunCore.RunState
 type RunSummary = RunCore.RunSummary
@@ -1530,6 +1531,15 @@ function GameCore.handleFlightIntent(
 	if session == nil or not session.alive then
 		return false, "no_session", nil
 	end
+	-- FP5 item 254: quantized buffer packets (18 Hz int8) decode here;
+	-- legacy table payloads stay accepted for abuse-matrix calls.
+	if type(payload) == "buffer" then
+		local decoded = MobilePerf.decodeIntent(payload)
+		if decoded == nil then
+			return false, "wrong_type", nil
+		end
+		payload = decoded
+	end
 	if type(payload) ~= "table" then
 		return false, "wrong_type", nil
 	end
@@ -1734,8 +1744,9 @@ function GameCore.handleFlightIntent(
 	if run.isCotD or (not run.isRace and session.profile.ShowPBGhost == true) then
 		local pts = (run :: any).ghostRecording :: { GhostWaypoint }?
 		if pts == nil then
-			pts = {}
-			(run :: any).ghostRecording = pts
+			pts = table.create(600)
+			local ghostHost = run :: any
+			ghostHost.ghostRecording = pts
 		end
 		local list = pts :: { GhostWaypoint }
 		local lastT = if #list > 0 then list[#list].t else -1

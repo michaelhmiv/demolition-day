@@ -19,6 +19,7 @@ local HitDetection = require("./HitDetection")
 local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
 local LiveEvents = require("./LiveEvents")
+local MobilePerf = require("./MobilePerf")
 
 type RocketStats = TrackSystem.RocketStats
 type SegmentPlan = CanyonGenerator.SegmentPlan
@@ -429,8 +430,8 @@ function RunCore.createRun(
 		updraftBoostRemaining = 0,
 		panelInvulnUntil = {},
 		stepEvents = {
-			impacts = {},
-			pickups = {},
+			impacts = table.create(4),
+			pickups = table.create(4),
 			wallBounce = nil,
 			updraftEntered = false,
 			chainDropped = false,
@@ -505,8 +506,8 @@ function RunCore.createRun(
 		postRefuelInvulnerableUntil = 0,
 		refuelSweepsCleared = 0,
 		lastRefuelSweep = {},
-		segments = {},
-		runtimes = {},
+		segments = table.create(8),
+		runtimes = table.create(8),
 		collectedPickups = {},
 		collectedSkyRings = {},
 		skyBonusesCollected = 0,
@@ -681,13 +682,13 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 
 	-- Reset per-step event stream
 	run.stepEvents = {
-		impacts = {},
-		pickups = {},
+		impacts = table.create(4),
+		pickups = table.create(4),
 		wallBounce = nil,
 		updraftEntered = false,
 		chainDropped = false,
 		skyBonus = nil,
-		burnTicks = {},
+		burnTicks = table.create(2),
 	}
 
 	local f = balance.FLIGHT
@@ -772,7 +773,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 
 	-- Current segment index
 	local segIndex = math.max(1, math.floor(run.distance / balance.SEGMENT_LENGTH_STUDS) + 1)
-	RunCore.ensureSegmentsAhead(run, segIndex, 5)
+	RunCore.ensureSegmentsAhead(run, segIndex, MobilePerf.STREAM_LOOKAHEAD_SEGMENTS)
 
 	-- Check if inside a thermal updraft (BRIEF §6.4b, #48)
 	local inUpdraft = false

@@ -18,7 +18,9 @@ local EffectsController = require(script.Parent.EffectsController)
 local FlightController = require(script.Parent.FlightController)
 local HudController = require(script.Parent.HudController)
 local UiTheme = require(script.Parent.ui.UiTheme)
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 
+local ContentProvider = game:GetService("ContentProvider")
 local requestStateFn = Remotes:WaitForChild("RequestState") :: RemoteFunction
 local settleRunEv = Remotes:WaitForChild("SettleRun") :: RemoteEvent
 local serverEvent = Remotes:WaitForChild("ServerEvent") :: RemoteEvent
@@ -42,6 +44,24 @@ HudController.setBoltOnHook(AudioController.playPurchaseChime)
 -- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
 HudController.setSfxHook(AudioController.toggleSfxMute)
 UiTheme.setButtonClickHook(AudioController.playUiClick)
+-- FP5 item 267: preload every shipped impact SFX (and any future UI
+-- icon/star ids) during the initial load so the first glass shatter
+-- never stutters on asset fetch. UI glyphs are drawn frames, so the
+-- sound set is the whole shipped asset list today.
+task.spawn(function()
+	local ids: { string } = {}
+	local soundIds: { [string]: string } = AudioController.SOUND_IDS
+	for _, id in soundIds do
+		table.insert(ids, id)
+	end
+	for _, id in MobilePerf.PRELOAD_UI_ASSET_IDS do
+		table.insert(ids, id)
+	end
+	local unique = MobilePerf.dedupeAssetIds(ids)
+	pcall(function()
+		ContentProvider:PreloadAsync(unique)
+	end)
+end)
 HudController.setGraphicsHook(function(low: boolean) -- row 305: LOW DEBRIS everywhere
 	EffectsController.setLowGraphicsMode(low)
 	FlightController.setLowDebrisMode(low)
@@ -138,6 +158,56 @@ local function handleRunEnded(payload: any)
 			settleRunEv:FireServer({ runId = finishedId })
 		end
 	end)
+end
+
+-- FP5 items 255/268: shared visual handlers for the reliable and
+-- unreliable telemetry paths (batched race breaks ride the latter).
+local function handleRaceClaimBreak(payload: any)
+	if type(payload) ~= "table" then
+		return
+	end
+	EffectsController.spawnRivalClaim(payload)
+	-- Items 128/129: First-Blood + Team Assist callouts.
+	if payload.firstBlood == true then
+		AudioController.playRaceBonus()
+		HudController.showServerCallout("FIRST BLOOD! +150 - first Landmark Core!")
+	end
+	if payload.teamCombo == true then
+		AudioController.playRaceBonus()
+		HudController.showServerCallout(
+			string.format(
+				"TEAM ASSIST! +%s - core cracked and smashed by teammates!",
+				tostring(payload.teamComboBonus or 0)
+			)
+		)
+	end
+end
+
+local function handleRaceSpectate(payload: any)
+	-- The leader is drawn by the spectate chase rig below; exclude their
+	-- rival rig so the same rocket is never rendered twice (row 74).
+	local spectateRivals: { any } = {}
+	if type(payload.raceRivals) == "table" then
+		for _, rivalEntry in payload.raceRivals do
+			if type(rivalEntry) ~= "table" or rivalEntry.name ~= payload.leaderName then
+				table.insert(spectateRivals, rivalEntry)
+			end
+		end
+	end
+	FlightController.updateRivalRockets(spectateRivals, lastRaceDistance)
+	if type(payload.leaderPos) == "table" then
+		FlightController.onSpectateTick({
+			pos = payload.leaderPos,
+			courseIndex = activeCourseIndex,
+			speed = payload.leaderSpeed,
+		})
+	end
+	-- Item 146: crashed 2v2 racers spectate their teammate's camera.
+	local spectateLabel = tostring(payload.leaderName or "Leader")
+	if payload.isTeammateSpectate == true then
+		spectateLabel = "TEAMMATE " .. spectateLabel
+	end
+	HudController.showRaceSpectate(spectateLabel)
 end
 
 serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
@@ -518,21 +588,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		HudController.onSpectateTick(payload)
 	elseif kind == "RaceClaim" then
 		if payload.kind == "claim" then
-			EffectsController.spawnRivalClaim(payload)
-			-- Items 128/129: First-Blood + Team Assist callouts.
-			if payload.firstBlood == true then
-				AudioController.playRaceBonus()
-				HudController.showServerCallout("FIRST BLOOD! +150 - first Landmark Core!")
-			end
-			if payload.teamCombo == true then
-				AudioController.playRaceBonus()
-				HudController.showServerCallout(
-					string.format(
-						"TEAM ASSIST! +%s - core cracked and smashed by teammates!",
-						tostring(payload.teamComboBonus or 0)
-					)
-				)
-			end
+			handleRaceClaimBreak(payload)
 		elseif payload.kind == "finish" then
 			local finishName = tostring(payload.byName or "Rival")
 			local finishRank = if type(payload.rank) == "number" then payload.rank else 0
@@ -545,30 +601,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			)
 		end
 	elseif kind == "RaceSpectate" then
-		-- The leader is drawn by the spectate chase rig below; exclude their
-		-- rival rig so the same rocket is never rendered twice (row 74).
-		local spectateRivals: { any } = {}
-		if type(payload.raceRivals) == "table" then
-			for _, rivalEntry in payload.raceRivals do
-				if type(rivalEntry) ~= "table" or rivalEntry.name ~= payload.leaderName then
-					table.insert(spectateRivals, rivalEntry)
-				end
-			end
-		end
-		FlightController.updateRivalRockets(spectateRivals, lastRaceDistance)
-		if type(payload.leaderPos) == "table" then
-			FlightController.onSpectateTick({
-				pos = payload.leaderPos,
-				courseIndex = activeCourseIndex,
-				speed = payload.leaderSpeed,
-			})
-		end
-		-- Item 146: crashed 2v2 racers spectate their teammate's camera.
-		local spectateLabel = tostring(payload.leaderName or "Leader")
-		if payload.isTeammateSpectate == true then
-			spectateLabel = "TEAMMATE " .. spectateLabel
-		end
-		HudController.showRaceSpectate(spectateLabel)
+		handleRaceSpectate(payload)
 	elseif kind == "RaceQueued" then
 		if type(payload.needed) == "number" and type(payload.consentCount) == "number" then
 			HudController.showServerCallout(
@@ -594,6 +627,24 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		HudController.showServerCallout(
 			string.format("Action rejected (%s)", tostring(payload.reason))
 		)
+	end
+end)
+
+-- FP5 item 255: high-frequency visuals (spectate ticks, race spectate,
+-- batched rival breaks) arrive on the unreliable telemetry remote.
+local visualTelemetryEv = Remotes:WaitForChild("VisualTelemetry") :: UnreliableRemoteEvent
+visualTelemetryEv.OnClientEvent:Connect(function(kind: string, payload: any)
+	if kind == "SpectateTick" then
+		FlightController.onSpectateTick(payload)
+		HudController.onSpectateTick(payload)
+	elseif kind == "RaceSpectate" then
+		handleRaceSpectate(payload)
+	elseif kind == "RaceBreakBatch" then
+		if type(payload) == "table" and type(payload.breaks) == "table" then
+			for _, breakEv in payload.breaks do
+				handleRaceClaimBreak(breakEv)
+			end
+		end
 	end
 end)
 

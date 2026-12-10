@@ -24,6 +24,7 @@ local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 local LaunchReadiness =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LaunchReadiness"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
 
 local RocketVisuals = require(script.Parent.RocketVisuals)
 
@@ -104,6 +105,8 @@ local hitstopUntil = 0
 local sputterActive = false
 local spectatingActive = false
 local lastSendAt = 0
+-- FP5 item 254: last quantized intent packet (delta-change gate).
+local lastSentIntent: MobilePerf.QuantizedIntent? = nil
 local lastHapticRumbleAt = 0
 -- FP4 row 322: FPS stress-test sampler (1s buckets, sent in intent payload).
 local fpsSampler = LaunchReadiness.newFpsSampler()
@@ -144,7 +147,29 @@ local crashStartPos = Vector3.new(0, 22, 0)
 local activeRig: RocketVisuals.RocketRig? = nil
 local spectateRig: RocketVisuals.RocketRig? = nil
 local renderRivalRigs: (number) -> () = function(_dt: number) end
-local flightIntentEv: RemoteEvent? = nil
+local flightIntentEv: UnreliableRemoteEvent? = nil
+-- FP5 item 270: flat lens-debris index, rebuilt at 4 Hz from direct
+-- segment children instead of GetDescendants over the whole course.
+local lensDebrisParts: { BasePart } = {}
+local lensDebrisBuiltAt = 0
+local lensDebrisCourse = -1
+-- FP5 item 262: Maid audit. Lifetime connections (input + the bound
+-- render step) register once; per-run tasks live in runMaid and are
+-- destroyed at run end so no listener outlives its run.
+local lifecycleMaid = MobilePerf.newMaid()
+local runMaid: MobilePerf.Maid = MobilePerf.newMaid()
+
+function FlightController.cleanupRunConnections()
+	MobilePerf.maidDestroy(runMaid)
+	runMaid = MobilePerf.newMaid()
+end
+
+function FlightController.getConnectionAudit(): { [string]: number }
+	return {
+		lifecycle = MobilePerf.maidCount(lifecycleMaid),
+		run = MobilePerf.maidCount(runMaid),
+	}
+end
 
 local function pulseHaptic(strength: number, duration: number)
 	task.spawn(function()
@@ -196,7 +221,7 @@ end
 
 function FlightController.init()
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
-	flightIntentEv = remotes:WaitForChild("FlightIntent") :: RemoteEvent
+	flightIntentEv = remotes:WaitForChild("FlightIntent") :: UnreliableRemoteEvent
 
 	-- FP4 row 242: one mapping table for keyboard + gamepad parity.
 	-- Space / ButtonR2 (RT) = throttle, Shift / ButtonL2 (LT) = air-brake,
@@ -218,278 +243,325 @@ function FlightController.init()
 		end
 	end
 
-	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		local keyName = input.KeyCode.Name
-		if input.UserInputType == Enum.UserInputType.Gamepad1 then
-			local action = FlightFeel.inputActionForKey(keyName)
-			if action == "throttle" then
-				gpThrottle = true
-			elseif action == "air_brake" then
-				gpBrake = true
-			end
-			return
-		end
-		if gameProcessed then
-			return
-		end
-		applyKeyHeld(keyName, true)
-	end)
-
-	UserInputService.InputEnded:Connect(function(input: InputObject)
-		local keyName = input.KeyCode.Name
-		if input.UserInputType == Enum.UserInputType.Gamepad1 then
-			local action = FlightFeel.inputActionForKey(keyName)
-			if action == "throttle" then
-				gpThrottle = false
-			elseif action == "air_brake" then
-				gpBrake = false
-			end
-			return
-		end
-		applyKeyHeld(keyName, false)
-	end)
-
-	UserInputService.InputChanged:Connect(function(input: InputObject)
-		-- FP4 row 241: touch-drag camera rotation is LOCKED in flight.
-		-- The chase camera is Scriptable and no free-look handler exists,
-		-- so right-thumb swipes can never spin the view.
-		if input.KeyCode == Enum.KeyCode.Thumbstick1 then
-			gpRawX = input.Position.X
-			gpRawY = input.Position.Y
-		end
-	end)
-
-	RunService.RenderStepped:Connect(function(dt: number)
-		LaunchReadiness.samplerAddFrame(fpsSampler, dt)
-		local now = os.clock()
-		local kbSteerX = (if kbRight then 1 else 0) - (if kbLeft then 1 else 0)
-		local kbSteerY = (if kbUp then 1 else 0) - (if kbDown then 1 else 0)
-		local gpSteerX = FlightFeel.gamepadAxis(gpRawX)
-		local gpSteerY = FlightFeel.gamepadAxis(gpRawY)
-		local rawSteerX = math.clamp(kbSteerX + touchSteerX + gpSteerX, -1, 1)
-		local rawSteerY = math.clamp(kbSteerY + touchSteerY + gpSteerY, -1, 1)
-		if invertY then
-			rawSteerY = -rawSteerY
-		end
-		-- Row 242: Space/RT (or touch THROTTLE) = max throttle;
-		-- Shift/LT (or touch AIR-BRAKE) = air-brake. The payload steer is
-		-- sent RAW: RunCore applies the row-235 exponential curve itself.
-		local throttleHeldNow = touchThrottle or kbThrottle or gpThrottle
-		local brakeHeldNow = kbBrake or gpBrake or touchAirBrake
-		-- FP5 item 45: 0.2s input buffer so sliding a thumb between
-		-- THROTTLE and AIR-BRAKE never drops an input.
-		local effThrottleHeld: boolean
-		local effBrakeHeld: boolean
-		inputBufferState, effThrottleHeld, effBrakeHeld =
-			FlightMechanics.stepInputBuffer(inputBufferState, throttleHeldNow, brakeHeldNow, dt)
-		local effectiveThrottle = if effThrottleHeld
-			then balance.FLIGHT.MAX_THROTTLE
-			else balance.FLIGHT.CRUISE_THROTTLE
-		local effectiveBrake = effBrakeHeld
-		lastEffectiveThrottle = effectiveThrottle
-		lastAirBrakeHeld = effectiveBrake
-
-		if
-			activeRunId ~= nil
-			and not pausedBySettings
-			and not spectatingActive
-			and flightIntentEv ~= nil
-			and (now - lastSendAt) >= (1 / 30)
-		then
-			lastSendAt = now
-			flightIntentEv:FireServer({
-				runId = activeRunId,
-				steerX = rawSteerX,
-				steerY = rawSteerY,
-				throttle = effectiveThrottle,
-				airBrake = effectiveBrake,
-				lowDebris = lowDebrisMode, -- row 305
-				fps = if fpsSampler.currentFps > 0 then fpsSampler.currentFps else nil, -- row 322
-			})
-		end
-
-		-- FP4 row 74: while spectating the remaining race field, send no flight
-		-- intent and never let the chase camera override the spectate rig
-		-- (onSpectateTick renders the leader + rivals itself).
-		if spectatingActive then
-			return
-		end
-
-		-- Mobile haptics (Row 54): subtle throttle rumble + 15% fuel sputter pulse
-		if activeRunId ~= nil then
-			if sputterActive and (now - lastHapticRumbleAt) >= 0.42 then
-				lastHapticRumbleAt = now
-				-- Row 300: rhythmic DOUBLE pulse on the 15% sputter warning.
-				local sp1 = PickupJuice.sputterHapticPulse(1)
-				pulseHaptic(sp1.strength, sp1.durationSeconds)
-				task.delay(PickupJuice.SPUTTER_HAPTIC_GAP_SECONDS, function()
-					local sp2 = PickupJuice.sputterHapticPulse(2)
-					pulseHaptic(sp2.strength, sp2.durationSeconds)
-				end)
-			elseif effectiveThrottle > 1.1 and (now - lastHapticRumbleAt) >= 0.22 then
-				lastHapticRumbleAt = now
-				pulseHaptic(0.18, 0.08)
-			end
-		end
-
-		local cam = Workspace.CurrentCamera
-		if cam == nil then
-			return
-		end
-		if activeRunId == nil then
-			-- FP4 row 230: 0.6s crash/spin-out beat (camera pulls back
-			-- while the wreck tumbles) before Run Complete takes over.
-			if crashActive and activeRig ~= nil then
-				crashElapsed += dt
-				local pose = FlightFeel.crashPose(crashElapsed)
-				local wreckPos = crashStartPos + Vector3.new(0, pose.fallY, -24 * crashElapsed)
-				if 1.4 > wreckPos.Y then
-					wreckPos = Vector3.new(wreckPos.X, 1.4, wreckPos.Z)
+	MobilePerf.maidGiveTask(
+		lifecycleMaid,
+		UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+			local keyName = input.KeyCode.Name
+			if input.UserInputType == Enum.UserInputType.Gamepad1 then
+				local action = FlightFeel.inputActionForKey(keyName)
+				if action == "throttle" then
+					gpThrottle = true
+				elseif action == "air_brake" then
+					gpBrake = true
 				end
-				renderRocketPos = wreckPos
-				frameRocketPos = wreckPos
-				local crashCamPos = wreckPos
-					+ Vector3.new(0, 7.2 + pose.pullback, 19 + pose.pullback)
-				local crashLook = wreckPos + Vector3.new(0, 1.0, -20)
-				local crashCF = CFrame.lookAt(crashCamPos, crashLook)
-					* CFrame.Angles(0, 0, pose.rollRad * 0.25)
-				cam.CameraType = Enum.CameraType.Scriptable
-				cam.CFrame = crashCF
-				RocketVisuals.update(
-					activeRig,
-					dt,
-					wreckPos,
-					pose.pitchRad,
-					0,
-					pose.rollRad,
-					0,
-					false,
-					0,
-					false,
-					latestSpeed,
-					crashCF,
-					false,
-					false,
-					nil,
-					false,
-					0
+				return
+			end
+			if gameProcessed then
+				return
+			end
+			applyKeyHeld(keyName, true)
+		end)
+	)
+
+	MobilePerf.maidGiveTask(
+		lifecycleMaid,
+		UserInputService.InputEnded:Connect(function(input: InputObject)
+			local keyName = input.KeyCode.Name
+			if input.UserInputType == Enum.UserInputType.Gamepad1 then
+				local action = FlightFeel.inputActionForKey(keyName)
+				if action == "throttle" then
+					gpThrottle = false
+				elseif action == "air_brake" then
+					gpBrake = false
+				end
+				return
+			end
+			applyKeyHeld(keyName, false)
+		end)
+	)
+
+	MobilePerf.maidGiveTask(
+		lifecycleMaid,
+		UserInputService.InputChanged:Connect(function(input: InputObject)
+			-- FP4 row 241: touch-drag camera rotation is LOCKED in flight.
+			-- The chase camera is Scriptable and no free-look handler exists,
+			-- so right-thumb swipes can never spin the view.
+			if input.KeyCode == Enum.KeyCode.Thumbstick1 then
+				gpRawX = input.Position.X
+				gpRawY = input.Position.Y
+			end
+		end)
+	)
+
+	-- FP5 items 262/273: the chase camera runs on a bound render step at
+	-- Camera priority + 1 so rocket and camera never jitter a frame apart.
+	MobilePerf.maidGiveTask(lifecycleMaid, function()
+		RunService:UnbindFromRenderStep("FlightCamera")
+	end)
+	RunService:BindToRenderStep(
+		"FlightCamera",
+		Enum.RenderPriority.Camera.Value + 1,
+		function(dt: number)
+			LaunchReadiness.samplerAddFrame(fpsSampler, dt)
+			local now = os.clock()
+			local kbSteerX = (if kbRight then 1 else 0) - (if kbLeft then 1 else 0)
+			local kbSteerY = (if kbUp then 1 else 0) - (if kbDown then 1 else 0)
+			local gpSteerX = FlightFeel.gamepadAxis(gpRawX)
+			local gpSteerY = FlightFeel.gamepadAxis(gpRawY)
+			local rawSteerX = math.clamp(kbSteerX + touchSteerX + gpSteerX, -1, 1)
+			local rawSteerY = math.clamp(kbSteerY + touchSteerY + gpSteerY, -1, 1)
+			if invertY then
+				rawSteerY = -rawSteerY
+			end
+			-- Row 242: Space/RT (or touch THROTTLE) = max throttle;
+			-- Shift/LT (or touch AIR-BRAKE) = air-brake. The payload steer is
+			-- sent RAW: RunCore applies the row-235 exponential curve itself.
+			local throttleHeldNow = touchThrottle or kbThrottle or gpThrottle
+			local brakeHeldNow = kbBrake or gpBrake or touchAirBrake
+			-- FP5 item 45: 0.2s input buffer so sliding a thumb between
+			-- THROTTLE and AIR-BRAKE never drops an input.
+			local effThrottleHeld: boolean
+			local effBrakeHeld: boolean
+			inputBufferState, effThrottleHeld, effBrakeHeld =
+				FlightMechanics.stepInputBuffer(inputBufferState, throttleHeldNow, brakeHeldNow, dt)
+			local effectiveThrottle = if effThrottleHeld
+				then balance.FLIGHT.MAX_THROTTLE
+				else balance.FLIGHT.CRUISE_THROTTLE
+			local effectiveBrake = effBrakeHeld
+			lastEffectiveThrottle = effectiveThrottle
+			lastAirBrakeHeld = effectiveBrake
+
+			if
+				activeRunId ~= nil
+				and not pausedBySettings
+				and not spectatingActive
+				and flightIntentEv ~= nil
+			then
+				local quantized = MobilePerf.quantizeIntent({
+					runId = activeRunId,
+					steerX = rawSteerX,
+					steerY = rawSteerY,
+					throttle = effectiveThrottle,
+					airBrake = effectiveBrake,
+					lowDebris = lowDebrisMode,
+					fps = if fpsSampler.currentFps > 0 then fpsSampler.currentFps else nil,
+				})
+				if
+					MobilePerf.shouldSendIntent(
+						now,
+						lastSendAt,
+						MobilePerf.intentChanged(lastSentIntent, quantized)
+					)
+				then
+					lastSendAt = now
+					lastSentIntent = quantized
+					flightIntentEv:FireServer(MobilePerf.encodeIntent(quantized))
+				end
+			end
+
+			-- FP4 row 74: while spectating the remaining race field, send no flight
+			-- intent and never let the chase camera override the spectate rig
+			-- (onSpectateTick renders the leader + rivals itself).
+			if spectatingActive then
+				return
+			end
+
+			-- Mobile haptics (Row 54): subtle throttle rumble + 15% fuel sputter pulse
+			if activeRunId ~= nil then
+				if sputterActive and (now - lastHapticRumbleAt) >= 0.42 then
+					lastHapticRumbleAt = now
+					-- Row 300: rhythmic DOUBLE pulse on the 15% sputter warning.
+					local sp1 = PickupJuice.sputterHapticPulse(1)
+					pulseHaptic(sp1.strength, sp1.durationSeconds)
+					task.delay(PickupJuice.SPUTTER_HAPTIC_GAP_SECONDS, function()
+						local sp2 = PickupJuice.sputterHapticPulse(2)
+						pulseHaptic(sp2.strength, sp2.durationSeconds)
+					end)
+				elseif effectiveThrottle > 1.1 and (now - lastHapticRumbleAt) >= 0.22 then
+					lastHapticRumbleAt = now
+					pulseHaptic(0.18, 0.08)
+				end
+			end
+
+			local cam = Workspace.CurrentCamera
+			if cam == nil then
+				return
+			end
+			if activeRunId == nil then
+				-- FP4 row 230: 0.6s crash/spin-out beat (camera pulls back
+				-- while the wreck tumbles) before Run Complete takes over.
+				if crashActive and activeRig ~= nil then
+					crashElapsed += dt
+					local pose = FlightFeel.crashPose(crashElapsed)
+					local wreckPos = crashStartPos + Vector3.new(0, pose.fallY, -24 * crashElapsed)
+					if 1.4 > wreckPos.Y then
+						wreckPos = Vector3.new(wreckPos.X, 1.4, wreckPos.Z)
+					end
+					renderRocketPos = wreckPos
+					frameRocketPos = wreckPos
+					local crashCamPos = wreckPos
+						+ Vector3.new(0, 7.2 + pose.pullback, 19 + pose.pullback)
+					local crashLook = wreckPos + Vector3.new(0, 1.0, -20)
+					local crashCF = CFrame.lookAt(crashCamPos, crashLook)
+						* CFrame.Angles(0, 0, pose.rollRad * 0.25)
+					cam.CameraType = Enum.CameraType.Scriptable
+					cam.CFrame = crashCF
+					RocketVisuals.update(
+						activeRig,
+						dt,
+						wreckPos,
+						pose.pitchRad,
+						0,
+						pose.rollRad,
+						0,
+						false,
+						0,
+						false,
+						latestSpeed,
+						crashCF,
+						false,
+						false,
+						nil,
+						false,
+						0
+					)
+					renderRivalRigs(dt)
+					if crashElapsed >= FlightFeel.CRASH_BEAT_SECONDS then
+						crashActive = false
+					end
+				end
+				return
+			end
+			if now < hitstopUntil then
+				return
+			end
+
+			-- Smoothly interpolate rocket position between 30Hz server ticks
+			local posAlpha = math.min(1, dt * 18)
+			renderRocketPos = renderRocketPos:Lerp(targetRocketPos, posAlpha)
+			-- FP4 row 229: 1.0s cinematic pad blast-off (row 243 hover-bob
+			-- rides the pad end of the blend, decaying as the rocket lifts).
+			if launchPadPos ~= nil then
+				local padPos = launchPadPos :: Vector3
+				launchElapsed = math.min(FlightFeel.LAUNCH_TAKEOFF_SECONDS, launchElapsed + dt)
+				local tEase = FlightFeel.launchEase(launchElapsed)
+				frameRocketPos = padPos:Lerp(targetRocketPos, tEase)
+					+ Vector3.new(
+						0,
+						FlightFeel.launchHoverBob(launchElapsed) * (1 - tEase * 0.7),
+						0
+					)
+				if launchElapsed >= FlightFeel.LAUNCH_TAKEOFF_SECONDS then
+					launchPadPos = nil
+				end
+			else
+				frameRocketPos = renderRocketPos
+			end
+			renderRivalRigs(dt)
+
+			-- Smooth steering for camera lag (#2), banking (#3), and nose pitch (#43)
+			local steerAlpha = math.min(1, dt * 8)
+			local bankVisualMult = if latestBankingActive then 1.4 else 1.0
+			smoothedSteerX += (clientSteerCurve(math.clamp(rawSteerX * bankVisualMult, -1, 1)) - smoothedSteerX) * steerAlpha
+			smoothedSteerY += (clientSteerCurve(rawSteerY) - smoothedSteerY) * steerAlpha
+
+			-- Dynamic FOV (70 -> 84 on throttle, 64 on air-brake) & pull-back (v2.3 Row 136)
+			local speedNorm = FlightFeel.speedNorm(latestSpeed)
+			local targetFov = FlightFeel.targetFov(latestSpeed, effectiveBrake)
+			cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, dt * 7)
+
+			-- Spring-damped lateral camera lag (v2.3 Row 131)
+			local lagTX, lagTY = FlightFeel.lagTarget(smoothedSteerX, smoothedSteerY)
+			local lagNX, lagVX =
+				FlightFeel.springStepAxis(cameraLagOffset.X, cameraLagVelX, lagTX, dt)
+			local lagNY, lagVY =
+				FlightFeel.springStepAxis(cameraLagOffset.Y, cameraLagVelY, lagTY, dt)
+			cameraLagVelX = lagVX
+			cameraLagVelY = lagVY
+			cameraLagOffset = Vector3.new(lagNX, lagNY, 0)
+
+			-- Decay directional screen shake (#92)
+			-- FP5 item 37: stall buffet adds a small wing-wobble jitter near
+			-- the air-brake floor (RocketVisuals carries the nose wobble).
+			local jitter = if sputterActive then 0.28 elseif latestStallBuffet then 0.16 else 0
+			local mag = shakeMagnitude + jitter
+			if shakeMagnitude > 0.01 then
+				shakeMagnitude = math.max(0, shakeMagnitude - dt * 11)
+			end
+			local shakeVec = Vector3.new(
+				(math.random() - 0.5) * mag + shakeDir.X * shakeMagnitude * 0.45,
+				(math.random() - 0.5) * mag + shakeDir.Y * shakeMagnitude * 0.45,
+				0
+			)
+
+			-- FP4 row 216: raised dorsal chase camera (7.2 studs above the
+			-- spine, 19+ studs back, looking 45 ahead) so the sleek dorsal
+			-- silhouette, wings and nose read cleanly -- never the nozzle bore.
+			local camOff = FlightFeel.chaseCameraOffset(speedNorm, effectiveBrake)
+			local chasePos = frameRocketPos
+				+ Vector3.new(0, camOff.height, camOff.back)
+				+ cameraLagOffset
+				+ shakeVec
+			local chaseLook = frameRocketPos
+				+ Vector3.new(
+					smoothedSteerX * 5.0,
+					FlightFeel.CAMERA_LOOK_HEIGHT + smoothedSteerY * 3.0,
+					-FlightFeel.CAMERA_LOOK_AHEAD
 				)
-				renderRivalRigs(dt)
-				if crashElapsed >= FlightFeel.CRASH_BEAT_SECONDS then
-					crashActive = false
+			local camPos = chasePos
+			local camLook = chaseLook
+			if launchPadPos ~= nil then
+				-- Row 229: camera sweeps from the pad side/rear into the chase spot.
+				local padPos = launchPadPos :: Vector3
+				local sweepEase = FlightFeel.launchEase(launchElapsed)
+				local startPos = padPos + Vector3.new(9, 4.5, -8)
+				local startLook = padPos + Vector3.new(0, 2.0, -14)
+				camPos = startPos:Lerp(chasePos, sweepEase)
+				camLook = startLook:Lerp(chaseLook, sweepEase)
+			end
+
+			-- Item 138: 3s pre-race Grid Flyover pan across the lined-up grid.
+			if latestRaceCountdown > 0 then
+				local fly = RaceDepth.gridFlyoverOffset(
+					latestRaceCountdown,
+					balance.RACES.COUNTDOWN_SECONDS,
+					math.max(11, latestGridSpanStuds)
+				)
+				camPos = frameRocketPos + Vector3.new(fly.x, 7 + fly.y, 27)
+				camLook = frameRocketPos + Vector3.new(0, 1, -8)
+			end
+
+			-- FP4 row 224: 6.5 deg camera banking paired with the rig roll.
+			local bankRad = FlightFeel.cameraBankRad(smoothedSteerX)
+			local camCF = CFrame.lookAt(camPos, camLook) * CFrame.Angles(0, 0, bankRad)
+			cam.CameraType = Enum.CameraType.Scriptable
+			cam.CFrame = camCF
+
+			-- FP4 row 232: debris within 14 studs of the lens fades out so
+			-- chunks never slam across the sightline.
+			if now - lensDebrisBuiltAt >= 0.25 or lensDebrisCourse ~= activeCourseIndex then
+				lensDebrisBuiltAt = now
+				lensDebrisCourse = activeCourseIndex
+				lensDebrisParts = table.create(16)
+				local courses = Workspace:FindFirstChild("Courses")
+				local course = if courses ~= nil
+					then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
+					else nil
+				local activeFolder = if course ~= nil
+					then course:FindFirstChild("ActiveRun")
+					else nil
+				if activeFolder ~= nil then
+					for _, seg in activeFolder:GetChildren() do
+						for _, child in seg:GetChildren() do
+							if child:IsA("BasePart") and not child.Anchored then
+								table.insert(lensDebrisParts, child)
+							end
+						end
+					end
 				end
 			end
-			return
-		end
-		if now < hitstopUntil then
-			return
-		end
-
-		-- Smoothly interpolate rocket position between 30Hz server ticks
-		local posAlpha = math.min(1, dt * 18)
-		renderRocketPos = renderRocketPos:Lerp(targetRocketPos, posAlpha)
-		-- FP4 row 229: 1.0s cinematic pad blast-off (row 243 hover-bob
-		-- rides the pad end of the blend, decaying as the rocket lifts).
-		if launchPadPos ~= nil then
-			local padPos = launchPadPos :: Vector3
-			launchElapsed = math.min(FlightFeel.LAUNCH_TAKEOFF_SECONDS, launchElapsed + dt)
-			local tEase = FlightFeel.launchEase(launchElapsed)
-			frameRocketPos = padPos:Lerp(targetRocketPos, tEase)
-				+ Vector3.new(0, FlightFeel.launchHoverBob(launchElapsed) * (1 - tEase * 0.7), 0)
-			if launchElapsed >= FlightFeel.LAUNCH_TAKEOFF_SECONDS then
-				launchPadPos = nil
-			end
-		else
-			frameRocketPos = renderRocketPos
-		end
-		renderRivalRigs(dt)
-
-		-- Smooth steering for camera lag (#2), banking (#3), and nose pitch (#43)
-		local steerAlpha = math.min(1, dt * 8)
-		local bankVisualMult = if latestBankingActive then 1.4 else 1.0
-		smoothedSteerX += (clientSteerCurve(math.clamp(rawSteerX * bankVisualMult, -1, 1)) - smoothedSteerX) * steerAlpha
-		smoothedSteerY += (clientSteerCurve(rawSteerY) - smoothedSteerY) * steerAlpha
-
-		-- Dynamic FOV (70 -> 84 on throttle, 64 on air-brake) & pull-back (v2.3 Row 136)
-		local speedNorm = FlightFeel.speedNorm(latestSpeed)
-		local targetFov = FlightFeel.targetFov(latestSpeed, effectiveBrake)
-		cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, dt * 7)
-
-		-- Spring-damped lateral camera lag (v2.3 Row 131)
-		local lagTX, lagTY = FlightFeel.lagTarget(smoothedSteerX, smoothedSteerY)
-		local lagNX, lagVX = FlightFeel.springStepAxis(cameraLagOffset.X, cameraLagVelX, lagTX, dt)
-		local lagNY, lagVY = FlightFeel.springStepAxis(cameraLagOffset.Y, cameraLagVelY, lagTY, dt)
-		cameraLagVelX = lagVX
-		cameraLagVelY = lagVY
-		cameraLagOffset = Vector3.new(lagNX, lagNY, 0)
-
-		-- Decay directional screen shake (#92)
-		-- FP5 item 37: stall buffet adds a small wing-wobble jitter near
-		-- the air-brake floor (RocketVisuals carries the nose wobble).
-		local jitter = if sputterActive then 0.28 elseif latestStallBuffet then 0.16 else 0
-		local mag = shakeMagnitude + jitter
-		if shakeMagnitude > 0.01 then
-			shakeMagnitude = math.max(0, shakeMagnitude - dt * 11)
-		end
-		local shakeVec = Vector3.new(
-			(math.random() - 0.5) * mag + shakeDir.X * shakeMagnitude * 0.45,
-			(math.random() - 0.5) * mag + shakeDir.Y * shakeMagnitude * 0.45,
-			0
-		)
-
-		-- FP4 row 216: raised dorsal chase camera (7.2 studs above the
-		-- spine, 19+ studs back, looking 45 ahead) so the sleek dorsal
-		-- silhouette, wings and nose read cleanly -- never the nozzle bore.
-		local camOff = FlightFeel.chaseCameraOffset(speedNorm, effectiveBrake)
-		local chasePos = frameRocketPos
-			+ Vector3.new(0, camOff.height, camOff.back)
-			+ cameraLagOffset
-			+ shakeVec
-		local chaseLook = frameRocketPos
-			+ Vector3.new(
-				smoothedSteerX * 5.0,
-				FlightFeel.CAMERA_LOOK_HEIGHT + smoothedSteerY * 3.0,
-				-FlightFeel.CAMERA_LOOK_AHEAD
-			)
-		local camPos = chasePos
-		local camLook = chaseLook
-		if launchPadPos ~= nil then
-			-- Row 229: camera sweeps from the pad side/rear into the chase spot.
-			local padPos = launchPadPos :: Vector3
-			local sweepEase = FlightFeel.launchEase(launchElapsed)
-			local startPos = padPos + Vector3.new(9, 4.5, -8)
-			local startLook = padPos + Vector3.new(0, 2.0, -14)
-			camPos = startPos:Lerp(chasePos, sweepEase)
-			camLook = startLook:Lerp(chaseLook, sweepEase)
-		end
-
-		-- Item 138: 3s pre-race Grid Flyover pan across the lined-up grid.
-		if latestRaceCountdown > 0 then
-			local fly = RaceDepth.gridFlyoverOffset(
-				latestRaceCountdown,
-				balance.RACES.COUNTDOWN_SECONDS,
-				math.max(11, latestGridSpanStuds)
-			)
-			camPos = frameRocketPos + Vector3.new(fly.x, 7 + fly.y, 27)
-			camLook = frameRocketPos + Vector3.new(0, 1, -8)
-		end
-
-		-- FP4 row 224: 6.5 deg camera banking paired with the rig roll.
-		local bankRad = FlightFeel.cameraBankRad(smoothedSteerX)
-		local camCF = CFrame.lookAt(camPos, camLook) * CFrame.Angles(0, 0, bankRad)
-		cam.CameraType = Enum.CameraType.Scriptable
-		cam.CFrame = camCF
-
-		-- FP4 row 232: debris within 14 studs of the lens fades out so
-		-- chunks never slam across the sightline.
-		local courses = Workspace:FindFirstChild("Courses")
-		local course = if courses ~= nil
-			then courses:FindFirstChild("Course_" .. tostring(activeCourseIndex))
-			else nil
-		local activeFolder = if course ~= nil then course:FindFirstChild("ActiveRun") else nil
-		if activeFolder ~= nil then
-			for _, desc in activeFolder:GetDescendants() do
-				if desc:IsA("BasePart") and not desc.Anchored then
+			for _, desc in lensDebrisParts do
+				if desc.Parent ~= nil then
 					local lensFade =
 						FlightFeel.debrisLensTransparency((desc.Position - camPos).Magnitude)
 					if lensFade > 0 then
@@ -499,46 +571,46 @@ function FlightController.init()
 					end
 				end
 			end
+			-- Update 3D rocket model + localized reactive boundary shimmer
+			if activeRig ~= nil then
+				local pitchRad = FlightFeel.nosePitchRad(smoothedSteerY)
+				local yawRad = FlightFeel.rocketYawRad(smoothedSteerX)
+				local rollRad = FlightFeel.rocketRollRad(smoothedSteerX)
+				RocketVisuals.update(
+					activeRig,
+					dt,
+					frameRocketPos,
+					pitchRad,
+					yawRad,
+					rollRad,
+					effectiveThrottle,
+					effectiveBrake,
+					latestHullRatio,
+					sputterActive,
+					latestSpeed,
+					camCF,
+					latestGlidingEmpty,
+					latestAblativeReady,
+					latestCoreLockWorldPos,
+					latestAfterburnerUnlocked,
+					latestFuelRatio,
+					latestInUpdraft,
+					latestGroundEffect,
+					latestStallBuffet,
+					latestThermalSurge,
+					latestVectoredUnlocked
+				)
+				RocketVisuals.updateBoundaryShimmer(
+					activeRig,
+					latestLocalX,
+					latestLocalY,
+					renderRocketPos,
+					balance.FLIGHT.CANYON_HALF_WIDTH,
+					balance.FLIGHT.CANYON_CEILING_Y
+				)
+			end
 		end
-		-- Update 3D rocket model + localized reactive boundary shimmer
-		if activeRig ~= nil then
-			local pitchRad = FlightFeel.nosePitchRad(smoothedSteerY)
-			local yawRad = FlightFeel.rocketYawRad(smoothedSteerX)
-			local rollRad = FlightFeel.rocketRollRad(smoothedSteerX)
-			RocketVisuals.update(
-				activeRig,
-				dt,
-				frameRocketPos,
-				pitchRad,
-				yawRad,
-				rollRad,
-				effectiveThrottle,
-				effectiveBrake,
-				latestHullRatio,
-				sputterActive,
-				latestSpeed,
-				camCF,
-				latestGlidingEmpty,
-				latestAblativeReady,
-				latestCoreLockWorldPos,
-				latestAfterburnerUnlocked,
-				latestFuelRatio,
-				latestInUpdraft,
-				latestGroundEffect,
-				latestStallBuffet,
-				latestThermalSurge,
-				latestVectoredUnlocked
-			)
-			RocketVisuals.updateBoundaryShimmer(
-				activeRig,
-				latestLocalX,
-				latestLocalY,
-				renderRocketPos,
-				balance.FLIGHT.CANYON_HALF_WIDTH,
-				balance.FLIGHT.CANYON_CEILING_Y
-			)
-		end
-	end)
+	)
 end
 
 function FlightController.setTouchSteer(x: number, y: number)
@@ -633,8 +705,21 @@ local function makeRivalRig(entry: { [string]: any }): any
 	if tint ~= nil then
 		plate.TextColor3 = tint :: Color3
 	end
+	-- FP5 item 270: capture the rig part list once at build time so the
+	-- near-fade toggle never rescans descendants mid-flight.
+	local modelParts: { BasePart } = table.create(16)
+	for _, desc in rig.model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			table.insert(modelParts, desc)
+		end
+	end
 	return {
 		rig = rig,
+		parts = modelParts,
+		prevTargetPos = Vector3.zero,
+		lastTargetAt = 0,
+		lastPlateText = "",
+
 		crown = crown,
 		slipstream = slipstream,
 		plate = plate,
@@ -680,6 +765,10 @@ function FlightController.updateRivalRockets(rivals: any, myDistance: number)
 				rivalRigs[uid] = state
 			end
 			local worldPos = LaneLayout.toWorld(activeCourseIndex, entry.pos)
+			if state.seen then
+				state.prevTargetPos = state.targetPos
+				state.lastTargetAt = os.clock()
+			end
 			state.targetPos = Vector3.new(worldPos[1], worldPos[2], worldPos[3])
 			if not state.seen then
 				state.renderPos = state.targetPos
@@ -697,13 +786,17 @@ function FlightController.updateRivalRockets(rivals: any, myDistance: number)
 				displayName = "@" .. displayName
 			end
 			local crownPrefix = if state.rank == 1 then "\u{1F451} " else ""
-			state.plate.Text = string.format(
+			local plateText = string.format(
 				"%s#%d %s %s",
 				crownPrefix,
 				math.max(1, state.rank),
 				displayName,
 				gapText
 			)
+			if state.lastPlateText ~= plateText then
+				state.lastPlateText = plateText
+				state.plate.Text = plateText
+			end
 		end
 	end
 end
@@ -714,7 +807,17 @@ renderRivalRigs = function(dt: number)
 	end
 	local cam = Workspace.CurrentCamera
 	for rivalUid, state in rivalRigs do
-		state.renderPos = state.renderPos:Lerp(state.targetPos, math.min(1, dt * 14))
+		-- FP5 item 256: velocity-lead extrapolation between 15 Hz updates.
+		local secondsSince = math.max(0.001, os.clock() - (state.lastTargetAt or os.clock()))
+		local prevPos = state.prevTargetPos or state.targetPos
+		local stepped = MobilePerf.rivalRenderStep(
+			{ state.renderPos.X, state.renderPos.Y, state.renderPos.Z },
+			{ state.targetPos.X, state.targetPos.Y, state.targetPos.Z },
+			{ prevPos.X, prevPos.Y, prevPos.Z },
+			secondsSince,
+			dt
+		)
+		state.renderPos = Vector3.new(stepped[1], stepped[2], stepped[3])
 		local camCF = if cam ~= nil
 			then cam.CFrame
 			else CFrame.lookAt(state.renderPos + Vector3.new(0, 5, 16), state.renderPos)
@@ -723,10 +826,9 @@ renderRivalRigs = function(dt: number)
 		if near ~= state.faded then
 			state.faded = near
 			local mod = if near then 0.55 else 0
-			for _, desc in state.rig.model:GetDescendants() do
-				if desc:IsA("BasePart") then
-					desc.LocalTransparencyModifier = mod
-				end
+			local fadeParts: { BasePart } = state.parts or {}
+			for _, desc in fadeParts do
+				desc.LocalTransparencyModifier = mod
 			end
 		end
 		RocketVisuals.update(
@@ -804,6 +906,12 @@ function FlightController.onRunStarted(
 	touchSteerY = 0
 	touchThrottle = false
 	touchAirBrake = false
+	FlightController.cleanupRunConnections()
+	MobilePerf.maidGiveTask(runMaid, function()
+		lastSentIntent = nil
+	end)
+	lastSentIntent = nil
+	lastSendAt = 0
 	kbLeft = false
 	kbRight = false
 	kbUp = false
@@ -891,6 +999,7 @@ end
 
 -- Keeps smoking wreck visible in the canyon behind Run Complete modal (#42)
 function FlightController.onRunCrashBeat(endReason: string?)
+	FlightController.cleanupRunConnections()
 	activeRunId = nil
 	sputterActive = false
 	touchSteerX = 0
@@ -910,6 +1019,7 @@ function FlightController.onRunCrashBeat(endReason: string?)
 end
 
 function FlightController.onReturnToHub()
+	FlightController.cleanupRunConnections()
 	for _, rivalState in rivalRigs do
 		RocketVisuals.destroy(rivalState.rig)
 	end

@@ -31,6 +31,7 @@ local SelfTest = require(Shared:WaitForChild("SelfTest"))
 local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local Retention = require(Shared:WaitForChild("Retention"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
@@ -3148,6 +3149,108 @@ local function checkV25RetentionLoops(): SelfTest.CheckResult
 	}
 end
 
+-- FP5 Section 11 (items 251-275): mobile perf pure rules in-engine.
+local function checkV25MobilePerf(): SelfTest.CheckResult
+	local name = "FP5 S11 mobile perf (items 251-275)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 254: quantized intent round-trip.
+	local q = MobilePerf.quantizeIntent({
+		runId = 9,
+		steerX = -1,
+		steerY = 0.5,
+		throttle = balance.FLIGHT.MAX_THROTTLE,
+		airBrake = true,
+		lowDebris = true,
+		fps = 60,
+	})
+	local decoded = MobilePerf.decodeIntent(MobilePerf.encodeIntent(q))
+	if decoded == nil or decoded.runId ~= 9 or decoded.steerX ~= -1 or not decoded.airBrake then
+		return fail("intent buffer round-trip broke")
+	end
+	if MobilePerf.decodeIntent(buffer.create(3)) ~= nil then
+		return fail("short buffer accepted")
+	end
+
+	-- Items 251/257: pool + streaming window budgets.
+	if 150 > MobilePerf.poolPrewarmTotal() then
+		return fail("segment pool pre-warm too small")
+	end
+	if not MobilePerf.streamingWithinBudget(220) then
+		return fail("streaming window over memory budget")
+	end
+
+	-- Items 255/256/268: remote kinds, rival lead, break batches.
+	if not MobilePerf.isUnreliableRemote("VisualTelemetry") then
+		return fail("visual telemetry must be unreliable")
+	end
+	if MobilePerf.isUnreliableRemote("FlightTick") then
+		return fail("own flight tick must stay reliable")
+	end
+	local stepped = MobilePerf.rivalRenderStep(
+		{ 0, 0, 0 },
+		{ 100, 0, 0 },
+		{ 90, 0, 0 },
+		0.1,
+		1 / 60
+	)
+	if 2 >= stepped[1] then
+		return fail("rival velocity lead missing")
+	end
+	if MobilePerf.makeBreakBatch({ 1, 2 }).count ~= 2 then
+		return fail("break batch count wrong")
+	end
+
+	-- Items 262/263/266: maid disconnects, text cache skips ties, light cap.
+	local maid = MobilePerf.newMaid()
+	local disconnected = 0
+	MobilePerf.maidGiveTask(maid, {
+		Disconnect = function()
+			disconnected += 1
+		end,
+	})
+	MobilePerf.maidDestroy(maid)
+	if disconnected ~= 1 or MobilePerf.maidCount(maid) ~= 0 then
+		return fail("maid did not disconnect its task")
+	end
+	local cache = MobilePerf.newTextCache()
+	if not MobilePerf.setCachedText(cache, "fuel", "42%") then
+		return fail("first text write must paint")
+	end
+	if MobilePerf.setCachedText(cache, "fuel", "42%") then
+		return fail("unchanged text must skip")
+	end
+	if
+		MobilePerf.lightPlan({ thruster = true, aura = true, explosions = 9, orbs = 9 }).total > 4
+	then
+		return fail("light plan over budget")
+	end
+
+	-- Item 275: soak verdict math (flat passes, leaking fails).
+	local flatTracker = MobilePerf.newSoakTracker()
+	for i = 1, MobilePerf.SOAK_RUNS do
+		MobilePerf.recordSoakSample(flatTracker, i, 400 + (i % 3))
+	end
+	if not MobilePerf.soakVerdict(flatTracker).ok then
+		return fail("flat soak must pass")
+	end
+	local leakTracker = MobilePerf.newSoakTracker()
+	for i = 1, MobilePerf.SOAK_RUNS do
+		MobilePerf.recordSoakSample(leakTracker, i, 400 + i * 3)
+	end
+	if MobilePerf.soakVerdict(leakTracker).ok then
+		return fail("leaking soak must fail")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "intent buffer + pool/streaming budgets + telemetry kinds + rival lead + break batch + maid + text cache + light cap + soak verdict verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -3175,6 +3278,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV25MonetizationFunnel)
 	-- FP5 Section 10 (items 226-250): retention loops.
 	SelfTest.RegisterCheck(checkV25RetentionLoops)
+	-- FP5 Section 11 (items 251-275): mobile performance/memory/network rules.
+	SelfTest.RegisterCheck(checkV25MobilePerf)
 end
 
 return DemolitionSelfTest

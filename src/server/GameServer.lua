@@ -30,6 +30,7 @@ local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local HubLayout = require(Shared:WaitForChild("HubLayout"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local Retention = require(Shared:WaitForChild("Retention"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
 local ProfileStore = require(script.Parent.Data.ProfileStore)
@@ -42,6 +43,41 @@ local GameServer = {}
 local core = GameCore.create()
 local builtCourses: { [number]: FieldBuilder.BuiltCourse } = {}
 local playersById: { [number]: Player? } = {}
+
+-- FP5 items 255/256/268: high-frequency visuals ride one unreliable
+-- remote; race break claims batch per tick into a single packet each.
+local visualTelemetryEv: UnreliableRemoteEvent? = nil
+local pendingRaceBreaks: { [number]: { any } } = {}
+local lastRivalBroadcastAt: { [number]: number } = {}
+local lastSpectateBroadcastAt: { [number]: number } = {}
+
+local function queueRaceBreak(userId: number, ev: any)
+	local q: { any } = pendingRaceBreaks[userId] or table.create(4)
+	pendingRaceBreaks[userId] = q
+	table.insert(q, ev)
+end
+
+local function flushRaceBreaksFor(userId: number)
+	local q = pendingRaceBreaks[userId]
+	if q == nil or #q == 0 then
+		return
+	end
+	pendingRaceBreaks[userId] = nil
+	local plr = playersById[userId]
+	if plr ~= nil and visualTelemetryEv ~= nil then
+		visualTelemetryEv:FireClient(plr, "RaceBreakBatch", MobilePerf.makeBreakBatch(q))
+	end
+end
+
+local function flushAllRaceBreaks()
+	local uids: { number } = table.create(4)
+	for uid in pendingRaceBreaks do
+		table.insert(uids, uid)
+	end
+	for _, uid in uids do
+		flushRaceBreaksFor(uid)
+	end
+end
 local started = false
 
 local function getUtcDate(): string
@@ -547,7 +583,7 @@ function GameServer.start()
 	local remotes = getRemotes()
 	local requestStateFn = remotes:WaitForChild("RequestState") :: RemoteFunction
 	local startRunEv = remotes:WaitForChild("StartRun") :: RemoteEvent
-	local flightIntentEv = remotes:WaitForChild("FlightIntent") :: RemoteEvent
+	local flightIntentEv = remotes:WaitForChild("FlightIntent") :: UnreliableRemoteEvent -- FP5 items 254/255
 	local reportImpactEv = remotes:WaitForChild("ReportImpact") :: RemoteEvent
 	local collectPickupEv = remotes:WaitForChild("CollectPickup") :: RemoteEvent
 	local settleRunEv = remotes:WaitForChild("SettleRun") :: RemoteEvent
@@ -557,6 +593,7 @@ function GameServer.start()
 	local redeemCodeFn = remotes:WaitForChild("RedeemCode") :: RemoteFunction
 	local spectateTargetEv = remotes:WaitForChild("SpectateTarget") :: RemoteEvent
 	local serverEvent = remotes:WaitForChild("ServerEvent") :: RemoteEvent
+	visualTelemetryEv = remotes:WaitForChild("VisualTelemetry") :: UnreliableRemoteEvent
 
 	-- Build physical 3D Social Hub (v2.3 daylight complex, Launch Pads, Podium, Archways, Race Pad, Pedestals)
 	HubBuilder.ensureSocialHub(function(plr: Player)
@@ -866,6 +903,8 @@ function GameServer.start()
 	end
 
 	Players.PlayerAdded:Connect(function(player: Player)
+		-- FP5 item 251: pre-warm the SegmentPool at client join.
+		FieldBuilder.prewarmSegmentPool()
 		task.spawn(function()
 			for _ = 1, 40 do
 				if player:GetAttribute("DataLoaded") == true then
@@ -879,6 +918,9 @@ function GameServer.start()
 
 	Players.PlayerRemoving:Connect(function(player: Player)
 		local uid = player.UserId
+		pendingRaceBreaks[uid] = nil
+		lastRivalBroadcastAt[uid] = nil
+		lastSpectateBroadcastAt[uid] = nil
 		local built = builtCourses[uid]
 		if built ~= nil then
 			built.destroyed = true
@@ -1189,7 +1231,7 @@ function GameServer.start()
 									end
 									local otherPlayer = playersById[otherUid]
 									if otherPlayer ~= nil then
-										serverEvent:FireClient(otherPlayer, "RaceClaim", claimEv)
+										queueRaceBreak(otherUid, claimEv)
 									end
 								end
 							end
@@ -1199,14 +1241,25 @@ function GameServer.start()
 			end
 			flushCallouts(serverEvent)
 		end
+		-- FP5 item 256: rival transforms ride at 15 Hz max; clients
+		-- extrapolate with velocity lead between updates.
+		if state.raceRivals ~= nil then
+			local nowRival = os.clock()
+			if MobilePerf.rivalBroadcastDue(nowRival, lastRivalBroadcastAt[player.UserId] or 0) then
+				lastRivalBroadcastAt[player.UserId] = nowRival
+			else
+				state.raceRivals = nil
+			end
+		end
+		flushAllRaceBreaks()
 		serverEvent:FireClient(player, "FlightTick", state)
 
 		-- Stream to any hub spectators watching this flyer (BRIEF §6.9)
 		for uid, other in core.sessions do
 			if other.spectatingUserId == player.UserId then
 				local specPlayer = playersById[uid]
-				if specPlayer ~= nil then
-					serverEvent:FireClient(specPlayer, "SpectateTick", {
+				if specPlayer ~= nil and visualTelemetryEv ~= nil then
+					visualTelemetryEv:FireClient(specPlayer, "SpectateTick", {
 						targetUserId = player.UserId,
 						targetName = player.Name,
 						courseIndex = if sess ~= nil then sess.courseIndex else 1,
@@ -1282,7 +1335,7 @@ function GameServer.start()
 								end
 								local otherPlayerRep = playersById[otherUidRep]
 								if otherPlayerRep ~= nil then
-									serverEvent:FireClient(otherPlayerRep, "RaceClaim", claimEvRep)
+									queueRaceBreak(otherUidRep, claimEvRep)
 								end
 							end
 						end
@@ -1991,17 +2044,24 @@ function GameServer.start()
 							end
 						end
 					end
-					serverEvent:FireClient(humanPlayer, "RaceClaim", ev)
+					queueRaceBreak(humanUid, ev)
 				end
 			end
 		end
+		flushAllRaceBreaks()
 		flushCallouts(serverEvent)
 		for uidHere, sessHere in core.sessions do
 			if sessHere.raceSpectate then
 				local specStateHere = GameCore.getRaceSpectateState(core, uidHere)
 				local specPlayerHere = playersById[uidHere]
-				if specStateHere ~= nil and specPlayerHere ~= nil then
-					serverEvent:FireClient(specPlayerHere, "RaceSpectate", specStateHere)
+				if specStateHere ~= nil and specPlayerHere ~= nil and visualTelemetryEv ~= nil then
+					local nowSpec = os.clock()
+					if
+						MobilePerf.rivalBroadcastDue(nowSpec, lastSpectateBroadcastAt[uidHere] or 0)
+					then
+						lastSpectateBroadcastAt[uidHere] = nowSpec
+						visualTelemetryEv:FireClient(specPlayerHere, "RaceSpectate", specStateHere)
+					end
 				end
 			end
 		end

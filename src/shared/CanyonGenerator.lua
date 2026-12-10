@@ -404,9 +404,9 @@ function CanyonGenerator.generateTeachingSegment(seed: number, segmentIndex: num
 	local distStart = (segmentIndex - 1) * segLen
 	local distEnd = segmentIndex * segLen
 
-	local parts: { FieldPartSpec } = {}
-	local pickups: { PickupSlotSpec } = {}
-	local updrafts: { UpdraftSpec } = {}
+	local parts: { FieldPartSpec } = table.create(8)
+	local pickups: { PickupSlotSpec } = table.create(2)
+	local updrafts: { UpdraftSpec } = table.create(2)
 
 	local prefix = string.format("teach_%d_", segmentIndex)
 
@@ -666,9 +666,9 @@ function CanyonGenerator.generateSegment(
 		}
 	end
 
-	local parts: { FieldPartSpec } = {}
-	local pickups: { PickupSlotSpec } = {}
-	local updrafts: { UpdraftSpec } = {}
+	local parts: { FieldPartSpec } = table.create(24)
+	local pickups: { PickupSlotSpec } = table.create(2)
+	local updrafts: { UpdraftSpec } = table.create(2)
 	local prefix = string.format("seg_%d_", segmentIndex)
 	local structureCount = 0
 	-- FP5 Section 4 shared authored-overlay state (items 76-100).

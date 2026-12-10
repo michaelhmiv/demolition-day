@@ -23,8 +23,21 @@ local CosmeticShop = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChi
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
 
 local EffectsController = {}
+
+-- FP5 item 261: every tween destroys itself on Completed (deferred one
+-- tick so the Completed signal finishes dispatching first).
+local function createTween(target: Instance, info: TweenInfo, goal: { [string]: any }): Tween
+	local tween = TweenService:Create(target, info, goal)
+	tween.Completed:Connect(function()
+		task.defer(function()
+			tween:Destroy()
+		end)
+	end)
+	return tween
+end
 
 local activeCourseIndex = 1
 local currentLightingKey = ""
@@ -120,6 +133,9 @@ end
 
 function EffectsController.setLowGraphicsMode(low: boolean)
 	lowGraphicsMode = low
+	local scales = MobilePerf.lowGraphicsLighting(low)
+	Lighting.EnvironmentDiffuseScale = scales.environmentDiffuseScale
+	Lighting.EnvironmentSpecularScale = scales.environmentSpecularScale
 end
 
 function EffectsController.clearGhost()
@@ -345,21 +361,21 @@ function EffectsController.spawnPopup(
 	lbl.Parent = bb
 
 	-- Upward arc: rise to the arc peak, then settle (never dead-center).
-	TweenService:Create(
+	createTween(
 		host,
 		TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{ CFrame = CFrame.new(midPos) }
 	):Play()
 	task.delay(0.41, function()
 		if host.Parent ~= nil then
-			TweenService:Create(
+			createTween(
 				host,
 				TweenInfo.new(0.41, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ CFrame = CFrame.new(endPos) }
 			):Play()
 		end
 	end)
-	TweenService:Create(
+	createTween(
 		lbl,
 		TweenInfo.new(0.82, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 		{ TextTransparency = 1, TextStrokeTransparency = 1 }
@@ -396,7 +412,7 @@ function EffectsController.spawnRefillBurst(
 			Debris:AddItem(orb, 0.34)
 			-- Row 293: 0.2s curved pull (arc midpoint) into the rocket tail.
 			local midPos = fromWorldPos:Lerp(toWorldPos, 0.5) + Vector3.new(0, 4, 0)
-			TweenService:Create(
+			createTween(
 				orb,
 				TweenInfo.new(
 					PickupJuice.MAGNET_PULL_SECONDS * 0.5,
@@ -407,7 +423,7 @@ function EffectsController.spawnRefillBurst(
 			):Play()
 			task.delay(PickupJuice.MAGNET_PULL_SECONDS * 0.5, function()
 				if orb.Parent ~= nil then
-					TweenService:Create(
+					createTween(
 						orb,
 						TweenInfo.new(
 							PickupJuice.MAGNET_PULL_SECONDS * 0.5,
@@ -535,7 +551,7 @@ local function spawnComicStarburst(
 	local burstScale = Instance.new("UIScale")
 	burstScale.Scale = 0.55
 	burstScale.Parent = burstBg
-	TweenService:Create(
+	createTween(
 		burstScale,
 		TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 		{ Scale = 1.05 }
@@ -559,12 +575,12 @@ local function spawnComicStarburst(
 
 	task.delay(PickupJuice.STARBURST_SECONDS - 0.16, function()
 		if burstBg.Parent ~= nil then
-			TweenService:Create(
+			createTween(
 				burstBg,
 				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ BackgroundTransparency = 1 }
 			):Play()
-			TweenService:Create(
+			createTween(
 				lbl,
 				TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 				{ TextTransparency = 1, TextStrokeTransparency = 1 }
@@ -668,7 +684,7 @@ function EffectsController.spawnImpactVfx(
 		ring.CFrame = CFrame.new(pos)
 		ring.Parent = Workspace
 		Debris:AddItem(ring, 0.42)
-		TweenService:Create(
+		createTween(
 			ring,
 			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
@@ -741,7 +757,7 @@ function EffectsController.spawnImpactVfx(
 		coreRing.CFrame = CFrame.new(pos)
 		coreRing.Parent = Workspace
 		Debris:AddItem(coreRing, PickupJuice.DETONATION_RING_SECONDS + 0.05)
-		TweenService:Create(
+		createTween(
 			coreRing,
 			TweenInfo.new(
 				PickupJuice.DETONATION_RING_SECONDS,
@@ -905,25 +921,21 @@ function EffectsController.setThemeLighting(themeId: string, distance: number?)
 	if horizonFar ~= nil then
 		horizonFar.Color = horizonColor
 	end
-	TweenService
-		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			ClockTime = cfg.clockTime,
-			Ambient = rgb3(cfg.ambientRgb),
-			OutdoorAmbient = rgb3(cfg.outdoorRgb),
-			FogStart = cfg.fogStart,
-			FogEnd = cfg.fogEnd,
-		})
-		:Play()
+	createTween(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		ClockTime = cfg.clockTime,
+		Ambient = rgb3(cfg.ambientRgb),
+		OutdoorAmbient = rgb3(cfg.outdoorRgb),
+		FogStart = cfg.fogStart,
+		FogEnd = cfg.fogEnd,
+	}):Play()
 	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
 	if atm ~= nil and atm:IsA("Atmosphere") then
-		TweenService
-			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-				Color = rgb3(cfg.atmosphereRgb),
-				Decay = rgb3(cfg.atmosphereDecayRgb),
-				Glare = cfg.glare,
-				Haze = cfg.haze,
-			})
-			:Play()
+		createTween(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			Color = rgb3(cfg.atmosphereRgb),
+			Decay = rgb3(cfg.atmosphereDecayRgb),
+			Glare = cfg.glare,
+			Haze = cfg.haze,
+		}):Play()
 	end
 end
 
@@ -999,14 +1011,14 @@ function EffectsController.spawnWreckStyle(localPos: { number })
 	Debris:AddItem(ring, 0.5)
 	if vis.ringMode == "implode" then
 		ring.Size = Vector3.new(26, 26, 26)
-		TweenService:Create(
+		createTween(
 			ring,
 			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 			{ Size = Vector3.new(2, 2, 2), Transparency = 1 }
 		):Play()
 	else
 		ring.Size = Vector3.new(3, 3, 3)
-		TweenService:Create(
+		createTween(
 			ring,
 			TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Size = Vector3.new(30, 30, 30), Transparency = 1 }
@@ -1103,7 +1115,7 @@ function EffectsController.spawnGiftWrapCrate(worldPos: Vector3, itemName: strin
 	end)
 	-- Falling supply-crate descent (crate + ribbon ride together).
 	local groundPos = Vector3.new(worldPos.X, math.max(3, worldPos.Y - 16), worldPos.Z)
-	TweenService:Create(
+	createTween(
 		crate,
 		TweenInfo.new(spec.crateFallSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 		{ CFrame = CFrame.new(groundPos) }
@@ -1128,26 +1140,18 @@ function EffectsController.setHubLighting()
 		return
 	end
 	currentLightingKey = key
-	TweenService
-		:Create(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-			ClockTime = cfg.clockTime,
-			Ambient = Color3.fromRGB(cfg.ambientRgb[1], cfg.ambientRgb[2], cfg.ambientRgb[3]),
-			OutdoorAmbient = Color3.fromRGB(
-				cfg.outdoorRgb[1],
-				cfg.outdoorRgb[2],
-				cfg.outdoorRgb[3]
-			),
-			FogEnd = cfg.fogEnd,
-		})
-		:Play()
+	createTween(Lighting, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		ClockTime = cfg.clockTime,
+		Ambient = Color3.fromRGB(cfg.ambientRgb[1], cfg.ambientRgb[2], cfg.ambientRgb[3]),
+		OutdoorAmbient = Color3.fromRGB(cfg.outdoorRgb[1], cfg.outdoorRgb[2], cfg.outdoorRgb[3]),
+		FogEnd = cfg.fogEnd,
+	}):Play()
 	local atm = Lighting:FindFirstChild("CanyonAtmosphere")
 	if atm ~= nil and atm:IsA("Atmosphere") then
-		TweenService
-			:Create(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-				Glare = cfg.atmosphereGlare,
-				Haze = cfg.atmosphereHaze,
-			})
-			:Play()
+		createTween(atm, TweenInfo.new(2.0, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+			Glare = cfg.atmosphereGlare,
+			Haze = cfg.atmosphereHaze,
+		}):Play()
 	end
 end
 
@@ -1245,6 +1249,12 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 			magnetTetherPart.Transparency = 1
 		end
 		local focusPos = rocketWorldPosRef or camPos
+		local bulkParts: { BasePart } = table.create(16)
+		local bulkCFs: { CFrame } = table.create(16)
+		local function queueBulk(part: BasePart, cf: CFrame)
+			table.insert(bulkParts, part)
+			table.insert(bulkCFs, cf)
+		end
 		for _, seg in activeRun:GetChildren() do
 			if seg:IsA("Folder") and string.sub(seg.Name, 1, 8) == "Segment_" then
 				local ext = seg:FindFirstChild("ExteriorScenery")
@@ -1274,14 +1284,16 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									local sinY = math.sin(yaw)
 									local offX = baseX * cosY + baseZ * sinY
 									local offZ = -baseX * sinY + baseZ * cosY
-									ePart.CFrame = CFrame.new(
-										pivotX + offX,
-										ePart.Position.Y,
-										pivotZ + offZ
-									) * CFrame.Angles(0, yaw, 0)
+									queueBulk(
+										ePart,
+										CFrame.new(pivotX + offX, ePart.Position.Y, pivotZ + offZ)
+											* CFrame.Angles(0, yaw, 0)
+									)
 								else
-									ePart.CFrame = CFrame.new(ePart.Position)
-										* CFrame.Angles(0, yaw, 0)
+									queueBulk(
+										ePart,
+										CFrame.new(ePart.Position) * CFrame.Angles(0, yaw, 0)
+									)
 								end
 							end
 							-- Row 253: pooled scenery fog-fades in like structures.
@@ -1326,8 +1338,11 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 									end
 								end
 							end
-							body.CFrame = CFrame.new(targetPos)
-								* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							queueBulk(
+								body,
+								CFrame.new(targetPos)
+									* CFrame.Angles(0, t * PickupJuice.PICKUP_SPIN_RATE, 0)
+							)
 							-- Rows 124/279: badges hide under modals, fade/shrink on
 							-- approach (gone within 18 studs, capped at 250).
 							local pickupBB = child:FindFirstChildOfClass("BillboardGui", true)
@@ -1376,7 +1391,7 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							and type(moverPhase) == "number"
 							and type(moverSpeed) == "number"
 						then
-							for _, desc in child:GetDescendants() do
+							for _, desc in child:GetChildren() do
 								if desc:IsA("BasePart") then
 									if moverKind == "wrecking_ball" then
 										local swingR = desc:GetAttribute("SwingRadius")
@@ -1393,11 +1408,14 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 												moverPhase,
 												moverSpeed
 											)
-											desc.CFrame = CFrame.new(
-												pivotX + off[1],
-												pivotY + off[2],
-												pivotZ + off[3]
-											) * CFrame.Angles(0, 0, swingAngle)
+											queueBulk(
+												desc,
+												CFrame.new(
+													pivotX + off[1],
+													pivotY + off[2],
+													pivotZ + off[3]
+												) * CFrame.Angles(0, 0, swingAngle)
+											)
 										end
 									else
 										local baseX = desc:GetAttribute("MovingPropBaseX")
@@ -1415,11 +1433,15 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 												moverRadius,
 												moverSpeed
 											)
-											desc.CFrame = CFrame.new(
-												baseX + off[1],
-												baseY + off[2],
-												baseZ + off[3]
-											) * (desc.CFrame - desc.CFrame.Position)
+											queueBulk(
+												desc,
+												CFrame.new(
+													baseX + off[1],
+													baseY + off[2],
+													baseZ + off[3]
+												)
+													* (desc.CFrame - desc.CFrame.Position)
+											)
 										end
 									end
 								end
@@ -1457,6 +1479,16 @@ function EffectsController.init(onGateShatter: (string?) -> ())
 							end
 						end
 					end
+				end
+			end
+		end
+		if #bulkParts > 0 then
+			local moved = pcall(function()
+				Workspace:BulkMoveTo(bulkParts, bulkCFs)
+			end)
+			if not moved then
+				for idx, part in bulkParts do
+					part.CFrame = bulkCFs[idx]
 				end
 			end
 		end
@@ -1500,9 +1532,9 @@ function EffectsController.checkDistanceGates(distance: number)
 						1.3
 					)
 				end
-				for _, p in gate:GetDescendants() do
+				for _, p in gate:GetChildren() do
 					if p:IsA("BasePart") then
-						TweenService:Create(
+						createTween(
 							p,
 							TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 							{ Transparency = 1 }
@@ -1659,7 +1691,7 @@ function EffectsController.spawnExplosionPush(localPos: { number })
 	ring.CFrame = CFrame.new(pos)
 	ring.Parent = Workspace
 	Debris:AddItem(ring, 0.5)
-	TweenService:Create(
+	createTween(
 		ring,
 		TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{ Size = Vector3.new(46, 46, 46), Transparency = 1 }
@@ -1707,7 +1739,7 @@ function EffectsController.spawnFinishFireworks(localPos: { number })
 				CFrame.new(center + Vector3.new((burstIdx - 3) * 7, (burstIdx % 2) * 5, 0))
 			burst.Parent = Workspace
 			Debris:AddItem(burst, 0.85)
-			TweenService:Create(
+			createTween(
 				burst,
 				TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 				{ Size = Vector3.new(13, 13, 13), Transparency = 1 }
@@ -1761,7 +1793,7 @@ function EffectsController.spawnRivalClaim(ev: { [string]: any })
 	ghost.CFrame = CFrame.new(w[1], w[2], w[3])
 	ghost.Parent = Workspace
 	Debris:AddItem(ghost, balance.RACES.GHOST_OUTLINE_SECONDS)
-	TweenService:Create(
+	createTween(
 		ghost,
 		TweenInfo.new(
 			balance.RACES.GHOST_OUTLINE_SECONDS,

@@ -259,7 +259,13 @@ return {
 			assertTrue(collected, "flying through the ring centre collects the Sky Bonus")
 			local fb = readSrc("src/server/FieldBuilder.lua")
 			contains(fb, "plan.skyBonusRing", "ring visual built from the plan")
-			contains(fb, "UpdraftInnerColumn", "updraft inner lift column built")
+			-- FP5 item 260: the stacked alpha column was replaced by exactly
+			-- two beam helices (see v25_mobile_perf.spec).
+			assertTrue(
+				string.find(fb, "UpdraftInnerColumn", 1, true) == nil,
+				"updraft alpha column removed"
+			)
+			contains(fb, "for h = 1, 2 do", "two-segment updraft helix built")
 			contains(fb, "WindRibbon_", "swirling wind helices built")
 			local gs = readSrc("src/server/GameServer.lua")
 			contains(gs, "SkyBonusCollected", "sky bonus streamed to the client")

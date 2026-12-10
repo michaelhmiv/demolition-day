@@ -23,8 +23,21 @@ local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("
 local HubLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HubLayout"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
 
 local RunHudSurface = {}
+
+-- FP5 item 261: every HUD tween destroys itself on Completed (the
+-- brake-flap loop tween is cancelled through the same path).
+local function createTween(target: Instance, info: TweenInfo, goal: { [string]: any }): Tween
+	local tween = TweenService:Create(target, info, goal)
+	tween.Completed:Connect(function()
+		task.defer(function()
+			tween:Destroy()
+		end)
+	end)
+	return tween
+end
 
 export type RunHudCallbacks = {
 	onTouchSteer: (number, number) -> (),
@@ -72,6 +85,13 @@ end
 
 function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): RunHudHandle
 	local C = UiTheme.COLORS
+	-- FP5 items 263/264: rounded-value text cache + Color3 constants
+	-- allocated once here instead of every tick.
+	local textCache = MobilePerf.newTextCache()
+	local CROSS_WHITE = Color3.fromRGB(255, 255, 255)
+	local PB_GLOW_BG = Color3.fromRGB(122, 94, 18)
+	local PB_GLOW_STROKE = Color3.fromRGB(255, 240, 170)
+	local FUEL_PULSE_ORANGE = Color3.fromRGB(255, 140, 70)
 	local topY = UiTheme.getSafeTopInset() + 6
 
 	local root = Instance.new("Frame")
@@ -1374,7 +1394,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		if active then
 			throttlePressClock = os.clock()
 		end
-		TweenService:Create(
+		createTween(
 			throttleScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Scale = if active then 0.94 else 1.0 }
@@ -1472,7 +1492,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		end
 		if active then
 			brakeFlaps.Position = UDim2.new(0.5, -22, 1, -18)
-			local flapTween = TweenService:Create(
+			local flapTween = createTween(
 				brakeFlaps,
 				TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 				{ Position = UDim2.new(0.5, -15, 1, -18) }
@@ -1480,7 +1500,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			brakeFlapTween = flapTween
 			flapTween:Play()
 		end
-		TweenService:Create(
+		createTween(
 			brakeScale,
 			TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Scale = if active then 0.94 else 1.0 }
@@ -1701,7 +1721,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		reticleFuelPop.TextTransparency = 0
 		reticleFuelPop.Visible = true
 		reticleFuelPop.Position = UDim2.new(0.5, -136, 0.44, -14)
-		TweenService:Create(
+		createTween(
 			reticleFuelPop,
 			TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Position = UDim2.new(0.5, -136, 0.44, -36), TextTransparency = 1 }
@@ -1712,7 +1732,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		reticleShieldPop.TextTransparency = 0
 		reticleShieldPop.Visible = true
 		reticleShieldPop.Position = UDim2.new(0.5, 136, 0.44, -14)
-		TweenService:Create(
+		createTween(
 			reticleShieldPop,
 			TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Position = UDim2.new(0.5, 136, 0.44, -36), TextTransparency = 1 }
@@ -1722,6 +1742,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 	-- Row 60: wipe every HUD value back to launch defaults so a fresh run can
 	-- never flash the previous run's stale meters for a frame.
 	local function resetHudForLaunch()
+		textCache = MobilePerf.newTextCache()
 		fuelFill.Size = UDim2.fromScale(1, 1)
 		fuelPctLabel.Text = "100%"
 		fuelFill.BackgroundColor3 = C.ORANGE
@@ -1806,12 +1827,12 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 		vigStroke.Transparency = 1 - peakAlpha
 		vignette.BackgroundColor3 = color
 		vignette.BackgroundTransparency = 1 - (peakAlpha * 0.25)
-		TweenService:Create(
+		createTween(
 			vigStroke,
 			TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ Transparency = 1 }
 		):Play()
-		TweenService:Create(
+		createTween(
 			vignette,
 			TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 			{ BackgroundTransparency = 1 }
@@ -1873,21 +1894,14 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				fuelDeltaLbl.Visible = true
 				showReticleFuelPop(ReticleHud.fuelPopText(amount or 6, reticleLastMaxFuel))
-				TweenService
-					:Create(
-						fuelDeltaLbl,
-						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-						{
-							Position = UDim2.new(
-								0.02,
-								8,
-								0,
-								topY + UiLayout.DELTA_POPUP_END_OFFSET
-							),
-							TextTransparency = 1,
-						}
-					)
-					:Play()
+				createTween(
+					fuelDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{
+						Position = UDim2.new(0.02, 8, 0, topY + UiLayout.DELTA_POPUP_END_OFFSET),
+						TextTransparency = 1,
+					}
+				):Play()
 			elseif kind == "shield" then
 				flashVignette(C.CYAN, 0.55, 0.25)
 				local pct = math.max(1, math.floor((amount or 7) + 0.5))
@@ -1897,21 +1911,14 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_START_OFFSET)
 				hullDeltaLbl.Visible = true
 				showReticleShieldPop()
-				TweenService
-					:Create(
-						hullDeltaLbl,
-						TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-						{
-							Position = UDim2.new(
-								0.30,
-								8,
-								0,
-								topY + UiLayout.DELTA_POPUP_END_OFFSET
-							),
-							TextTransparency = 1,
-						}
-					)
-					:Play()
+				createTween(
+					hullDeltaLbl,
+					TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{
+						Position = UDim2.new(0.30, 8, 0, topY + UiLayout.DELTA_POPUP_END_OFFSET),
+						TextTransparency = 1,
+					}
+				):Play()
 			else
 				flashVignette(C.GOLD, 0.50, 0.25)
 			end
@@ -1920,7 +1927,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			lastChainHits = 0
 			lastChainMult = 1
 			if chainBadge.Visible then
-				TweenService:Create(
+				createTween(
 					chainScale,
 					TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.In),
 					{ Scale = 0.2 }
@@ -1947,7 +1954,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			)
 			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
-			TweenService:Create(
+			createTween(
 				contractToast,
 				TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
@@ -1972,7 +1979,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			contractToast.BackgroundColor3 = Color3.fromRGB(116, 82, 12)
 			contractToast.Position = UDim2.new(0.5, 0, 0, topY + UiLayout.LANE_CONTRACT_OFFSET - 8)
 			contractToast.Visible = true
-			TweenService:Create(
+			createTween(
 				contractToast,
 				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Position = UDim2.new(0.5, 0, 0, topY + UiLayout.laneOffset("contract")) }
@@ -2019,7 +2026,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			task.delay(UiLayout.IGNITION_FADE_START_SECONDS, function()
 				local fadeSpan = UiLayout.IGNITION_TOTAL_SECONDS
 					- UiLayout.IGNITION_FADE_START_SECONDS
-				TweenService:Create(
+				createTween(
 					ignitionBanner,
 					TweenInfo.new(fadeSpan, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 					{ TextTransparency = 1 }
@@ -2318,7 +2325,10 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				math.max(1, if type(state.maxFuel) == "number" then state.maxFuel else 100)
 			local fRatio = math.clamp(fuel / maxFuel, 0, 1)
 			fuelFill.Size = UDim2.fromScale(fRatio, 1)
-			fuelPctLabel.Text = string.format("%d%%", math.floor(fRatio * 100 + 0.5))
+			local fuelPctText = string.format("%d%%", math.floor(fRatio * 100 + 0.5))
+			if MobilePerf.setCachedText(textCache, "fuelPct", fuelPctText) then
+				fuelPctLabel.Text = fuelPctText
+			end
 
 			local fuelBand = ReticleHud.fuelArcBand(fRatio)
 			local fuelPulseNow = ReticleHud.fuelArcPulse(fRatio, os.clock())
@@ -2333,8 +2343,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				fuelStroke.Color = C.ORANGE
 			else
 				fuelWarn.Visible = true
-				fuelFill.BackgroundColor3 =
-					fuelArcColor:Lerp(Color3.fromRGB(255, 140, 70), fuelPulseNow)
+				fuelFill.BackgroundColor3 = fuelArcColor:Lerp(FUEL_PULSE_ORANGE, fuelPulseNow)
 				fuelStroke.Color = C.CRIMSON
 			end
 			reticleLastMaxFuel = maxFuel
@@ -2346,7 +2355,10 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			)
 			local hRatio = math.clamp(hull / maxHull, 0, 1)
 			hullFill.Size = UDim2.fromScale(hRatio, 1)
-			hullPctLabel.Text = string.format("%d%%", math.floor(hRatio * 100 + 0.5))
+			local hullPctText = string.format("%d%%", math.floor(hRatio * 100 + 0.5))
+			if MobilePerf.setCachedText(textCache, "hullPct", hullPctText) then
+				hullPctLabel.Text = hullPctText
+			end
 			hullFill.BackgroundColor3 = if hRatio <= 0.30 then C.CRIMSON else C.CYAN
 
 			-- FP5 reticle per-tick: arcs (1/2), capacitor (3/23), chevrons
@@ -2415,7 +2427,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 					entry.frame.BackgroundColor3 = hitCol
 				end
 			end
-			local crossCol = Color3.fromRGB(255, 255, 255)
+			local crossCol = CROSS_WHITE
 			if hitmarkerIsCoreNow then
 				crossCol = hitCol
 			end
@@ -2469,7 +2481,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			)
 			shieldIconLabel.Visible = shieldState.visible
 			if shieldState.visible then
-				shieldIconLabel.Text = shieldState.text
+				if MobilePerf.setCachedText(textCache, "shieldIcon", shieldState.text) then
+					shieldIconLabel.Text = shieldState.text
+				end
 				shieldIconLabel.TextColor3 = if shieldState.ready then C.CYAN else C.CRIMSON
 			end
 			local gateMetersNow = if type(state.nextGateMeters) == "number"
@@ -2478,7 +2492,9 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local gateState = ReticleHud.nextGateState(gateMetersNow)
 			nextGateLabel.Visible = gateState.visible
 			if gateState.visible then
-				nextGateLabel.Text = gateState.text
+				if MobilePerf.setCachedText(textCache, "nextGate", gateState.text) then
+					nextGateLabel.Text = gateState.text
+				end
 			end
 
 			-- Row 121: pulsing red edge vignette on low fuel OR low hull.
@@ -2497,14 +2513,23 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			local estR = if type(state.estimatedRubble) == "number"
 				then state.estimatedRubble
 				else 0
-			scoreValue.Text = UiTheme.formatNumber(dmg)
-			rubblePill.Text = UiTheme.formatRubbleDelta(estR)
+			local scoreText = UiTheme.formatNumber(dmg)
+			if MobilePerf.setCachedText(textCache, "score", scoreText) then
+				scoreValue.Text = scoreText
+			end
+			local rubbleText = UiTheme.formatRubbleDelta(estR)
+			if MobilePerf.setCachedText(textCache, "rubble", rubbleText) then
+				rubblePill.Text = rubbleText
+			end
 
 			-- Integrated speed on Distance pill + clean speed bar on THROTTLE (v2.3 Row 112/118/119/123)
 			local dist = if type(state.distance) == "number" then state.distance else 0
 			local spd = if type(state.speed) == "number" then state.speed else 56
-			distPill.Text =
+			local distText =
 				string.format("%sm • %d m/s", UiTheme.formatNumber(dist), math.floor(spd + 0.5))
+			if MobilePerf.setCachedText(textCache, "distPill", distText) then
+				distPill.Text = distText
+			end
 			local liveScoreNow = if type(state.liveScore) == "number"
 				then state.liveScore
 				else ReticleHud.liveRunScore(dmg, dist)
@@ -2518,10 +2543,10 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 			pbWasAbove = pbAboveNow
 			local scoreStroke = scoreCard:FindFirstChildOfClass("UIStroke")
 			if pbGlowUntilClock > os.clock() then
-				scoreCard.BackgroundColor3 = Color3.fromRGB(122, 94, 18)
+				scoreCard.BackgroundColor3 = PB_GLOW_BG
 				if scoreStroke ~= nil then
 					scoreStroke.Thickness = 3.5
-					scoreStroke.Color = Color3.fromRGB(255, 240, 170)
+					scoreStroke.Color = PB_GLOW_STROKE
 				end
 			else
 				scoreCard.BackgroundColor3 = C.CARD_DARK
@@ -2663,7 +2688,7 @@ function RunHudSurface.create(parent: Instance, callbacks: RunHudCallbacks): Run
 				end
 				if cHits > lastChainHits or chain > lastChainMult then
 					chainScale.Scale = if chain >= 5 then 1.24 else 1.18
-					TweenService:Create(
+					createTween(
 						chainScale,
 						TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 						{ Scale = 1.0 }

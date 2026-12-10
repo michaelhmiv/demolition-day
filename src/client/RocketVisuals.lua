@@ -17,6 +17,7 @@ local FlightFeel = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local Landscape = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Landscape"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
+local MobilePerf = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MobilePerf"))
 
 local RocketVisuals = {}
 
@@ -105,6 +106,13 @@ local function makePart(
 	end
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
+	-- FP5 item 258: decorative MeshParts use Box collision fidelity to
+	-- minimize physics memory (complex rocket meshes take Hull below).
+	-- All current rocket parts are primitive Parts with CanCollide=false,
+	-- so this guard is a no-op until a MeshPart chassis lands.
+	if p:IsA("MeshPart") then
+		p.CollisionFidelity = Enum.CollisionFidelity.Box
+	end
 	p.Parent = parent
 	return p
 end
@@ -204,6 +212,11 @@ function RocketVisuals.buildModularChassis(
 		Enum.PartType.Cylinder
 	)
 	root:SetAttribute("BaseRotY", 90)
+	-- FP5 item 258: the fuselage is the complex rocket mesh, so a
+	-- MeshPart fuselage would take Hull fidelity (not Box).
+	if root:IsA("MeshPart") then
+		root.CollisionFidelity = Enum.CollisionFidelity.Hull
+	end
 	model.PrimaryPart = root
 
 	local function addChild(
@@ -900,7 +913,15 @@ function RocketVisuals.buildModularChassis(
 	end
 
 	-- Condemn Prestige Aura Halo (Row 141)
-	if condemnLevel > 0 then
+	-- FP5 item 266: the aura light only spawns when the shared flight
+	-- light plan (thruster + aura, cap 4) grants it a slot.
+	local chassisLightPlan = MobilePerf.lightPlan({
+		thruster = true,
+		aura = condemnLevel > 0,
+		explosions = 0,
+		orbs = 0,
+	})
+	if chassisLightPlan.aura then
 		local aura = Instance.new("PointLight")
 		aura.Color = Color3.fromRGB(252, 212, 44)
 		aura.Range = 14 + math.min(12, condemnLevel * 3)
@@ -1146,6 +1167,10 @@ function RocketVisuals.create(
 
 	-- FP4 row 217: plasma-core light so the nozzle interior glows instead
 	-- of reading as a dark drainpipe from the dorsal chase camera.
+	-- FP5 item 266: this thruster light plus the optional condemn aura
+	-- are the flight rig's whole dynamic-light budget
+	-- (MobilePerf.MAX_FLIGHT_LIGHTS = 4, see MobilePerf.lightPlan);
+	-- no other PointLights spawn on the rig.
 	local flameLight = Instance.new("PointLight")
 	flameLight.Color = Color3.fromRGB(255, 170, 70)
 	flameLight.Range = 11

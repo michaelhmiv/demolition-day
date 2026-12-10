@@ -31,6 +31,7 @@ local CanyonGenerator = require(Shared:WaitForChild("CanyonGenerator"))
 local RaceDepth = require(Shared:WaitForChild("RaceDepth"))
 local Retention = require(Shared:WaitForChild("Retention"))
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
+local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
 
 local RocketVisuals = require(script.Parent.Parent.RocketVisuals)
 local UiTheme = require(script.Parent.UiTheme)
@@ -983,7 +984,8 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	-- row thumbnails, banking trail loops, looping shatter demos) while the
 	-- drawer is open, plus drag-to-spin (row 192).
 	RunService.RenderStepped:Connect(function(dt: number)
-		if not drawerBackdrop.Visible then
+		-- FP5 item 272: shop previews only step while the drawer is open.
+		if not MobilePerf.viewportSpinActive(drawerBackdrop.Visible) then
 			return
 		end
 		-- FP5 item 198: step previews at a capped 30Hz with a hard active
