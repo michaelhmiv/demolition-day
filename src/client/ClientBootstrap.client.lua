@@ -278,6 +278,35 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			if payload.usedCorePierce == true then
 				HudController.triggerStatusStamp("CORE PIERCE!")
 			end
+			-- FP5 items 51/56: DOMINO! slam stamp + support-snap creak.
+			if out.usedDomino == true then
+				HudController.triggerStatusStamp("DOMINO!")
+			end
+			if type(out.cascadeBrokenIds) == "table" and #out.cascadeBrokenIds > 0 then
+				AudioController.playSupportCreak()
+			end
+			-- FP5 Section 3 bespoke bursts (steel sparks, water, vault gold,
+			-- ignition flames, propane push ring, crane slab drop).
+			if type(payload.hitPos) == "table" then
+				if out.steelSpark == true then
+					EffectsController.spawnSteelSpark(payload.hitPos)
+				end
+				if out.waterBurst == true then
+					EffectsController.spawnWaterBurst(payload.hitPos)
+				end
+				if out.vaultBurst == true then
+					EffectsController.spawnVaultGoldBurst(payload.hitPos)
+				end
+				if out.usedIgnition == true then
+					EffectsController.spawnIgnitionFlames(payload.hitPos)
+				end
+				if out.detonatedExplosive == true and (out.propaneChainCount or 0) > 1 then
+					EffectsController.spawnExplosionPush(payload.hitPos)
+				end
+				if out.craneLoadDropped == true then
+					EffectsController.spawnCraneDrop(payload.hitPos)
+				end
+			end
 			if type(payload.hitPos) == "table" then
 				EffectsController.spawnImpactVfx(
 					payload.hitPos,
@@ -289,6 +318,14 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 					chainMult
 				)
 			end
+		end
+	elseif kind == "BurnTick" then
+		-- FP5 item 66: rising flames + BURN +15 RBL tick popup.
+		if type(payload.pos) == "table" then
+			EffectsController.spawnBurnTick(
+				payload.pos,
+				if type(payload.rubble) == "number" then payload.rubble else 0
+			)
 		end
 	elseif kind == "PickupCollected" then
 		local pKind = tostring(payload.kind or "score")

@@ -739,14 +739,26 @@ function GameServer.start()
 				local hitDir = Vector3.new(vel[1], vel[2] + 8, vel[3])
 				if type(ev.impacts) == "table" then
 					for _, imp in ev.impacts do
+						-- FP5 item 56: cascade parts hang (support-snap) in the builder.
+						local cascadeSet: { [string]: boolean } = {}
+						if imp.outcome.cascadeBrokenIds ~= nil then
+							for _, cascadeId in imp.outcome.cascadeBrokenIds :: { string } do
+								cascadeSet[cascadeId] = true
+							end
+						end
 						for _, change in imp.outcome.crackedChanges do
 							FieldBuilder.applyCrackAndBreak(
 								built,
 								imp.segmentIndex,
 								change.partId,
 								change.crackState,
-								hitDir
+								hitDir,
+								cascadeSet[change.partId] == true
 							)
+						end
+						-- FP5 item 59: propane shockwave shoves airborne debris.
+						if imp.outcome.detonatedExplosive == true then
+							FieldBuilder.pushDebrisFromExplosion(built, imp.hitPos, 30)
 						end
 						serverEvent:FireClient(player, "ImpactResolved", {
 							outcome = imp.outcome,
@@ -806,6 +818,12 @@ function GameServer.start()
 				end
 				if type(ev.nearMiss) == "table" then
 					serverEvent:FireClient(player, "NearMiss", ev.nearMiss)
+				end
+				-- FP5 item 66: IGNITION BURN ticks behind the rocket.
+				if type(ev.burnTicks) == "table" then
+					for _, burnTick in ev.burnTicks :: { any } do
+						serverEvent:FireClient(player, "BurnTick", burnTick)
+					end
 				end
 			end
 			if type(state.raceOrbClaims) == "table" and built ~= nil then
@@ -897,13 +915,20 @@ function GameServer.start()
 		end
 		local built = builtCourses[player.UserId]
 		if built ~= nil and type(payload) == "table" and type(payload.segmentIndex) == "number" then
+			local reportCascadeSet: { [string]: boolean } = {}
+			if res.outcome.cascadeBrokenIds ~= nil then
+				for _, cascadeIdRep in res.outcome.cascadeBrokenIds :: { string } do
+					reportCascadeSet[cascadeIdRep] = true
+				end
+			end
 			for _, change in res.outcome.crackedChanges do
 				FieldBuilder.applyCrackAndBreak(
 					built,
 					math.floor(payload.segmentIndex),
 					change.partId,
 					change.crackState,
-					nil
+					nil,
+					reportCascadeSet[change.partId] == true
 				)
 			end
 		end
@@ -1390,7 +1415,8 @@ function GameServer.start()
 			local ownerSess = core.sessions[ownerUid]
 			FieldBuilder.stepProgressiveUnanchor(
 				built,
-				ownerSess ~= nil and ownerSess.lowDebrisMode == true
+				ownerSess ~= nil and ownerSess.lowDebrisMode == true,
+				dt
 			)
 		end
 		local botEvents = GameCore.tickRaceBots(core, dt, os.clock())

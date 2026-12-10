@@ -399,6 +399,15 @@ function AudioController.playLaunchBoost()
 	playOneShot(AudioController.SOUND_IDS.pickupHigh, 0.55, 1.8)
 end
 
+-- FP5 item 56: creaking-groan support-snap -- a low wood groan now and
+-- a deeper settling groan 0.12s later, synced to the slab's hang time.
+function AudioController.playSupportCreak()
+	playOneShot(AudioController.SOUND_IDS.woodImpact, 0.5, 0.5)
+	task.delay(0.12, function()
+		playOneShot(AudioController.SOUND_IDS.woodImpact, 0.45, 0.36)
+	end)
+end
+
 -- Fix Pass 4 row 25: celebratory purchase chime (bright gate chime + pickup).
 function AudioController.playPurchaseChime()
 	playOneShot(AudioController.SOUND_IDS.gateChime, 0.6, 1.45)

@@ -498,6 +498,12 @@ export type PartLike = {
 	debrisLifetime: number,
 	unanchorBatch: number,
 	coreValueMult: number?,
+	-- FP5 Section 3 authored tags mirrored from FieldPartSpec.
+	variant: string?,
+	isKeystone: boolean?,
+	floorIndex: number?,
+	structureId: string?,
+	isPreCracked: boolean?,
 }
 
 export type PickupLike = {

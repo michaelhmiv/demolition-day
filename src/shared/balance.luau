@@ -351,6 +351,41 @@ balance.FLIGHT_MECHANICS = {
 	CLUTCH_SAVE_FUEL_RATIO = 0.05, -- item 49: below 5% remaining counts as clutch
 }
 
+-- FP5 Section 3 (items 51-75): destruction physics, structural
+-- engineering and weak-point gameplay. Pure rules live in
+-- DestructionPhysics.lua; DamageModel / CanyonGenerator / RunCore /
+-- FieldBuilder and the client VFX all read these single-source values.
+balance.DESTRUCT = {
+	DOMINO_MULT = 1.25, -- item 51: falling-tower domino victim pays x1.25, zero hull
+	DOMINO_MAX_RANGE_STUDS = 28, -- item 51: adjacent-building slam reach
+	DOMINO_MIN_PRIMARY_BREAKS = 3, -- item 51: collapsing unit must lose 3+ parts first
+	KEYSTONE_MIN_STORIES = 3, -- item 52: towers this tall get keystone columns
+	SHRAPNEL_MIN_MASS_CLASS = 2.5, -- item 54: heavy Warhead builds only
+	SHRAPNEL_AHEAD_MIN_STUDS = 10, -- item 54: building ahead of the struck one...
+	SHRAPNEL_AHEAD_MAX_STUDS = 40, -- item 54: ...up to 40 studs further downrange (-Z)
+	SHRAPNEL_LATERAL_MAX_STUDS = 14, -- item 54: shotgun cone half-width
+	SHRAPNEL_HEALTH_RATIO = 0.66, -- item 54: pre-crack to the 66% crack state
+	GLASS_SHARD_MIN = 6, -- item 55: triangular shards per shattered glass panel
+	GLASS_SHARD_MAX = 8,
+	SUPPORT_SNAP_DELAY_SECONDS = 0.12, -- item 56: upper slabs hang 0.12s before dropping
+	CASCADE_EXPLOSIVE_STEP_DELAY = 0.09, -- item 58: rapid BOOM-BOOM-BOOM stagger
+	PROPANE_CHAIN_RANGE_STUDS = 30, -- item 58: barrel-to-barrel chain reach (25 stud spacing)
+	PROPANE_LINE_SPACING_STUDS = 25, -- item 58: scaffold propane line spacing
+	PROPANE_LINE_COUNT = 3, -- item 58: barrels per chain-reaction line
+	VAULT_MIN_SPEED = 110, -- item 62: Bank Vault shell cracks at/above this speed...
+	VAULT_MIN_MASS_CLASS = 3.0, -- item 62: ...or under a Ram-weight Warhead
+	VAULT_GOLD_BONUS_DAMAGE = 200, -- item 62: gleaming gold-bar core burst inside
+	BILLBOARD_HULL_MULT = 0.25, -- item 63: rooftop billboard frames are near-free to shatter
+	IGNITION_TICK_SECONDS = 1.0, -- item 66: BURN ticks at +1s/+2s across the 2s burn
+	IGNITION_DURATION_SECONDS = 2.0, -- item 66: DoT burns for 2 seconds
+	IGNITION_TICK_RUBBLE = 15, -- item 66: BURN +15 RBL per tick
+	IMPACT_COOLDOWN_SECONDS = 0.3, -- item 68: per-structure hull-charge cooldown
+	STRUCTURE_CLEARED_FRACTION = 0.75, -- item 74: >=75% of one building's mass in a pass
+	STRUCTURE_CLEARED_BONUS_RUBBLE = 150, -- item 74: clean Structure Cleared! bonus
+	DEBRIS_MAX_RESTITUTION = 0.25, -- item 73: debris thuds, never bounces like rubber
+	DEBRIS_ANGULAR_DRAG = 1.8, -- item 72: exponential angular-drag coefficient (1/s)
+}
+
 balance.EMERGENCY_REFUEL = {
 	MAX_PER_RUN = 1, -- BRIEF §6.6 hard cap
 	FUEL_RESTORE_FRACTION = 0.55,

@@ -1220,6 +1220,164 @@ end
 
 -- FP4 row 64: a rival smashed this part first -- client shatter burst plus a
 -- floating CLAIMED BY tag; the server already opened the hitbox in your run.
+-- FP5 item 67: violent spark shower when a low-Warhead rocket rings
+-- off a steel girder instead of phasing through.
+function EffectsController.spawnSteelSpark(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local host = makeFxHost(Vector3.new(w[1], w[2], w[3]), 0.5)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 180)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 140, 36)),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 0.08),
+	})
+	pe.Lifetime = NumberRange.new(0.18, 0.42)
+	pe.Speed = NumberRange.new(30, 58)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 1
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(42, lowGraphicsMode))
+end
+
+-- FP5 item 61: pressurized water-tower burst -- a cool translucent blue
+-- splash cloud washing down over the stilts.
+function EffectsController.spawnWaterBurst(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local host = makeFxHost(pos, 0.9)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new(Color3.fromRGB(125, 211, 252))
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.3),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.4),
+		NumberSequenceKeypoint.new(1, 3.2),
+	})
+	pe.Lifetime = NumberRange.new(0.5, 0.95)
+	pe.Speed = NumberRange.new(12, 30)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 0.4
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(48, lowGraphicsMode))
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		"SPLASH!",
+		Color3.fromRGB(125, 211, 252),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 62: bank-vault gold-bar burst spilling out of the steel shell.
+function EffectsController.spawnVaultGoldBurst(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local host = makeFxHost(pos, 0.8)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new(Color3.fromRGB(252, 212, 44))
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.8),
+		NumberSequenceKeypoint.new(1, 0.25),
+	})
+	pe.Lifetime = NumberRange.new(0.4, 0.85)
+	pe.Speed = NumberRange.new(14, 34)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.LightEmission = 0.9
+	pe.Enabled = false
+	pe.Parent = host
+	pe:Emit(PickupJuice.particleCount(44, lowGraphicsMode))
+	spawnComicStarburst(
+		pos + Vector3.new(0, 3, 0),
+		"GOLD BURST!",
+		Color3.fromRGB(252, 212, 44),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
+-- FP5 item 66: ignited wood burns with rising flames for ~2 seconds.
+function EffectsController.spawnIgnitionFlames(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local host = makeFxHost(Vector3.new(w[1], w[2], w[3]), 2.0)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 190, 60)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(239, 68, 20)),
+	})
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.6),
+		NumberSequenceKeypoint.new(1, 0.4),
+	})
+	pe.Lifetime = NumberRange.new(0.45, 0.9)
+	pe.Speed = NumberRange.new(6, 13)
+	pe.EmissionDirection = Enum.NormalId.Top
+	pe.SpreadAngle = Vector2.new(35, 35)
+	pe.Rate = 26
+	pe.Enabled = true
+	pe.Parent = host
+end
+
+-- FP5 item 66: one BURN tick -- a flame puff plus the +15 RBL popup.
+function EffectsController.spawnBurnTick(localPos: { number }, rubble: number)
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	EffectsController.spawnIgnitionFlames(localPos)
+	EffectsController.spawnPopup(
+		pos,
+		"BURN +" .. tostring(math.max(0, math.floor(rubble))) .. " RBL",
+		Color3.fromRGB(255, 150, 40),
+		1.0
+	)
+end
+
+-- FP5 item 59: expanding propane shockwave ring (the server-side debris
+-- push in FieldBuilder carries the physics; this is the readable cue).
+function EffectsController.spawnExplosionPush(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	local ring = Instance.new("Part")
+	ring.Name = "PropanePushRing"
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Shape = Enum.PartType.Ball
+	ring.Material = Enum.Material.Neon
+	ring.Color = Color3.fromRGB(255, 140, 36)
+	ring.Transparency = 0.55
+	ring.Size = Vector3.new(3, 3, 3)
+	ring.CFrame = CFrame.new(pos)
+	ring.Parent = Workspace
+	Debris:AddItem(ring, 0.5)
+	TweenService:Create(
+		ring,
+		TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Size = Vector3.new(46, 46, 46), Transparency = 1 }
+	):Play()
+end
+
+-- FP5 item 64: crane slab drop starburst (zero-hull collapse cue).
+function EffectsController.spawnCraneDrop(localPos: { number })
+	local w = LaneLayout.toWorld(activeCourseIndex, localPos)
+	local pos = Vector3.new(w[1], w[2], w[3])
+	spawnComicStarburst(
+		pos + Vector3.new(0, 4, 0),
+		"SLAB DROP!",
+		Color3.fromRGB(250, 204, 21),
+		Color3.fromRGB(255, 255, 255)
+	)
+end
+
 function EffectsController.spawnRivalClaim(ev: { [string]: any })
 	if type(ev.pos) ~= "table" then
 		return

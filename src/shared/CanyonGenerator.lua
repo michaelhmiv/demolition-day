@@ -26,6 +26,7 @@
 
 local balance = require("./balance")
 local DamageModel = require("./DamageModel")
+local DestructionPhysics = require("./DestructionPhysics")
 local Landscape = require("./Landscape")
 local PickupJuice = require("./PickupJuice")
 
@@ -196,7 +197,12 @@ local function makePart(
 	isCore: boolean,
 	supportedBy: { string },
 	batch: number,
-	coreValueMult: number?
+	coreValueMult: number?,
+	-- FP5 Section 3 authored tags (items 52/53/58/61-65/69).
+	variant: string?,
+	isKeystone: boolean?,
+	floorIndex: number?,
+	structureId: string?
 ): FieldPartSpec
 	local mat = balance.MATERIALS[materialId] or balance.MATERIALS.wood
 	local volScale = math.clamp((size[1] * size[2] * size[3]) / 160, 0.65, 2.2)
@@ -224,6 +230,10 @@ local function makePart(
 		debrisLifetime = balance.PHYSICS.DEBRIS_LIFETIME_SECONDS,
 		unanchorBatch = batch,
 		coreValueMult = coreValueMult,
+		variant = variant,
+		isKeystone = isKeystone == true,
+		floorIndex = floorIndex,
+		structureId = structureId,
 	}
 end
 
@@ -498,20 +508,29 @@ function CanyonGenerator.generateSegment(
 			local slab = string.format("%ss%d_slab", u, s)
 			local deps: { string } = if s == 1 then {} else { prevSupL, prevSupR }
 
+			-- FP5 items 52/53: ground-floor columns are thicker and heavier
+			-- (glass bases upgrade to wood); upper stories step down to
+			-- lighter Wood/Glass so striking high pays differently.
+			local supportMat = DestructionPhysics.floorMaterialFor(matId, s)
+			local supW = DestructionPhysics.floorSupportWidth(s, 2.6)
+			local isKeystone = DestructionPhysics.isKeystoneStory(stories, s)
 			table.insert(
 				parts,
 				makePart(
 					supL,
 					"support",
-					matId,
+					supportMat,
 					{ cx - w * 0.45, yMid, cz },
-					{ 2.6, storyH, 2.8 },
+					{ supW, storyH, supW + 0.2 },
 					true,
 					s == 1,
 					false,
 					deps,
 					s,
-					nil
+					nil,
+					nil,
+					isKeystone,
+					s
 				)
 			)
 			table.insert(
@@ -519,15 +538,18 @@ function CanyonGenerator.generateSegment(
 				makePart(
 					supR,
 					"support",
-					matId,
+					supportMat,
 					{ cx + w * 0.45, yMid, cz },
-					{ 2.6, storyH, 2.8 },
+					{ supW, storyH, supW + 0.2 },
 					true,
 					s == 1,
 					false,
 					deps,
 					s,
-					nil
+					nil,
+					nil,
+					isKeystone,
+					s
 				)
 			)
 			local facadeMat = if themeId == "downtown" or s >= 2 then "glass" else matId
@@ -544,7 +566,10 @@ function CanyonGenerator.generateSegment(
 					false,
 					{ supL, supR },
 					s,
-					nil
+					nil,
+					nil,
+					false,
+					s
 				)
 			)
 			table.insert(
@@ -568,14 +593,46 @@ function CanyonGenerator.generateSegment(
 			topRoof = slab
 		end
 
+		-- FP5 item 63: Rooftop Billboard Frame high on Downtown roofs --
+		-- thin glass that shatters cleanly for high-altitude chains.
+		if themeId == "downtown" and not hasCore and stories >= 3 then
+			table.insert(
+				parts,
+				makePart(
+					u .. "billboardframe",
+					"wall",
+					"glass",
+					{ cx, stories * storyH + 4.6, cz },
+					{ 12, 6, 0.8 },
+					false,
+					false,
+					false,
+					{ topRoof },
+					stories + 1,
+					nil,
+					"billboard_frame",
+					false,
+					stories
+				)
+			)
+		end
+
 		if hasCore then
 			local topY = stories * storyH + 5.8
+			-- FP5 item 62: alternate Downtown cores are armored Bank
+			-- Vaults (steel shell hiding a gold-bar burst).
+			local coreMat = matId
+			local coreVariant: string? = nil
+			if themeId == "downtown" and unitIdx % 2 == 1 then
+				coreMat = "steel"
+				coreVariant = "bank_vault"
+			end
 			table.insert(
 				parts,
 				makePart(
 					u .. "core",
 					"core",
-					matId,
+					coreMat,
 					{ cx, math.min(safeMaxY, topY), cz },
 					{ 6.5, 6.5, 6.5 },
 					false,
@@ -583,7 +640,8 @@ function CanyonGenerator.generateSegment(
 					true,
 					{ topRoof },
 					stories + 1,
-					band.coreValueMult
+					band.coreValueMult,
+					coreVariant
 				)
 			)
 		end
@@ -745,6 +803,8 @@ function CanyonGenerator.generateSegment(
 			)
 		)
 		if isLandmark then
+			-- FP5 item 61: Pressurized Water Tower landmark core --
+			-- translucent blue tank whose burst washes out the stilts.
 			table.insert(
 				parts,
 				makePart(
@@ -758,7 +818,8 @@ function CanyonGenerator.generateSegment(
 					true,
 					{ deck },
 					2,
-					band.coreValueMult * 1.25
+					band.coreValueMult * 1.25,
+					"water_tower"
 				)
 			)
 		else
@@ -910,6 +971,8 @@ function CanyonGenerator.generateSegment(
 	local isLandmarkSeg = Landscape.isLandmarkSegment(segmentIndex, archetypeId)
 	local landmarkVariant = Landscape.landmarkVariantFor(segmentIndex)
 
+	local firstUnitX: number? = nil
+	local firstUnitZ: number? = nil
 	for i = 1, baseUnits do
 		local fracZ = (i - 0.5) / baseUnits
 		local cz = zStart - (8 + fracZ * (segLen - 16))
@@ -960,6 +1023,228 @@ function CanyonGenerator.generateSegment(
 			end
 		else
 			addMultiStoryTower(i, cx, cz, matId, CanyonGenerator.nextInt(rng, 2, 4), hasCore)
+		end
+		if firstUnitX == nil then
+			firstUnitX = cx
+			firstUnitZ = cz
+		end
+	end
+
+	-- FP5 item 58: Chain-Reaction Propane Lines on construction scaffolds --
+	-- 2-3 barrels spaced ~25 studs along the segment edge; hitting the
+	-- first cascades barrel-to-barrel down the line (DamageModel chain).
+	if themeId == "construction" or archetypeId == "scaffold_field" then
+		local lineX = if segmentIndex % 3 == 0 then 28 else -28
+		local lineStructureId = prefix .. "propane_line"
+		for barrelIdx = 1, balance.DESTRUCT.PROPANE_LINE_COUNT do
+			local bz = zStart - 14 - (barrelIdx - 1) * balance.DESTRUCT.PROPANE_LINE_SPACING_STUDS
+			if not boxPenetrates(lineX, safeMinY + 2, bz, 2.6, 2.6, 2.6) then
+				table.insert(
+					parts,
+					makePart(
+						prefix .. "propane_line_" .. tostring(barrelIdx),
+						"explosive",
+						"wood",
+						{ lineX, safeMinY + 2, bz },
+						{ 4, 4, 4 },
+						false,
+						true,
+						false,
+						{},
+						1,
+						nil,
+						"propane_line",
+						nil,
+						nil,
+						lineStructureId
+					)
+				)
+			end
+		end
+	end
+
+	-- FP5 item 64: Suspended Crane Load on construction segments -- a
+	-- single snapped cable drops the concrete slab through the building
+	-- below at zero extra hull (DamageModel crane drop).
+	local isBreatherArch: boolean = archetypeId == "breather_gap"
+	if
+		(themeId == "construction" or archetypeId == "scaffold_field")
+		and not isBreatherArch
+		and firstUnitX ~= nil
+	then
+		local craneDir = if (firstUnitX :: number) > 0 then -1 else 1
+		local craneX = (firstUnitX :: number) + craneDir * 11
+		local craneZ = firstUnitZ :: number
+		local craneStructureId = prefix .. "crane1"
+		local mastId = prefix .. "crane1_mast"
+		local jibId = prefix .. "crane1_jib"
+		local cableId = prefix .. "crane1_cable"
+		local loadId = prefix .. "crane1_load"
+		local mastFree = not boxPenetrates(craneX, 26, craneZ, 1.6, 26, 1.6)
+		local jibFree = not boxPenetrates(craneX - craneDir * 5.5, 49, craneZ, 6, 1.2, 1.2)
+		local cableFree = not boxPenetrates(firstUnitX :: number, 44, craneZ, 1, 5.5, 1)
+		local loadFree = not boxPenetrates(firstUnitX :: number, 37, craneZ, 6, 2, 5)
+		if mastFree and jibFree and cableFree and loadFree then
+			table.insert(
+				parts,
+				makePart(
+					mastId,
+					"support",
+					"steel",
+					{ craneX, 26, craneZ },
+					{ 2.6, 52, 2.6 },
+					true,
+					true,
+					false,
+					{},
+					1,
+					nil,
+					nil,
+					nil,
+					nil,
+					craneStructureId
+				)
+			)
+			table.insert(
+				parts,
+				makePart(
+					jibId,
+					"support",
+					"steel",
+					{ craneX - craneDir * 5.5, 49, craneZ },
+					{ 12, 1.8, 1.8 },
+					true,
+					false,
+					false,
+					{ mastId },
+					2,
+					nil,
+					nil,
+					nil,
+					nil,
+					craneStructureId
+				)
+			)
+			table.insert(
+				parts,
+				makePart(
+					cableId,
+					"wall",
+					"steel",
+					{ firstUnitX :: number, 44, craneZ },
+					{ 1.4, 10, 1.4 },
+					false,
+					true,
+					false,
+					{ jibId },
+					3,
+					nil,
+					"crane_cable",
+					nil,
+					nil,
+					craneStructureId
+				)
+			)
+			table.insert(
+				parts,
+				makePart(
+					loadId,
+					"wall",
+					"stone",
+					{ firstUnitX :: number, 37, craneZ },
+					{ 11, 3, 9 },
+					false,
+					false,
+					false,
+					{ cableId },
+					3,
+					nil,
+					"crane_load",
+					nil,
+					nil,
+					craneStructureId
+				)
+			)
+		end
+	end
+
+	-- FP5 item 65: Shatter-Through Skybridges in Downtown -- a glass-walled
+	-- span high across the avenue; its three panels burst in one effortless
+	-- high-altitude 3-hit chain line.
+	if themeId == "downtown" and segmentIndex % 6 == 0 and archetypeId ~= "breather_gap" then
+		local bridgeZ = zStart - 34
+		local bridgeStructureId = prefix .. "skybridge"
+		local postLId = prefix .. "skybridge_postL"
+		local postRId = prefix .. "skybridge_postR"
+		local postLFree = not boxPenetrates(-31, 24, bridgeZ, 1.8, 24, 1.8)
+		local postRFree = not boxPenetrates(31, 24, bridgeZ, 1.8, 24, 1.8)
+		if postLFree then
+			table.insert(
+				parts,
+				makePart(
+					postLId,
+					"support",
+					"steel",
+					{ -31, 24, bridgeZ },
+					{ 3, 48, 3 },
+					true,
+					false,
+					false,
+					{},
+					1,
+					nil,
+					nil,
+					nil,
+					nil,
+					bridgeStructureId
+				)
+			)
+		end
+		if postRFree then
+			table.insert(
+				parts,
+				makePart(
+					postRId,
+					"support",
+					"steel",
+					{ 31, 24, bridgeZ },
+					{ 3, 48, 3 },
+					true,
+					false,
+					false,
+					{},
+					1,
+					nil,
+					nil,
+					nil,
+					nil,
+					bridgeStructureId
+				)
+			)
+		end
+		for panelIdx, panelX in { -20, 0, 20 } do
+			if postLFree and postRFree and not boxPenetrates(panelX, 60, bridgeZ, 9.5, 3.5, 1) then
+				table.insert(
+					parts,
+					makePart(
+						prefix .. "skybridge_panel" .. tostring(panelIdx),
+						"wall",
+						"glass",
+						{ panelX, 60, bridgeZ },
+						{ 19, 7, 1.6 },
+						false,
+						false,
+						false,
+						{ postLId, postRId },
+						2,
+						nil,
+						"skybridge",
+						nil,
+						nil,
+						bridgeStructureId
+					)
+				)
+			end
 		end
 	end
 
@@ -1269,6 +1554,22 @@ function CanyonGenerator.generateSegment(
 			height = 42,
 			liftPerSec = balance.FLIGHT.UPDRAFT_LIFT_PER_SEC,
 		})
+	end
+
+	-- FP5 item 69: naturally weathered Construction/Downtown ruins carry
+	-- a deterministic Pre-Cracked state (66% crack) cheap targets spot early.
+	for _, weathered in parts do
+		if
+			DestructionPhysics.isPreCrackedCandidate(
+				themeId,
+				weathered.kind,
+				weathered.materialId,
+				weathered.id,
+				segmentIndex
+			)
+		then
+			weathered.isPreCracked = true
+		end
 	end
 
 	return {

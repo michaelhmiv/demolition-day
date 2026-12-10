@@ -21,6 +21,7 @@ local LaneLayout = require(game:GetService("ReplicatedStorage").Shared.LaneLayou
 local MetaSystem = require(game:GetService("ReplicatedStorage").Shared.MetaSystem)
 local TrackSystem = require(game:GetService("ReplicatedStorage").Shared.TrackSystem)
 local PickupJuice = require(game:GetService("ReplicatedStorage").Shared.PickupJuice)
+local DestructionPhysics = require(game:GetService("ReplicatedStorage").Shared.DestructionPhysics)
 
 type SegmentPlan = CanyonGenerator.SegmentPlan
 type FieldPartSpec = DamageModel.FieldPartSpec
@@ -37,6 +38,10 @@ local exteriorPool: { [string]: { Part } } = {}
 export type UnanchorEntry = {
 	part: BasePart,
 	knockback: Vector3,
+	-- FP5 item 56: support-snap hang (os.clock deadline before waking).
+	delayUntil: number?,
+	-- FP5 item 75: deterministic collapse spin captured at break time.
+	spin: Vector3?,
 }
 
 export type BuiltCourse = {
@@ -49,6 +54,8 @@ export type BuiltCourse = {
 	-- FP4 row 305: GRAPHICS LOW debris cap for this course (set via intent).
 	lowDebrisMode: boolean?,
 	unanchorQueue: { UnanchorEntry },
+	-- FP5 items 59/72: live debris tracked for shockwave pushes + drag.
+	activeDebris: { BasePart }?,
 	destroyed: boolean,
 }
 
@@ -249,6 +256,7 @@ function FieldBuilder.createCourseContainer(
 		pickupsByKey = {},
 		awakeCount = 0,
 		unanchorQueue = {},
+		activeDebris = {},
 		destroyed = false,
 	}
 end
@@ -1259,6 +1267,10 @@ local function addStructureTrim(
 	end
 end
 
+-- Forward declaration: the overlay builder is defined below applyCrackAndBreak's
+-- neighbours; pre-cracked ruins (item 69) call it at build time.
+local applyCrackSurfaceOverlay: (BasePart, number) -> ()
+
 function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	if built.destroyed or built.segmentFolders[plan.segmentIndex] ~= nil then
 		return
@@ -1268,6 +1280,7 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 	segFolder.Name = "Segment_" .. tostring(plan.segmentIndex)
 	segFolder:SetAttribute("ThemeId", plan.themeId)
 	segFolder:SetAttribute("ArchetypeId", plan.archetypeId)
+	segFolder:SetAttribute("Seed", plan.seed)
 	segFolder.Parent = built.folder
 	built.segmentFolders[plan.segmentIndex] = segFolder
 
@@ -1477,18 +1490,29 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 				coreVariant = Landscape.landmarkVariantFor(plan.segmentIndex)
 			end
 			local coreKind = plan.segmentIndex % 4
-			if coreVariant == "water_tower" or coreVariant == "refinery_tank_farm" then
+			if
+				spec.variant == "water_tower"
+				or coreVariant == "water_tower"
+				or coreVariant == "refinery_tank_farm"
+			then
 				coreKind = 0
 			elseif coreVariant == "suspension_bridge" then
 				coreKind = 2
-			elseif coreVariant ~= "" then
+			elseif spec.variant == "bank_vault" or coreVariant ~= "" then
 				coreKind = 1
 			end
 			if coreKind == 0 then
 				-- Water Tower on stilts
 				part.Shape = Enum.PartType.Cylinder
-				part.Color = Color3.fromRGB(224, 58, 58)
-				part.Material = Enum.Material.SmoothPlastic
+				if spec.variant == "water_tower" then
+					-- FP5 item 61: pressurized tank reads as translucent blue.
+					part.Color = Color3.fromRGB(125, 211, 252)
+					part.Material = Enum.Material.Glass
+					part.Transparency = 0.35
+				else
+					part.Color = Color3.fromRGB(224, 58, 58)
+					part.Material = Enum.Material.SmoothPlastic
+				end
 				part.CFrame = CFrame.new(worldPos[1], worldPos[2], worldPos[3])
 					* CFrame.Angles(0, 0, math.rad(90))
 				for _, sx in { -1, 1 } do
@@ -1566,6 +1590,23 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 						Enum.Material.Metal,
 						segFolder
 					)
+				end
+				if spec.variant == "bank_vault" then
+					-- FP5 item 62: gleaming gold-bar stacks behind the shell.
+					for barIdx = 1, 3 do
+						makeDecorPart(
+							spec.id .. "_GoldBar" .. tostring(barIdx),
+							Vector3.new(2.6, 1.1, 0.8),
+							CFrame.new(
+								worldPos[1] + (barIdx - 2) * 2.2,
+								worldPos[2] - spec.size[2] * 0.28,
+								worldPos[3] + spec.size[3] * 0.5 + 0.45
+							),
+							Color3.fromRGB(252, 212, 44),
+							Enum.Material.Metal,
+							segFolder
+						)
+					end
 				end
 				if coreVariant == "clocktower" then
 					local clockFace = makeDecorPart(
@@ -1718,11 +1759,85 @@ function FieldBuilder.buildSegment(built: BuiltCourse, plan: SegmentPlan)
 
 		part:SetAttribute("MaterialId", spec.materialId)
 		part:SetAttribute("PartKind", spec.kind)
-		part:SetAttribute("Health", spec.maxHealth)
+		part:SetAttribute(
+			"Health",
+			if spec.isPreCracked == true
+				then math.max(1, math.floor(spec.maxHealth * 0.66))
+				else spec.maxHealth
+		)
 		part:SetAttribute("MaxHealth", spec.maxHealth)
-		part:SetAttribute("CrackState", 0)
+		part:SetAttribute("CrackState", if spec.isPreCracked == true then 1 else 0)
 		part:SetAttribute("SegmentIndex", plan.segmentIndex)
 		part.Parent = segFolder
+
+		-- FP5 Section 3 authored variant visuals (items 52/61-65/69).
+		part:SetAttribute("Variant", spec.variant or "")
+		if spec.isKeystone == true then
+			-- Item 52: keystone columns are unmistakable yellow truss.
+			part:SetAttribute("IsKeystone", true)
+			part.Color = Color3.fromRGB(250, 204, 21)
+			part.Material = Enum.Material.Neon
+			for _, trussAng in { 35, -35 } do
+				makeDecorPart(
+					spec.id .. "_KeystoneTruss" .. tostring(trussAng),
+					Vector3.new(0.7, spec.size[2] * 0.92, 0.7),
+					part.CFrame
+						* CFrame.new(0, 0, spec.size[3] * 0.5 + 0.45)
+						* CFrame.Angles(0, 0, math.rad(trussAng)),
+					Color3.fromRGB(250, 204, 21),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.isPreCracked == true then
+			-- Item 69: weathered ruins show the 66% crack state from spawn.
+			applyCrackSurfaceOverlay(part, 1)
+		end
+		if spec.variant == "billboard_frame" then
+			-- Item 63: neon-edged rooftop frame reads as a fragile target.
+			for _, edgeSide in { -1, 1 } do
+				makeDecorPart(
+					spec.id .. "_FrameEdge" .. tostring(edgeSide),
+					Vector3.new(0.6, spec.size[2], 0.6),
+					part.CFrame * CFrame.new(edgeSide * spec.size[1] * 0.5, 0, spec.size[3] * 0.5),
+					Color3.fromRGB(56, 189, 248),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.variant == "skybridge" then
+			-- Item 65: glass skybridge panels get bright neon rails.
+			for _, railY in { -1, 1 } do
+				makeDecorPart(
+					spec.id .. "_SkyRail" .. tostring(railY),
+					Vector3.new(spec.size[1], 0.5, 0.5),
+					part.CFrame
+						* CFrame.new(0, railY * spec.size[2] * 0.5, spec.size[3] * 0.5 + 0.2),
+					Color3.fromRGB(56, 189, 248),
+					Enum.Material.Neon,
+					segFolder
+				)
+			end
+		end
+		if spec.variant == "crane_load" then
+			-- Item 64: hazard-striped concrete slab on the crane cable.
+			makeDecorPart(
+				spec.id .. "_LoadStripe",
+				Vector3.new(spec.size[1] * 0.96, 0.8, spec.size[3] + 0.3),
+				part.CFrame * CFrame.new(0, spec.size[2] * 0.5, 0),
+				Color3.fromRGB(250, 204, 21),
+				Enum.Material.Neon,
+				segFolder
+			)
+		end
+		if spec.variant == "crane_cable" then
+			-- Item 64: the single snap target glows amber over the slab.
+			part.Color = Color3.fromRGB(255, 140, 36)
+			part.Material = Enum.Material.Neon
+		end
+
 		addStructureTrim(segFolder, built.courseIndex, plan, spec)
 
 		local key = string.format("%d:%s", plan.segmentIndex, spec.id)
@@ -2315,7 +2430,7 @@ function FieldBuilder.despawnPassedSegments(built: BuiltCourse, minKeepSegment: 
 end
 
 -- Stylized material-specific fracture overlays at 66% (crackState=1) and 33% (crackState=2) (v2.3 Row 151)
-local function applyCrackSurfaceOverlay(part: BasePart, crackState: number)
+applyCrackSurfaceOverlay = function(part: BasePart, crackState: number)
 	local matId = tostring(part:GetAttribute("MaterialId") or "stone")
 	-- Row 286: spiderweb glass / splintered wood / stone-steel fissures.
 	part:SetAttribute("CrackStyle", PickupJuice.crackStyle(matId, crackState))
@@ -2436,7 +2551,9 @@ function FieldBuilder.applyCrackAndBreak(
 	segmentIndex: number,
 	partId: string,
 	crackState: number,
-	hitDir: Vector3?
+	hitDir: Vector3?,
+	-- FP5 item 56: cascade parts hang 0.12s (support-snap) before dropping.
+	isCascade: boolean?
 )
 	if built.destroyed then
 		return
@@ -2456,25 +2573,162 @@ function FieldBuilder.applyCrackAndBreak(
 		local dir = if hitDir ~= nil and hitDir.Magnitude > 0.01
 			then hitDir.Unit
 			else Vector3.new(0, 0.35, -1).Unit
+		local host: Instance? = part.Parent
+		-- FP5 item 75: collapse spread is a pure function of the shared
+		-- segment seed, so race trailers see the leader's exact gap.
+		local seedNum = 0
+		local folderSeed = built.folder:GetAttribute("Seed")
+		if type(folderSeed) == "number" then
+			seedNum = folderSeed
+		end
+		if host ~= nil then
+			local hostSeed = host:GetAttribute("Seed")
+			if type(hostSeed) == "number" then
+				seedNum = hostSeed
+			end
+		end
+		local delayUntil = if isCascade == true
+			then os.clock() + balance.DESTRUCT.SUPPORT_SNAP_DELAY_SECONDS
+			else nil
+		local function queueDebris(debrisPart: BasePart, knockback: Vector3, spin: Vector3)
+			-- Item 70: broken parts join Debris immediately -- they can
+			-- never block the rocket's forward hitbox again.
+			debrisPart.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			debrisPart:SetAttribute("IsDebris", true)
+			table.insert(built.unanchorQueue, {
+				part = debrisPart,
+				knockback = knockback,
+				delayUntil = delayUntil,
+				spin = spin,
+			})
+		end
+		local function spinOf(spread: DestructionPhysics.CollapseSpread): Vector3
+			return Vector3.new(spread.spinX, spread.spinY, spread.spinZ)
+		end
 
 		if matId == "glass" then
-			-- Blast glass shards outward while staying under awake budget (#12, #19)
+			-- FP5 item 55: 6-8 clean triangular WedgePart shards burst out
+			-- (queued through unanchor so the awake budget still applies).
+			local shardCount = DestructionPhysics.glassShardCount(part.Size.X, part.Size.Y)
+			local layout = DestructionPhysics.glassShardLayout(shardCount)
 			part.CanCollide = false
 			part.CanQuery = false
 			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
 			Debris:AddItem(part, 0.15)
+			for shardIdx, shard in layout do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_shard" .. tostring(shardIdx)
+				)
+				local wedge = Instance.new("WedgePart")
+				wedge.Name = part.Name .. "_Shard" .. tostring(shardIdx)
+				wedge.Size = Vector3.new(
+					math.max(1.6, part.Size.X * 0.22),
+					math.max(1.2, part.Size.Y * 0.22),
+					0.5
+				)
+				wedge.CFrame = part.CFrame
+					* CFrame.new(shard.dx * part.Size.X, shard.dy * part.Size.Y, 0)
+					* CFrame.Angles(0, 0, math.rad(shard.angleDeg))
+				wedge.Color = part.Color
+				wedge.Material = part.Material
+				wedge.Transparency = 0.25
+				wedge.Anchored = true
+				wedge.CanCollide = true
+				wedge:SetAttribute("MaterialId", "glass")
+				wedge.Parent = host
+				queueDebris(
+					wedge,
+					dir * 34 + Vector3.new(spread.x * 22, 10 + spread.y * 14, spread.z * 22),
+					spinOf(spread)
+				)
+			end
+			built.partsByKey[key] = nil
+		elseif matId == "wood" then
+			-- FP5 item 57: wood splinters into long grain planks spinning
+			-- outward along deterministic directional layout angles.
+			part.CanCollide = false
+			part.CanQuery = false
+			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			Debris:AddItem(part, 0.15)
+			for plankIdx, plank in DestructionPhysics.splinterLayout(partId) do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_plank" .. tostring(plankIdx)
+				)
+				local splinter = Instance.new("Part")
+				splinter.Name = part.Name .. "_Splinter" .. tostring(plankIdx)
+				splinter.Size =
+					Vector3.new(0.7, math.max(3, part.Size.Y * 0.45 * plank.lengthFrac + 2), 0.7)
+				splinter.CFrame = part.CFrame
+					* CFrame.new(spread.x * part.Size.X * 0.3, spread.y * part.Size.Y * 0.3, 0)
+					* CFrame.Angles(0, 0, math.rad(plank.angleDeg))
+				splinter.Color = part.Color
+				splinter.Material = part.Material
+				splinter.Anchored = true
+				splinter.CanCollide = true
+				splinter:SetAttribute("MaterialId", "wood")
+				splinter.Parent = host
+				queueDebris(
+					splinter,
+					dir * 36 + Vector3.new(spread.x * 26, 10 + spread.y * 16, spread.z * 20),
+					Vector3.new(plank.spin, spread.spinY, spread.spinZ)
+				)
+			end
+			built.partsByKey[key] = nil
+		elseif matId == "stone" then
+			-- FP5 item 57: stone breaks into chunky polygonal rubble wedges.
+			part.CanCollide = false
+			part.CanQuery = false
+			part.Transparency = 1
+			part.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
+			Debris:AddItem(part, 0.15)
+			for chunkIdx = 1, DestructionPhysics.rubbleChunkCount("stone") do
+				local spread = DestructionPhysics.collapseSpread(
+					seedNum,
+					segmentIndex,
+					partId .. "_chunk" .. tostring(chunkIdx)
+				)
+				local chunk = Instance.new("WedgePart")
+				chunk.Name = part.Name .. "_Chunk" .. tostring(chunkIdx)
+				chunk.Size = Vector3.new(
+					math.max(1.8, part.Size.X * 0.24),
+					math.max(1.6, part.Size.Y * 0.24),
+					math.max(1.6, part.Size.Z * 0.3)
+				)
+				chunk.CFrame = part.CFrame
+					* CFrame.new(spread.x * part.Size.X * 0.32, spread.y * part.Size.Y * 0.32, 0)
+					* CFrame.Angles(
+						math.rad(spread.spinX * 3),
+						math.rad(spread.angleDeg),
+						math.rad(spread.spinZ * 3)
+					)
+				chunk.Color = part.Color
+				chunk.Material = part.Material
+				chunk.Anchored = true
+				chunk.CanCollide = true
+				chunk:SetAttribute("MaterialId", "stone")
+				chunk.Parent = host
+				queueDebris(
+					chunk,
+					dir * 38 + Vector3.new(spread.x * 24, 8 + spread.y * 12, spread.z * 18),
+					spinOf(spread)
+				)
+			end
 			built.partsByKey[key] = nil
 		else
-			-- Unanchor and blast struck wood/stone/steel/roof planks outward (#12, #14, #19)
-			local spread = Vector3.new(
-				(math.random() - 0.5) * 28,
-				12 + math.random() * 14,
-				(math.random() - 0.5) * 18
+			-- Unanchor the whole struck part (steel/roof/props), bursting
+			-- outward with the deterministic seed spread (item 75).
+			local spread = DestructionPhysics.collapseSpread(seedNum, segmentIndex, partId)
+			queueDebris(
+				part,
+				dir * 42 + Vector3.new(spread.x * 28, 12 + spread.y * 14, spread.z * 18),
+				spinOf(spread)
 			)
-			table.insert(built.unanchorQueue, {
-				part = part,
-				knockback = dir * 42 + spread,
-			})
 			built.partsByKey[key] = nil
 		end
 	end
@@ -2486,7 +2740,12 @@ function FieldBuilder.setLowDebrisMode(built: BuiltCourse, low: boolean)
 	built.lowDebrisMode = low
 end
 
-function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode: boolean?): number
+function FieldBuilder.stepProgressiveUnanchor(
+	built: BuiltCourse,
+	lowDebrisMode: boolean?,
+	-- FP5 item 72: heartbeat dt driving angular drag on live debris.
+	dtSeconds: number?
+): number
 	if built.destroyed then
 		return 0
 	end
@@ -2498,20 +2757,60 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode:
 	local life = balance.PHYSICS.DEBRIS_LIFETIME_SECONDS
 	local woken = 0
 
+	-- FP5 item 72: angular drag settles tumbling debris (planks rest on
+	-- the road instead of jittering); prunes destroyed debris pointers.
+	local dragDt = math.clamp(if dtSeconds ~= nil then dtSeconds :: number else 1 / 60, 0, 0.25)
+	if built.activeDebris ~= nil then
+		local liveDebris = built.activeDebris :: { BasePart }
+		for debrisIdx = #liveDebris, 1, -1 do
+			local debrisPart = liveDebris[debrisIdx]
+			if debrisPart.Parent == nil then
+				table.remove(liveDebris, debrisIdx)
+			else
+				local av = debrisPart.AssemblyAngularVelocity
+				local dragged =
+					DestructionPhysics.draggedAngularVelocity({ av.X, av.Y, av.Z }, dragDt)
+				debrisPart.AssemblyAngularVelocity = Vector3.new(dragged[1], dragged[2], dragged[3])
+			end
+		end
+	end
+
 	while woken < batch and #built.unanchorQueue > 0 and built.awakeCount < budget do
 		local entry = table.remove(built.unanchorQueue, 1)
+		-- FP5 item 56: support-snap hang -- cascade slabs wait 0.12s
+		-- (creaking) before they are allowed to drop.
+		if entry ~= nil and entry.delayUntil ~= nil and entry.delayUntil > os.clock() then
+			table.insert(built.unanchorQueue, 1, entry)
+			break
+		end
 		if entry ~= nil and entry.part.Parent ~= nil then
 			local p = entry.part
 			p.CollisionGroup = balance.COLLISION_GROUPS.DEBRIS
 			p:SetAttribute("IsDebris", true)
 			p.Anchored = false
 			p.AssemblyLinearVelocity = entry.knockback
-			p.AssemblyAngularVelocity = Vector3.new(
-				(math.random() - 0.5) * 14,
-				(math.random() - 0.5) * 14,
-				(math.random() - 0.5) * 14
+			-- FP5 item 73: debris restitution capped at 0.25 (stone thuds).
+			local debrisMat = tostring(p:GetAttribute("MaterialId") or "stone")
+			p.CustomPhysicalProperties = PhysicalProperties.new(
+				0.7,
+				0.35,
+				DestructionPhysics.debrisRestitution(debrisMat),
+				1,
+				1
 			)
+			-- FP5 item 75: deterministic spin (seeded at break time).
+			local spinVec = entry.spin
+			if spinVec == nil then
+				local fallbackSpread = DestructionPhysics.collapseSpread(0, 0, p.Name)
+				spinVec =
+					Vector3.new(fallbackSpread.spinX, fallbackSpread.spinY, fallbackSpread.spinZ)
+			end
+			p.AssemblyAngularVelocity = spinVec :: Vector3
 			built.awakeCount += 1
+			if built.activeDebris == nil then
+				built.activeDebris = {}
+			end
+			table.insert(built.activeDebris :: { BasePart }, p)
 			woken += 1
 			Debris:AddItem(p, life)
 			-- Row 301: shrink smoothly to ~0 over the final 0.4s of 2s life.
@@ -2536,6 +2835,36 @@ function FieldBuilder.stepProgressiveUnanchor(built: BuiltCourse, lowDebrisMode:
 		end
 	end
 	return woken
+end
+
+-- FP5 item 59: a propane shockwave shoves nearby airborne debris
+-- outward (distance-falloff) for cinematic blast readability.
+function FieldBuilder.pushDebrisFromExplosion(
+	built: BuiltCourse,
+	localPos: { number },
+	power: number
+)
+	if built.destroyed or built.activeDebris == nil then
+		return
+	end
+	local center = LaneLayout.toWorld(built.courseIndex, localPos)
+	for _, debrisPart in built.activeDebris :: { BasePart } do
+		if debrisPart.Parent ~= nil then
+			local dx = debrisPart.Position.X - center[1]
+			local dy = debrisPart.Position.Y - center[2]
+			local dz = debrisPart.Position.Z - center[3]
+			local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if dist < 70 then
+				local scaledPower = power * (1 - dist / 70)
+				local push = DestructionPhysics.debrisPushVelocity(
+					center,
+					{ debrisPart.Position.X, debrisPart.Position.Y, debrisPart.Position.Z },
+					scaledPower
+				)
+				debrisPart.AssemblyLinearVelocity += Vector3.new(push[1], push[2], push[3])
+			end
+		end
+	end
 end
 
 -- Builds a visually morphing rocket Model on a hub pad (BRIEF §6.7, #98)

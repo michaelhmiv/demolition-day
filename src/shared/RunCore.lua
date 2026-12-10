@@ -14,6 +14,7 @@ local CanyonGenerator = require("./CanyonGenerator")
 local DamageModel = require("./DamageModel")
 local FlightFeel = require("./FlightFeel")
 local FlightMechanics = require("./FlightMechanics")
+local DestructionPhysics = require("./DestructionPhysics")
 local HitDetection = require("./HitDetection")
 local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
@@ -77,6 +78,11 @@ export type RunSummary = {
 	reignitions: number?,
 	doubleBanks: number?,
 	tripleBanks: number?,
+	-- FP5 Section 3 counters (optional for hand-built summaries).
+	dominoes: number?,
+	keystoneCollapses: number?,
+	structuresCleared: number?,
+	burnTicks: number?,
 }
 
 export type StepImpactEvent = {
@@ -128,6 +134,19 @@ export type StepNearMissEvent = {
 	chargeBonus: number,
 }
 
+export type StepBurnTickEvent = {
+	pos: { number },
+	rubble: number,
+}
+
+export type BurnState = {
+	partId: string,
+	segmentIndex: number,
+	pos: { number },
+	expiresAt: number,
+	lastTickAt: number,
+}
+
 export type StepEvents = {
 	impacts: { StepImpactEvent },
 	pickups: { StepPickupEvent },
@@ -141,6 +160,8 @@ export type StepEvents = {
 	launchBoost: boolean?,
 	updraftSlingshot: boolean?,
 	nearMiss: StepNearMissEvent?,
+	-- FP5 item 66: IGNITION DoT ticks fired this step.
+	burnTicks: { StepBurnTickEvent }?,
 }
 
 export type RunState = {
@@ -218,6 +239,12 @@ export type RunState = {
 	reignitions: number,
 	doubleBanks: number,
 	tripleBanks: number,
+	-- FP5 Section 3 state (items 51/52/66/74).
+	burns: { BurnState },
+	burnTicks: number,
+	dominoes: number,
+	keystoneCollapses: number,
+	structuresCleared: number,
 	lastPickupClutchSave: boolean,
 	lastPickupReignition: boolean,
 	-- Scoring & telemetry accumulators
@@ -400,6 +427,11 @@ function RunCore.createRun(
 		reignitions = 0,
 		doubleBanks = 0,
 		tripleBanks = 0,
+		burns = {},
+		burnTicks = 0,
+		dominoes = 0,
+		keystoneCollapses = 0,
+		structuresCleared = 0,
 		lastPickupClutchSave = false,
 		lastPickupReignition = false,
 		damageDealt = 0,
@@ -578,6 +610,7 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		updraftEntered = false,
 		chainDropped = false,
 		skyBonus = nil,
+		burnTicks = {},
 	}
 
 	local f = balance.FLIGHT
@@ -605,6 +638,35 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 	end
 
 	run.elapsed += safeDt
+
+	-- FP5 item 66: IGNITION burns behind the rocket tick BURN +15 RBL
+	-- at +1s/+2s across the 2s burn; each tick extends the chain briefly.
+	if #run.burns > 0 then
+		local keptBurns: { BurnState } = {}
+		for _, burn in run.burns do
+			if not (run.elapsed > burn.expiresAt) then
+				if DestructionPhysics.burnTickDue(run.elapsed, burn.expiresAt, burn.lastTickAt) then
+					burn.lastTickAt = run.elapsed
+					run.burnTicks += 1
+					run.bankedScorePickups += balance.DESTRUCT.IGNITION_TICK_RUBBLE
+					if run.chainHits > 0 then
+						run.lastHitTime = math.min(
+							run.elapsed,
+							run.lastHitTime + balance.DESTRUCT.IGNITION_TICK_SECONDS
+						)
+					end
+					if run.stepEvents.burnTicks ~= nil then
+						table.insert(run.stepEvents.burnTicks, {
+							pos = burn.pos,
+							rubble = balance.DESTRUCT.IGNITION_TICK_RUBBLE,
+						})
+					end
+				end
+				table.insert(keptBurns, burn)
+			end
+		end
+		run.burns = keptBurns
+	end
 
 	-- Expire Destruction Chain on empty air past window (BRIEF §6.5, #95)
 	if
@@ -1221,7 +1283,8 @@ function RunCore.reportImpact(
 		isRicochetHit,
 		run.distance,
 		angleClass,
-		run.speed
+		run.speed,
+		run.elapsed
 	)
 
 	if outcome.appliedDamage > 0 then
@@ -1344,6 +1407,45 @@ function RunCore.reportImpact(
 			* run.stats.shieldPotencyMult
 			* depotsCount
 		run.integrity = math.min(run.maxIntegrity, run.integrity + shieldGain)
+	end
+
+	-- FP5 Section 3 tallies: domino slams, keystone collapses, the
+	-- Structure Cleared! bonus bank, and IGNITION burn starts.
+	if outcome.usedDomino == true then
+		run.dominoes += 1
+	end
+	if outcome.usedKeystoneCollapse == true then
+		run.keystoneCollapses += 1
+	end
+	local clearedBonus = outcome.structureClearedBonusRubble or 0
+	if clearedBonus > 0 then
+		run.bankedScorePickups += clearedBonus
+		run.structuresCleared += math.max(1, outcome.structureClearedCount or 1)
+	end
+	local ignitedWoodBroke = false
+	if outcome.usedIgnition == true then
+		for _, brokenId in outcome.newlyBrokenIds do
+			if brokenId == partId then
+				ignitedWoodBroke = true
+			end
+		end
+	end
+	local ignitedKind = partState.spec.kind
+	local structuralKind = ignitedKind == "wall"
+		or ignitedKind == "support"
+		or ignitedKind == "roof"
+	if ignitedWoodBroke and structuralKind and #run.burns == 0 then
+		table.insert(run.burns, {
+			partId = partId,
+			segmentIndex = segmentIndex,
+			pos = {
+				partState.spec.position[1],
+				partState.spec.position[2],
+				partState.spec.position[3],
+			},
+			expiresAt = run.elapsed + balance.DESTRUCT.IGNITION_DURATION_SECONDS,
+			lastTickAt = run.elapsed,
+		})
 	end
 
 	local structPayout =
@@ -1563,6 +1665,10 @@ function RunCore.settleRun(
 		reignitions = run.reignitions,
 		doubleBanks = run.doubleBanks,
 		tripleBanks = run.tripleBanks,
+		dominoes = run.dominoes,
+		keystoneCollapses = run.keystoneCollapses,
+		structuresCleared = run.structuresCleared,
+		burnTicks = run.burnTicks,
 	}
 end
 
