@@ -645,7 +645,7 @@ return {
 			local desc = balance.LAUNCH.EXPERIENCE_DESCRIPTION
 			C(desc, "🚀", "rocket emoji bullet")
 			C(desc, "🏆", "trophy emoji bullet")
-			C(desc, "Join Railside Studio for +10% Rubble!", "group callout verbatim")
+			C(desc, "Railside Studio members: +10% Rubble!", "group callout verbatim")
 			C(desc, "LAUNCH", "launch code listed")
 			C(desc, "ROCKET", "rocket code listed")
 			C(desc, "DEMOLISH", "demolish code listed")

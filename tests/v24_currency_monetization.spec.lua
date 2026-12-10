@@ -305,10 +305,11 @@ return {
 	{
 		name = "FP4 rows 13/17/18: no invented product IDs, Frenzy explains + stacks",
 		run = function()
-			-- Row 13 (b): every catalog ID stays 0 until Michael creates real
-			-- Creator Hub items. The fix must never invent IDs.
+			-- Row 13 (b) CLOSED 2026-12-10: all 56 Creator Hub items were
+			-- created via Open Cloud and their real IDs filled in. Every
+			-- catalog ID must now be a real (positive) Roblox ID.
 			for id, item in balance.MONETIZATION do
-				assert(item.productId == 0, "productId must stay 0 pending Creator Hub: " .. id)
+				assert(item.productId > 0, "productId must be a real Creator Hub ID: " .. id)
 				assert(item.grantsPower == false, "zero-power catalog: " .. id)
 			end
 			assert(Monetization.verifyNoPowerCatalog(), "catalog grants zero power")

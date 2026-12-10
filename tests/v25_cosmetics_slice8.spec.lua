@@ -96,7 +96,7 @@ return {
 			end
 			for slot, _ in CosmeticShop.PRICE_BANDS do
 				for _, item in CosmeticShop.cosmeticsInSlot(slot) do
-					E(item.productId, 0, "placeholder " .. item.id)
+					T(item.productId > 0, "real productId " .. item.id)
 					E(item.grantsPower, false, "zero power " .. item.id)
 					T(CosmeticShop.priceInSweetSpot(item), "sweet spot " .. item.id)
 				end
