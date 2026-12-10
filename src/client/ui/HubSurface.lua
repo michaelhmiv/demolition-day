@@ -157,7 +157,7 @@ function HubSurface.create(parent: Instance, callbacks: HubCallbacks): HubHandle
 	-- Elements register in chromeTargets as they are created;
 	-- layoutChrome (re)applies the rects at build end and on viewport
 	-- changes.
-	local chromeTargets: { [string]: GuiObject } = {}
+	local chromeTargets: { [string]: GuiObject? } = {}
 	local railLayoutRef: UIGridLayout? = nil
 	local tickerSharedNow = false
 
