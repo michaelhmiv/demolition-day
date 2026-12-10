@@ -403,8 +403,16 @@ function HudController.init()
 		end
 	end)
 
+	-- FP5 item 294: HAPTICS ON/OFF for every motor pulse.
+	makeSettingToggle("HapticsToggle", 7, "HAPTICS: ON", function(btn)
+		local nextVal = not FlightController.getHapticsEnabled()
+		FlightController.setHapticsEnabled(nextVal)
+		btn.Text = if nextVal then "HAPTICS: ON" else "HAPTICS: OFF"
+		btn.BackgroundColor3 = if nextVal then C.CYAN_DARK else C.CARD_ROW
+	end)
+
 	-- v2.3 Row 124: Abort Run button (visible only during active flight)
-	local abortBtn = makeSettingToggle("AbortRunButton", 7, "ABORT RUN → HUB", function()
+	local abortBtn = makeSettingToggle("AbortRunButton", 8, "ABORT RUN → HUB", function()
 		setSettingsOpen(false)
 		if onAbortRunCb ~= nil then
 			onAbortRunCb()
@@ -631,6 +639,13 @@ function HudController.init()
 					onOdometerTickCb()
 				end
 			end)
+		end,
+		-- FP5 item 287: Tier Unlock chord + light tab-switch click.
+		onTierUnlock = function()
+			AudioController.playTierUnlockChord()
+		end,
+		onTabSwitch = function()
+			AudioController.playTabClick()
 		end,
 		-- FP4 row 174: SPECIALIZATION CORE selector (one active core/loadout).
 		onSelectSpecialization = function(specializationId: string)

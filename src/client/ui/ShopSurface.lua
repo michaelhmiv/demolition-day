@@ -61,6 +61,9 @@ export type ShopCallbacks = {
 	onRespecTracks: (() -> ())?,
 	onLaunchFromGarage: (() -> ())?,
 	onTestFlight: (() -> ())?, -- FP5 item 111: 1-tap Garage TEST FLIGHT
+	-- FP5 item 287: tier-unlock chord + tab-switch click hooks.
+	onTierUnlock: (() -> ())?,
+	onTabSwitch: (() -> ())?,
 	onNeedMoreRubble: (() -> ())?,
 	onClose: () -> (),
 	onNotice: (string) -> (),
@@ -1026,6 +1029,8 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 	tabsBar.Parent = rightCol
 
 	local tabButtons: { [string]: TextButton } = {}
+	-- FP5 item 287: per-track sums at last refresh (tier-crossing detector).
+	local prevTierSums: { [string]: number } = {}
 	local refreshUI: () -> () = function() end
 
 	buyModeBtn.Activated:Connect(function()
@@ -1054,6 +1059,9 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 		btn.Activated:Connect(function()
 			selectedTrack = trackId
 			selectedLineId = nil
+			if callbacks.onTabSwitch ~= nil then
+				callbacks.onTabSwitch()
+			end
 			refreshUI()
 		end)
 		tabButtons[trackId] = btn
@@ -1731,6 +1739,25 @@ function ShopSurface.create(parent: Instance, callbacks: ShopCallbacks): ShopHan
 				end
 			end
 		end
+
+		-- FP5 item 287: fire the Tier Unlock chord only when a milestone is
+		-- crossed upward since the previous refresh (never on tab switches).
+		local prevSum = prevTierSums[selectedTrack]
+		if prevSum ~= nil and trackSum > prevSum then
+			for _, def in balance.TIER_BEHAVIORS do
+				if
+					def.trackId == selectedTrack
+					and trackSum >= def.requiredTrackLevelSum
+					and def.requiredTrackLevelSum > prevSum
+				then
+					if callbacks.onTierUnlock ~= nil then
+						callbacks.onTierUnlock()
+					end
+					break
+				end
+			end
+		end
+		prevTierSums[selectedTrack] = trackSum
 
 		if nextBehavior ~= nil then
 			local req = math.max(1, nextBehavior.requiredTrackLevelSum)

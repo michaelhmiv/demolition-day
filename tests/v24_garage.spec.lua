@@ -720,8 +720,8 @@ return {
 			local boot = readSrc("src/client/ClientBootstrap.client.lua")
 			contains(
 				boot,
-				"setBoltOnHook(AudioController.playPurchaseChime)",
-				"row 169: confirmed purchases ring the power-up chime"
+				"setBoltOnHook(AudioController.playBoltOn)",
+				"row 169 + FP5 287: confirmed purchases ring the pneumatic bolt-on (incl. power-up chime)"
 			)
 		end,
 	},

@@ -379,9 +379,9 @@ end
 -- races keep flying (with a warning) instead of opening over live throttle
 --------------------------------------------------------------------------------
 UiLayout.SETTINGS_MODAL_WIDTH = 264
-UiLayout.SETTINGS_MODAL_HEIGHT = 356
+UiLayout.SETTINGS_MODAL_HEIGHT = 402 -- FP5 item 294: +1 HAPTICS row (8 rows of 38)
 UiLayout.SETTINGS_BACKDROP_TRANSPARENCY = 0.45
-UiLayout.SETTINGS_ROW_COUNT = 7
+UiLayout.SETTINGS_ROW_COUNT = 8 -- FP5 item 294: HAPTICS toggle added
 UiLayout.SETTINGS_ROW_HEIGHT = 38
 UiLayout.SETTINGS_WARNING_HEIGHT = 16
 

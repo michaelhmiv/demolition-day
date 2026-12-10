@@ -1175,6 +1175,10 @@ function GameServer.start()
 				if type(ev.nearMiss) == "table" then
 					serverEvent:FireClient(player, "NearMiss", ev.nearMiss)
 				end
+				-- FP5 item 278: high-speed close skim fires the Doppler whoosh.
+				if type(ev.dopplerWhoosh) == "table" then
+					serverEvent:FireClient(player, "DopplerWhoosh", ev.dopplerWhoosh)
+				end
 				-- FP5 item 66: IGNITION BURN ticks behind the rocket.
 				if type(ev.burnTicks) == "table" then
 					for _, burnTick in ev.burnTicks :: { any } do

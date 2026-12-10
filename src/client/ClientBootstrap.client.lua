@@ -19,6 +19,7 @@ local FlightController = require(script.Parent.FlightController)
 local HudController = require(script.Parent.HudController)
 local UiTheme = require(script.Parent.ui.UiTheme)
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
+local AudioDesign = require(Shared:WaitForChild("AudioDesign"))
 
 local ContentProvider = game:GetService("ContentProvider")
 local requestStateFn = Remotes:WaitForChild("RequestState") :: RemoteFunction
@@ -34,13 +35,19 @@ local raceSpectateRunId: number? = nil
 local lastRaceDistance = 0
 -- FP5 item 130: Blitz heartbeat sting throttle (once per second + stamp).
 local lastBlitzHeartbeatWhole = -1
+-- FP5 Section 12: previous-tick trackers for crossing/transition cues.
+local prevHullRatio = 1
+local prevAirBrakeActive = false
+local prevOverheatedRemaining = 0
+local prevCapacitorRatio = 1
+local prevInUpdraft = false
 
 AudioController.init()
 FlightController.init()
 HudController.init()
-HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playOdometerTick)
+HudController.setAudioHooks(AudioController.toggleMusicMute, AudioController.playRubbleCascadeTick)
 -- FP4 row 169: Garage bolt-on purchases ring the power-up purchase chime.
-HudController.setBoltOnHook(AudioController.playPurchaseChime)
+HudController.setBoltOnHook(AudioController.playBoltOn)
 -- Row 116: SFX toggle is separate from MUSIC; row 112: press-bounce click SFX.
 HudController.setSfxHook(AudioController.toggleSfxMute)
 UiTheme.setButtonClickHook(AudioController.playUiClick)
@@ -58,6 +65,16 @@ task.spawn(function()
 		table.insert(ids, id)
 	end
 	local unique = MobilePerf.dedupeAssetIds(ids)
+	-- Item 300: every shipped SoundId is a Roblox built-in or it never preloads.
+	local soundAudit = AudioController.auditSoundIds()
+	if not soundAudit.ok then
+		warn(
+			string.format(
+				"[demolition-day] non-builtin SoundIds: %s",
+				table.concat(soundAudit.violations, ", ")
+			)
+		)
+	end
 	pcall(function()
 		ContentProvider:PreloadAsync(unique)
 	end)
@@ -92,7 +109,7 @@ HudController.setAbortRunHook(function()
 	end
 end)
 EffectsController.init(function(gateLabel: string?)
-	AudioController.playGateShatter()
+	AudioController.playGateStinger(gateLabel)
 	if type(gateLabel) == "string" and gateLabel ~= "" then
 		HudController.showGateToast(gateLabel)
 	end
@@ -132,6 +149,7 @@ local function handleRunEnded(payload: any)
 	FlightController.onRunCrashBeat(
 		if type(payload.endReason) == "string" then payload.endReason else ""
 	)
+	AudioController.playCrashBoom()
 	if wasRace then
 		raceSpectateRunId = finishedId
 		-- Item 130: sprint finish-arch fireworks at your own finish line.
@@ -226,6 +244,11 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		activeRunIsCotD = payload.isCotD == true
 		activeRunIsRace = payload.isRace == true
 		lastBlitzHeartbeatWhole = -1
+		prevHullRatio = 1
+		prevAirBrakeActive = false
+		prevOverheatedRemaining = 0
+		prevCapacitorRatio = 1
+		prevInUpdraft = false
 		FlightController.onRunStarted(
 			runId,
 			courseIdx,
@@ -250,6 +273,8 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 		if type(payload.equippedAudioFX) == "string" and payload.equippedAudioFX ~= "" then
 			AudioController.playCosmeticPreview(payload.equippedAudioFX)
 		end
+		AudioController.playLaunchIgnition()
+		AudioController.playHubPadLaunch(FlightController.getRocketWorldPosition())
 		lastChainMult = 1
 		EffectsController.onRunStarted(courseIdx)
 		if type(payload.ghostWaypoints) == "table" and #payload.ghostWaypoints >= 2 then
@@ -316,12 +341,51 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			AudioController.playChainLevelUp(tickChain)
 		end
 		lastChainMult = tickChain
+		-- FP5 Section 12 tick cues: low-hull alarm (288), air-brake hiss /
+		-- steam vent / capacitor-ready (283/284), updraft loop (296).
+		if type(payload.integrity) == "number" and type(payload.maxIntegrity) == "number" then
+			local hullRatio =
+				math.clamp(payload.integrity / math.max(1, payload.maxIntegrity), 0, 1)
+			if AudioDesign.lowHullCrossed(prevHullRatio, hullRatio) then
+				AudioController.playLowHullAlarm()
+			end
+			prevHullRatio = hullRatio
+		end
+		local brakeNow = payload.airBrakeActive == true
+		if brakeNow and not prevAirBrakeActive then
+			AudioController.playAirBrakeHiss()
+		end
+		prevAirBrakeActive = brakeNow
+		local overheatedNow = if type(payload.airBrakeOverheatedRemaining) == "number"
+			then payload.airBrakeOverheatedRemaining
+			else 0
+		if overheatedNow > 0 and 0 >= prevOverheatedRemaining then
+			AudioController.playSteamVentBeep()
+		end
+		prevOverheatedRemaining = overheatedNow
+		if type(payload.airBrakeChargeRatio) == "number" then
+			if
+				AudioDesign.capacitorReadyCrossed(prevCapacitorRatio, payload.airBrakeChargeRatio)
+			then
+				AudioController.playCapacitorReady()
+			end
+			prevCapacitorRatio = payload.airBrakeChargeRatio
+		end
+		local updraftNow = payload.inUpdraft == true
+		if updraftNow ~= prevInUpdraft then
+			AudioController.setUpdraftLoop(updraftNow)
+			prevInUpdraft = updraftNow
+		end
 		AudioController.updateFlight(
 			if type(payload.speed) == "number" then payload.speed else 56,
 			payload.airBrakeActive == true,
 			payload.sputterActive == true,
 			if type(payload.chainMultiplier) == "number" then payload.chainMultiplier else 1,
-			FlightController.getEffectiveThrottle()
+			FlightController.getEffectiveThrottle(),
+			if type(payload.distance) == "number" then payload.distance else 0,
+			if type(payload.raceBlitzSecondsLeft) == "number"
+				then payload.raceBlitzSecondsLeft
+				else nil
 		)
 		if type(payload.themeId) == "string" then
 			-- FP4 rows 252/254: theme + distance drive the lighting tween
@@ -380,7 +444,16 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 				if type(payload.normal) == "table" then payload.normal else nil,
 				out
 			)
-			AudioController.playImpact(matId, chainMult, isExplosive, isCore)
+			AudioController.playImpact(
+				matId,
+				chainMult,
+				isExplosive,
+				isCore,
+				if type(out.impulse) == "number" then out.impulse else nil
+			)
+			if isRicochet and (matId == "stone" or matId == "steel") then
+				AudioController.playRicochetClang()
+			end
 			if type(out.hullCost) == "number" and out.hullCost > 0.5 then
 				HudController.triggerDamageFlash()
 			end
@@ -469,6 +542,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			AudioController.playClutchSave()
 			HudController.triggerStatusStamp("CLUTCH SAVE!")
 		end
+		AudioController.playMagnetZip(pKind)
 		AudioController.playPickup(pKind)
 		HudController.triggerPickupFlash(pKind, applied)
 		if type(payload.pos) == "table" then
@@ -501,8 +575,14 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	elseif kind == "UpdraftSlingshot" then
 		HudController.triggerStatusStamp("SLINGSHOT!")
 	elseif kind == "NearMiss" then
+		FlightController.onNearMissGraze()
 		HudController.triggerStatusStamp("CLOSE SHAVE!")
+	elseif kind == "DopplerWhoosh" then
+		AudioController.playDopplerWhoosh(
+			if type(payload.speed) == "number" then payload.speed else nil
+		)
 	elseif kind == "ChainDropped" then
+		AudioController.playChainPowerDown()
 		HudController.triggerChainDrop()
 	elseif kind == "ContractToast" then
 		if type(payload.label) == "string" then
@@ -572,6 +652,7 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 			string.format("THANKED BY @%s! +%d RBL", thanker, thankAmount)
 		)
 	elseif kind == "RunSettled" then
+		AudioController.resetRubbleCascade()
 		EffectsController.setHubLighting()
 		EffectsController.setRocketPosition(nil)
 		EffectsController.clearGhost()
@@ -622,6 +703,9 @@ serverEvent.OnClientEvent:Connect(function(kind: string, payload: any)
 	elseif kind == "OpenCodes" then
 		HudController.openCodesDrawer()
 	elseif kind == "ServerCallout" and type(payload.message) == "string" then
+		if payload.kind == "frenzy_activated" or payload.kind == "coop_frenzy" then
+			AudioController.playFrenzyFanfare()
+		end
 		HudController.showServerCallout(payload.message)
 	elseif kind == "ActionRejected" and type(payload.reason) == "string" then
 		HudController.showServerCallout(

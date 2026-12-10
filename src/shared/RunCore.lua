@@ -20,6 +20,7 @@ local PickupJuice = require("./PickupJuice")
 local TrackSystem = require("./TrackSystem")
 local LiveEvents = require("./LiveEvents")
 local MobilePerf = require("./MobilePerf")
+local AudioDesign = require("./AudioDesign")
 
 type RocketStats = TrackSystem.RocketStats
 type SegmentPlan = CanyonGenerator.SegmentPlan
@@ -151,6 +152,14 @@ export type StepNearMissEvent = {
 	chargeBonus: number,
 }
 
+export type StepDopplerEvent = {
+	segmentIndex: number,
+	partId: string,
+	pos: { number },
+	speed: number,
+	gapStuds: number,
+}
+
 export type StepBurnTickEvent = {
 	pos: { number },
 	rubble: number,
@@ -177,6 +186,8 @@ export type StepEvents = {
 	launchBoost: boolean?,
 	updraftSlingshot: boolean?,
 	nearMiss: StepNearMissEvent?,
+	-- FP5 item 278: close high-speed skim past a tower/bridge.
+	dopplerWhoosh: StepDopplerEvent?,
 	-- FP5 item 66: IGNITION DoT ticks fired this step.
 	burnTicks: { StepBurnTickEvent }?,
 	-- FP5 item 105: Ablative Plating recharged this step.
@@ -253,6 +264,7 @@ export type RunState = {
 	stallBuffetActive: boolean,
 	diveMomentumActive: boolean,
 	nearMissAwarded: { [string]: boolean },
+	dopplerAwarded: { [string]: boolean },
 	nearMisses: number,
 	clutchSaves: number,
 	reignitions: number,
@@ -466,6 +478,7 @@ function RunCore.createRun(
 		stallBuffetActive = false,
 		diveMomentumActive = false,
 		nearMissAwarded = {},
+		dopplerAwarded = {},
 		nearMisses = 0,
 		clutchSaves = 0,
 		reignitions = 0,
@@ -1192,6 +1205,62 @@ function RunCore.step(run: RunState, dt: number, intent: FlightIntent): boolean
 		end
 	end
 
+	-- FP5 item 278: Doppler whoosh-by. Skimming close past a tall Downtown
+	-- tower or an overhead skybridge at 120+ m/s fires one whoosh per part.
+	if
+		run.speed >= AudioDesign.DOPPLER_MIN_SPEED
+		and not run.ended
+		and run.stepEvents.dopplerWhoosh == nil
+	then
+		if run.dopplerAwarded == nil then
+			run.dopplerAwarded = {}
+		end
+		for checkIdx = math.max(1, segIndex - 1), segIndex + 1 do
+			local runtime = run.runtimes[checkIdx]
+			if runtime ~= nil and run.stepEvents.dopplerWhoosh == nil then
+				local themeId = CanyonGenerator.getThemeForSegment(checkIdx)
+				for _, partId in runtime.partOrder do
+					local ps = runtime.parts[partId]
+					if ps ~= nil and not ps.broken and run.stepEvents.dopplerWhoosh == nil then
+						local key = string.format("%d:%s", checkIdx, partId)
+						if run.dopplerAwarded[key] ~= true then
+							local gap = FlightMechanics.surfaceGapStuds(
+								p1,
+								ps.spec.position,
+								ps.spec.size,
+								f.ROCKET_RADIUS
+							)
+							local variant = ps.spec.variant or ""
+							local isBridge = variant == "skybridge"
+								or variant == "twin_skybridge"
+								or variant == "updraft_skybridge"
+								or string.find(ps.spec.id, "skybridge", 1, true) ~= nil
+							local isTallDowntown = themeId == "downtown"
+								and ps.spec.size[2] >= balance.AUDIO.DOPPLER_TALL_MIN_HEIGHT
+							if
+								AudioDesign.dopplerEligible(
+									run.speed,
+									gap,
+									isTallDowntown == true,
+									isBridge
+								)
+							then
+								run.dopplerAwarded[key] = true
+								run.stepEvents.dopplerWhoosh = {
+									segmentIndex = checkIdx,
+									partId = partId,
+									pos = { p1[1], p1[2], p1[3] },
+									speed = run.speed,
+									gapStuds = gap,
+								}
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
 	-- Fuel burn + 15% sputter flag (BRIEF §6.6, #50)
 	local burn = RunCore.computeFuelBurnPerSec(
 		stats,
@@ -1536,6 +1605,8 @@ function RunCore.reportImpact(
 			)
 	end
 
+	-- FP5 item 279: surface the authoritative impulse for the sub-bass layer.
+	outcome.impulse = rawImpulse
 	run.damageDealt += outcome.effectiveScoreDamage
 	local impactBandId = balance.getDistanceBand(run.distance).id
 	run.damageDealtByBand[impactBandId] = (run.damageDealtByBand[impactBandId] or 0)

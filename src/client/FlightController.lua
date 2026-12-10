@@ -20,6 +20,7 @@ local FlightMechanics =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FlightMechanics"))
 local UiLayout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("UiLayout"))
 local PickupJuice = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PickupJuice"))
+local AudioDesign = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("AudioDesign"))
 local ReticleHud = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ReticleHud"))
 local RaceDepth = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RaceDepth"))
 local LaunchReadiness =
@@ -108,6 +109,8 @@ local lastSendAt = 0
 -- FP5 item 254: last quantized intent packet (delta-change gate).
 local lastSentIntent: MobilePerf.QuantizedIntent? = nil
 local lastHapticRumbleAt = 0
+-- FP5 item 294: Settings HAPTICS toggle gate for every motor pulse.
+local hapticsEnabled = true
 -- FP4 row 322: FPS stress-test sampler (1s buckets, sent in intent payload).
 local fpsSampler = LaunchReadiness.newFpsSampler()
 
@@ -172,6 +175,9 @@ function FlightController.getConnectionAudit(): { [string]: number }
 end
 
 local function pulseHaptic(strength: number, duration: number)
+	if not hapticsEnabled then
+		return
+	end
 	task.spawn(function()
 		pcall(function()
 			HapticService:SetMotor(Enum.UserInputType.Gamepad1, Enum.VibrationMotor.Small, strength)
@@ -179,6 +185,15 @@ local function pulseHaptic(strength: number, duration: number)
 			HapticService:SetMotor(Enum.UserInputType.Gamepad1, Enum.VibrationMotor.Small, 0)
 		end)
 	end)
+end
+
+-- FP5 item 294: HAPTICS: ON/OFF (Settings menu).
+function FlightController.setHapticsEnabled(enabled: boolean)
+	hapticsEnabled = enabled == true
+end
+
+function FlightController.getHapticsEnabled(): boolean
+	return hapticsEnabled
 end
 
 function FlightController.setInvertY(enabled: boolean)
@@ -371,10 +386,10 @@ function FlightController.init()
 				if sputterActive and (now - lastHapticRumbleAt) >= 0.42 then
 					lastHapticRumbleAt = now
 					-- Row 300: rhythmic DOUBLE pulse on the 15% sputter warning.
-					local sp1 = PickupJuice.sputterHapticPulse(1)
+					local sp1 = AudioDesign.sputterHapticPulse()
 					pulseHaptic(sp1.strength, sp1.durationSeconds)
 					task.delay(PickupJuice.SPUTTER_HAPTIC_GAP_SECONDS, function()
-						local sp2 = PickupJuice.sputterHapticPulse(2)
+						local sp2 = AudioDesign.sputterHapticPulse()
 						pulseHaptic(sp2.strength, sp2.durationSeconds)
 					end)
 				elseif effectiveThrottle > 1.1 and (now - lastHapticRumbleAt) >= 0.22 then
@@ -1183,7 +1198,7 @@ function FlightController.onImpactFeedback(
 	end
 	local boost = PickupJuice.shakeMagnitude(materialId, isCore, isExplosive == true)
 	shakeMagnitude = math.min(3.2, shakeMagnitude + boost)
-	local haptic = PickupJuice.hapticFor(materialId, isCore, isExplosive == true)
+	local haptic = AudioDesign.hapticForImpact(materialId, isCore, isExplosive == true)
 	pulseHaptic(haptic.strength, haptic.durationSeconds)
 	if hitstop > 0 and activeRig ~= nil then
 		if materialId == "stone" or materialId == "steel" then
@@ -1227,7 +1242,22 @@ function FlightController.onBoundaryGraze(normal: { number }?)
 		shakeDir = Vector3.new(nx, ny, 0)
 	end
 	shakeMagnitude = math.min(1.2, shakeMagnitude + 0.35)
-	pulseHaptic(0.3, 0.06)
+	FlightController.onNearMissGraze()
+end
+
+-- FP5 item 293: near-miss graze is a 0.20 double-tap.
+function FlightController.onNearMissGraze()
+	local pulses = AudioDesign.nearMissGrazePulses()
+	local first = pulses[1]
+	if first ~= nil then
+		pulseHaptic(first.strength, first.durationSeconds)
+	end
+	local second = pulses[2]
+	if second ~= nil then
+		task.delay(AudioDesign.GRAZE_GAP_SECONDS, function()
+			pulseHaptic(second.strength, second.durationSeconds)
+		end)
+	end
 end
 
 -- FP4 row 322: recorded FPS samples for the device stress-test protocol.

@@ -138,6 +138,8 @@ export type ImpactOutcome = {
 	structureClearedBonusRubble: number?,
 	craneLoadDropped: boolean?,
 	safeGlancePropane: boolean?,
+	-- FP5 item 279: authoritative impact impulse (set by RunCore).
+	impulse: number?,
 	steelSpark: boolean?,
 	propaneChainCount: number?,
 }

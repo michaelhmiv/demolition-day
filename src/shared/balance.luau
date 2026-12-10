@@ -292,6 +292,44 @@ balance.JUICE = {
 	SPUTTER_HAPTIC_GAP_SECONDS = 0.14, -- row 300: rhythmic double pulse
 }
 
+-- FP5 Section 12 (items 276-300): adaptive music stems, impact layering,
+-- chain/gate/UI stingers, sputter rhythm, SoundGroups, spatial rolloff
+-- and the Haptic Language. Pure rules live in AudioDesign.lua; the client
+-- AudioController / FlightController / HudController read these values.
+balance.AUDIO = {
+	MUSIC_DUCK_DB = -4.0, -- item 277: -4 dB under massive Core/Propane blasts
+	MUSIC_DUCK_SECONDS = 0.3, -- item 277: duck lasts 0.3s
+	STEM_LAYER2_VOLUME = 0.16, -- item 276: Drums/Lead stem level
+	STEM_LAYER3_VOLUME = 0.14, -- item 276: High-Energy Synth stem level
+	RACE_FINAL_STRETCH_SECONDS = 15, -- item 276: Layer 3 kicks in for the final 15s
+	DOPPLER_MIN_SPEED = 120, -- item 278: whoosh-by only at 120+ m/s
+	DOPPLER_MAX_GAP_STUDS = 14, -- item 278: close skim past the tower/bridge face
+	DOPPLER_TALL_MIN_HEIGHT = 18, -- item 278: tall Downtown tower threshold
+	PITCH_JITTER_MIN = 0.92, -- item 280: repeated-hit pitch randomization band
+	PITCH_JITTER_MAX = 1.08,
+	LOW_HULL_RATIO = 0.25, -- item 288: alarm fires once crossing below 25% hull
+	SOUND_GROUPS = { "Music", "SFX", "UI", "Ambience" }, -- item 290
+	COMPRESSOR_THRESHOLD_DB = -18, -- item 290: master SFX compressor ceiling
+	COMPRESSOR_RATIO = 6,
+	COMPRESSOR_ATTACK_SECONDS = 0.01,
+	COMPRESSOR_RELEASE_SECONDS = 0.25,
+	PAD_LAUNCH_ROLLOFF_MIN = 12, -- item 291: spatial hub-pad launch audio
+	PAD_LAUNCH_ROLLOFF_MAX = 140,
+	FIREWORKS_ROLLOFF_MIN = 20, -- item 291: spatial hub fireworks audio
+	FIREWORKS_ROLLOFF_MAX = 240,
+	HAPTIC_GLASS_STRENGTH = 0.15, -- item 293: glass shatter tick
+	HAPTIC_GLASS_SECONDS = 0.04,
+	HAPTIC_HEAVY_STRENGTH = 0.45, -- item 293: wood/stone break thud
+	HAPTIC_HEAVY_SECONDS = 0.08,
+	HAPTIC_BLAST_STRENGTH = 0.85, -- item 293: core/propane blast kick
+	HAPTIC_BLAST_SECONDS = 0.14,
+	HAPTIC_GRAZE_STRENGTH = 0.20, -- item 293: near-miss double-tap
+	HAPTIC_GRAZE_SECONDS = 0.05,
+	HAPTIC_GRAZE_GAP_SECONDS = 0.09,
+	HAPTIC_SPUTTER_STRENGTH = 0.30, -- item 293: sub-15% fuel rhythmic pulse
+	HAPTIC_SPUTTER_SECONDS = 0.06,
+}
+
 -- FP5 Section 2 (items 26-50): flight-mechanics skill ceiling. Pure rules
 -- live in FlightMechanics.lua; server RunCore, DamageModel, HitDetection
 -- and client FlightController all read these single-source values. Level

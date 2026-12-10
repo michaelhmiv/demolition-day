@@ -41,6 +41,7 @@ local specs = {
 	require("./v25_monetization_slice9.spec"),
 	require("./v25_retention_slice10.spec"),
 	require("./v25_mobile_perf.spec"),
+	require("./v25_audio_design.spec"),
 }
 
 local passed = 0

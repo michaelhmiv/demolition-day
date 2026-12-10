@@ -32,6 +32,7 @@ local TrackSystem = require(Shared:WaitForChild("TrackSystem"))
 local CosmeticShop = require(Shared:WaitForChild("CosmeticShop"))
 local Retention = require(Shared:WaitForChild("Retention"))
 local MobilePerf = require(Shared:WaitForChild("MobilePerf"))
+local AudioDesign = require(Shared:WaitForChild("AudioDesign"))
 local LiveEvents = require(Shared:WaitForChild("LiveEvents"))
 
 local ProfileCore = require(script.Parent.Data.ProfileCore)
@@ -3251,6 +3252,92 @@ local function checkV25MobilePerf(): SelfTest.CheckResult
 	}
 end
 
+local function checkV25AudioDesign(): SelfTest.CheckResult
+	local name = "FP5 S12 audio/haptics (items 276-300)"
+	local function fail(detail: string): SelfTest.CheckResult
+		return { name = name, passed = false, detail = detail }
+	end
+
+	-- Item 276/277: stem gating + the -4 dB duck factor.
+	local early = AudioDesign.musicStemVolumes({ inFlight = true, chainMult = 1, distance = 10 })
+	if early.layer2 ~= 0 or early.layer3 ~= 0 then
+		return fail("early flight must stay groove-only")
+	end
+	local hot = AudioDesign.musicStemVolumes({
+		inFlight = true,
+		chainMult = 5,
+		distance = 2000,
+		raceSecondsLeft = 10,
+	})
+	if 0 >= hot.layer2 or 0 >= hot.layer3 then
+		return fail("5x chain must raise layers 2 and 3")
+	end
+	if math.abs(AudioDesign.duckFactor(10, 9.9) - 10 ^ (-4 / 20)) > 0.001 then
+		return fail("duck must be exactly -4 dB")
+	end
+
+	-- Items 278-282: doppler gate, jitter bounds, pentatonic ladder, drop.
+	if not AudioDesign.dopplerEligible(130, 6, true, false) then
+		return fail("doppler skim must qualify")
+	end
+	if AudioDesign.dopplerEligible(80, 6, true, false) then
+		return fail("slow skim must stay silent")
+	end
+	if
+		math.abs(AudioDesign.pitchJitter(0) - 0.92) > 0.001
+		or math.abs(AudioDesign.pitchJitter(1) - 1.08) > 0.001
+	then
+		return fail("pitch jitter band wrong")
+	end
+	if #AudioDesign.chainChimePattern(5) ~= 3 then
+		return fail("5x chime must be a chord")
+	end
+	local dropPat = AudioDesign.chainDropPattern()
+	if 0 >= dropPat[1].pitch - dropPat[#dropPat].pitch then
+		return fail("power-down must descend")
+	end
+
+	-- Items 288/289/293: alarm crossing, sputter rhythm, haptic language.
+	if not AudioDesign.lowHullCrossed(0.3, 0.2) or AudioDesign.lowHullCrossed(0.2, 0.1) then
+		return fail("low-hull alarm must fire once on crossing")
+	end
+	if AudioDesign.sputterPatternAt(0).label ~= "cough" then
+		return fail("sputter cycle must open with a cough")
+	end
+	local glassHaptic = AudioDesign.hapticForImpact("glass", false, false)
+	if math.abs(glassHaptic.strength - 0.15) > 0.001 then
+		return fail("glass haptic must be 0.15")
+	end
+	local blastHaptic = AudioDesign.hapticForImpact("stone", true, false)
+	if math.abs(blastHaptic.strength - 0.85) > 0.001 then
+		return fail("core blast haptic must be 0.85")
+	end
+
+	-- Items 290/291/300: groups, compressor, spatial rolloff, licence audit.
+	if #AudioDesign.SOUND_GROUPS ~= 4 then
+		return fail("expected four sound groups")
+	end
+	if 1 >= AudioDesign.compressorSettings().ratio then
+		return fail("compressor ratio must exceed 1")
+	end
+	local fireworks = AudioDesign.spatialRolloff("fireworks")
+	if fireworks.minDistance >= fireworks.maxDistance then
+		return fail("fireworks rolloff inverted")
+	end
+	if not AudioDesign.auditSoundIds({ "rbxasset://sounds/victory.wav" }).ok then
+		return fail("built-in ids must pass the audit")
+	end
+	if AudioDesign.auditSoundIds({ "rbxassetid://42" }).ok then
+		return fail("user asset ids must fail the audit")
+	end
+
+	return {
+		name = name,
+		passed = true,
+		detail = "stems + duck + doppler + jitter + pentatonic + power-down + alarm + sputter + haptics + groups/compressor/rolloff + licence audit verified",
+	}
+end
+
 function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkFullRunLifecycle)
 	SelfTest.RegisterCheck(checkNetworkingAbuseMatrix)
@@ -3280,6 +3367,8 @@ function DemolitionSelfTest.registerAll()
 	SelfTest.RegisterCheck(checkV25RetentionLoops)
 	-- FP5 Section 11 (items 251-275): mobile performance/memory/network rules.
 	SelfTest.RegisterCheck(checkV25MobilePerf)
+	-- FP5 Section 12 (items 276-300): adaptive audio + haptic language.
+	SelfTest.RegisterCheck(checkV25AudioDesign)
 end
 
 return DemolitionSelfTest
