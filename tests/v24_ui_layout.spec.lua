@@ -694,4 +694,90 @@ return {
 			assertTrue(not UiLayout.shopTabsFit(200), "narrow drawers fail the tab budget")
 		end,
 	},
+	{
+		name = "HOTFIX 2026-12-10: hub chrome rects never overlap, center stays clear, coverage bounded",
+		run = function()
+			-- Michael's launch-day phone screenshot: the fixed hub chrome
+			-- blanketed the screen. hubChromeRects is the layout authority
+			-- HubSurface positions from; assert its geometry at the sizes
+			-- that matter, including his Pixel-class landscape viewport.
+			local sizes = {
+				{ w = 2048, h = 1152, inset = 0 },
+				{ w = 1920, h = 1080, inset = 0 },
+				{ w = 932, h = 430, inset = 36 },
+				{ w = 844, h = 390, inset = 36 },
+				{ w = 740, h = 360, inset = 36 },
+				{ w = 430, h = 932, inset = 47 },
+				{ w = 390, h = 844, inset = 47 },
+			}
+			local chromeNames = {
+				"rubblePill",
+				"divisionPill",
+				"vipDailyLbl",
+				"quickJoinBtn",
+				"leftRail",
+				"coopBar",
+				"friendRow",
+				"ticker",
+				"sessionGoal",
+				"launchCluster",
+			}
+			for _, size in sizes do
+				local label = string.format("%dx%d", size.w, size.h)
+				local rects = UiLayout.hubChromeRects(size.w, size.h, size.inset)
+				local shared = rects.sessionGoal == rects.ticker
+				for i = 1, #chromeNames do
+					for j = i + 1, #chromeNames do
+						local a = rects[chromeNames[i]]
+						local b = rects[chromeNames[j]]
+						if a ~= nil and b ~= nil and a ~= b then
+							assertTrue(
+								not UiLayout.hubRectsOverlap(a, b),
+								string.format(
+									"hub chrome overlap %s vs %s on %s",
+									chromeNames[i],
+									chromeNames[j],
+									label
+								)
+							)
+						end
+					end
+				end
+				if shared then
+					-- Compact landscape shares one ticker slot by design.
+					assertTrue(
+						UiLayout.hubIsCompact(size.w, size.h) and not UiLayout.hubIsStacked(size.w),
+						"ticker sharing only in compact landscape on " .. label
+					)
+				end
+				assertTrue(
+					UiLayout.hubCenterClear(rects, size.w, size.h),
+					"hub center region clear on " .. label
+				)
+				local coverage = UiLayout.hubChromeCoverage(rects, size.w, size.h)
+				assertTrue(
+					coverage <= 0.35,
+					string.format("hub chrome coverage %.3f over budget on %s", coverage, label)
+				)
+				-- Everything on screen.
+				for _, name in chromeNames do
+					local r = rects[name]
+					assertTrue(
+						r.x >= 0 and r.y >= 0 and r.x + r.w <= size.w and r.y + r.h <= size.h,
+						"hub chrome " .. name .. " off screen on " .. label
+					)
+				end
+			end
+			-- HubSurface must actually consume the authority.
+			local hubSource = readSrc("src/client/ui/HubSurface.lua")
+			assertTrue(
+				string.find(hubSource, "hubChromeRects", 1, true) ~= nil,
+				"HubSurface positions chrome from hubChromeRects"
+			)
+			assertTrue(
+				string.find(hubSource, "ViewportSize", 1, true) ~= nil,
+				"HubSurface relayouts on viewport changes"
+			)
+		end,
+	},
 }
