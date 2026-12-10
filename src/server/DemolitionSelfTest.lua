@@ -1364,11 +1364,12 @@ local function checkV24RaceOverhaul(): SelfTest.CheckResult
 	end
 
 	-- Bots fly the shared course live (row 61) well past the old 680m cutoff.
-	-- 120 steps (12s sim) keeps every bot short of the 2,000m sprint arch:
-	-- the fastest bot crosses it around step ~180 and would otherwise steal
-	-- finish rank 1 before the human rank-1 podium assertions below.
+	-- FP5 bot pace is faster than FP4's: measured on published v15, two bots
+	-- FINISHED by step 120 and stole ranks 1-2. 72 steps (7.2s sim) lands
+	-- the fastest bot around ~1,200m — deep past 680m, short of the arch —
+	-- and the finishOrder guard below fails loudly if pace drifts again.
 	local now = 7004
-	for _step = 1, 120 do
+	for _step = 1, 72 do
 		RaceCore.stepBots(match, 0.1, now)
 		now += 0.1
 	end
@@ -1443,6 +1444,13 @@ local function checkV24RaceOverhaul(): SelfTest.CheckResult
 	match.racers[botIds[2]].score = 100
 	match.racers[botIds[3]].score = 50
 	match.racers[9101].run.distance = 2005
+	if #match.finishOrder ~= 0 then
+		return {
+			name = name,
+			passed = false,
+			detail = "a bot finished before the human finish assertion (fixture pace calibration)",
+		}
+	end
 	local finishRank = RaceCore.checkFinish(match, 9101, now + 5)
 	if finishRank ~= 1 then
 		return { name = name, passed = false, detail = "sprint finish did not record rank 1" }
@@ -1525,7 +1533,7 @@ local function checkV24HubPodiumSignage(): SelfTest.CheckResult
 	if HubLayout.coopLitSegments(25000, 50000, false) ~= 5 then
 		return { name = name, passed = false, detail = "coop light-bar fill wrong at half goal" }
 	end
-	if HubLayout.condemnButtonLabel(false, 0.43) ~= "🔒 CONDEMN 43%" then
+	if HubLayout.condemnButtonLabel(false, 0.43) ~= "🔒 PRESTIGE 43%" then
 		return { name = name, passed = false, detail = "condemn lock label drifted" }
 	end
 	if HubLayout.spectateStepTarget({ 10, 20, 30 }, 30, 1) ~= 10 then
@@ -3557,6 +3565,8 @@ local function checkV25SecurityRelease(): SelfTest.CheckResult
 	local glassId330: string? = nil
 	local glassSeg331: number? = nil
 	local glassId331: string? = nil
+	local glassSeg332: number? = nil
+	local glassId332: string? = nil
 	for segIdx329 = 1, 12 do
 		local runtime329 = dupRun.runtimes[segIdx329]
 		if runtime329 ~= nil then
@@ -3573,15 +3583,18 @@ local function checkV25SecurityRelease(): SelfTest.CheckResult
 					elseif ps329.spec.materialId == "glass" and glassId331 == nil then
 						glassSeg331 = segIdx329
 						glassId331 = partId329
+					elseif ps329.spec.materialId == "glass" and glassId332 == nil then
+						glassSeg332 = segIdx329
+						glassId332 = partId329
 					end
 				end
 			end
 		end
-		if stoneId329 ~= nil and glassId330 ~= nil and glassId331 ~= nil then
+		if stoneId329 ~= nil and glassId330 ~= nil and glassId331 ~= nil and glassId332 ~= nil then
 			break
 		end
 	end
-	if stoneId329 == nil or glassId330 == nil or glassId331 == nil then
+	if stoneId329 == nil or glassId330 == nil or glassId331 == nil or glassId332 == nil then
 		return fail("stone/glass sample parts missing")
 	end
 	dupRun.distance = (stoneSeg329 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
@@ -3595,15 +3608,20 @@ local function checkV25SecurityRelease(): SelfTest.CheckResult
 	then
 		return fail("duplicate panel claim accepted")
 	end
+	-- Chain samples must be DAMAGING hits: the chain only refreshes when
+	-- appliedDamage > 0 (v2.3 law). The stone claim above deals 0 damage at
+	-- spawn speed (measured on published v15), so both chain hits use glass.
 	dupRun.distance = (glassSeg330 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
 	RunCore.reportImpact(dupRun, glassSeg330 :: number, glassId330 :: string, nil, nil)
+	dupRun.distance = (glassSeg331 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg331 :: number, glassId331 :: string, nil, nil)
 	if dupRun.chainHits ~= 2 then
 		return fail("chain did not build on consecutive hits")
 	end
 	-- Item 330: a future-frozen timestamp resets the next hit to 1.
 	dupRun.lastHitTime = dupRun.elapsed + 9999
-	dupRun.distance = (glassSeg331 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
-	RunCore.reportImpact(dupRun, glassSeg331 :: number, glassId331 :: string, nil, nil)
+	dupRun.distance = (glassSeg332 :: number - 1) * balance.SEGMENT_LENGTH_STUDS + 10
+	RunCore.reportImpact(dupRun, glassSeg332 :: number, glassId332 :: string, nil, nil)
 	if dupRun.chainHits ~= 1 then
 		return fail("future chain timestamp kept the chain alive")
 	end
